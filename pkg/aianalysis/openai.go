@@ -51,10 +51,11 @@ Some analyses include a "log_signals" evidence item. When present, OpsCart class
 )
 
 type openAIProvider struct {
-	endpoint      string
-	model         string
-	authenticator requestAuthenticator
-	client        *http.Client
+	providerName, authMode string
+	endpoint               string
+	model                  string
+	authenticator          requestAuthenticator
+	client                 *http.Client
 }
 
 type openAIRequest struct {
@@ -118,6 +119,7 @@ var (
 
 func newOpenAIProvider(config Config, baseURL *url.URL, authenticator requestAuthenticator) AIProvider {
 	return &openAIProvider{
+		providerName: config.Provider, authMode: config.AuthMode,
 		endpoint:      strings.TrimRight(baseURL.String(), "/") + "/responses",
 		model:         strings.TrimSpace(config.Model),
 		authenticator: authenticator,
@@ -165,7 +167,7 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
-		return nil, errProviderAuthentication
+		return nil, provider.authFailure(0, nil)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 
@@ -175,6 +177,9 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 	}
 	defer httpResponse.Body.Close()
 
+	if httpResponse.StatusCode == http.StatusUnauthorized || httpResponse.StatusCode == http.StatusForbidden {
+		return nil, provider.authFailure(httpResponse.StatusCode, httpResponse.Body)
+	}
 	if httpResponse.StatusCode < http.StatusOK || httpResponse.StatusCode >= http.StatusMultipleChoices {
 		return nil, fmt.Errorf("AI provider returned HTTP status %d", httpResponse.StatusCode)
 	}

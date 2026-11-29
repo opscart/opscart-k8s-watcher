@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -79,6 +80,16 @@ func warRoomAIEndpoint(cluster string) string {
 		return "/api/warroom/ai-analysis?" + encoded
 	}
 	return "/api/warroom/ai-analysis"
+}
+
+// Only typed provider diagnostics may cross the UI and logging boundary.
+func providerFailureMessage(err error) (string, bool) {
+	var failure *aianalysis.ProviderFailure
+	if !errors.As(err, &failure) {
+		return "", false
+	}
+	log.Printf("AI authentication/authorization failure: %s", failure)
+	return failure.OperatorMessage(), true
 }
 
 func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +169,10 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		case errors.Is(err, context.DeadlineExceeded):
 			writeWarRoomAIError(w, http.StatusGatewayTimeout, "AI analysis timed out")
 		default:
+			if message, ok := providerFailureMessage(err); ok {
+				writeWarRoomAIErrorWithReason(w, http.StatusBadGateway, "provider_access_error", message)
+				return
+			}
 			writeWarRoomAIError(w, http.StatusBadGateway, "AI analysis could not be generated")
 		}
 		return
