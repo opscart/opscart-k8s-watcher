@@ -86,6 +86,9 @@ func TestOpenAIProviderSendsConfiguredRequestAndMapsResponse(t *testing.T) {
 		if request.Text.Format.Type != "json_schema" || !request.Text.Format.Strict {
 			t.Errorf("response format = %#v", request.Text.Format)
 		}
+		if strings.Contains(request.Instructions, refinementInstructions) {
+			t.Error("base generation received refinement-only instructions")
+		}
 		assertControlledInput(t, request.Input)
 
 		structured, err := json.Marshal(want)

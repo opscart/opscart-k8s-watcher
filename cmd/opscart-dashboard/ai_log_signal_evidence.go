@@ -23,9 +23,13 @@ func logSignalsEvidenceItem(preview logSignalsPreview) (aianalysis.EvidenceItem,
 		exact += fmt.Sprintf("; %s=%d", signal.Category, signal.Count)
 		stable += fmt.Sprintf("; %s=%s", signal.Category, logSignalCountBucket(signal.Count))
 	}
+	summary := "Locally derived diagnostic signals (previous container logs)"
+	if preview.Source == aiLogSignalsSourceCurrentContainer {
+		summary = "Locally derived diagnostic signals (current container logs)"
+	}
 	return aianalysis.EvidenceItem{
 		Type:    aianalysis.EvidenceLogSignals,
-		Summary: "Locally derived diagnostic signals (previous container logs)",
+		Summary: summary,
 		Details: exact,
 	}, stable
 }

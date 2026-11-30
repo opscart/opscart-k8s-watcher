@@ -27,10 +27,11 @@ func TestOpenAIPromptPreservesEventAndLogSignalProvenance(t *testing.T) {
 		for _, required := range []string{
 			"title/summary and type as authoritative provenance boundaries",
 			"Kubernetes event evidence",
-			"locally derived diagnostic signals from previous-container logs",
+			"locally derived diagnostic signals from the explicitly labeled current or previous container",
 			"Keep these sources explicitly distinct",
+			refinementInstructions,
 			"Raw logs were never supplied to or analyzed by the AI provider",
-			"operator-side review of previous-container logs or additional locally derived diagnostic signals",
+			"operator-side review of the relevant container logs or additional locally derived diagnostic signals",
 			"never recommend sending raw logs to the AI provider",
 			"A startup completion signal is not proof of health, readiness, or sustained availability",
 			"Correlate lifecycle signals with structured Kubernetes evidence",
@@ -58,5 +59,19 @@ func TestOpenAIPromptPreservesEventAndLogSignalProvenance(t *testing.T) {
 	})
 	if _, err := provider.Analyze(context.Background(), request); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLogRefinementInstructionsUseReportedSignals(t *testing.T) {
+	for _, tc := range []struct{ details, want, absent string }{
+		{"severity_error=1; token_acquisition_http_401=2; credential_expired_reported=1", "which version the workload uses", "reason for rejection is unknown"},
+		{"token_acquisition_http_401=1; credential_expired_reported=0", "reason for rejection is unknown", "which version the workload uses"},
+		{"token_acquisition_http_401=1; severity_error=1", "identity provider's error code", "which version the workload uses"},
+		{"severity_error=1; ignored=token_acquisition_http_401=1", refinementInstructions, "separate inbound request"},
+	} {
+		got := logRefinementInstructions(tc.details)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.absent) {
+			t.Errorf("unexpected guidance for %q", tc.details)
+		}
 	}
 }

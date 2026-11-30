@@ -226,7 +226,7 @@ func TestHandleAILogSignalsPreviewHonorsCallBudgetAndReturnsSafePreview(t *testi
 		t.Fatal("actionable preview must have exactly one cached ID")
 	}
 	if response.Source != aiLogSignalsSourcePreviousContainer || response.LinesRequested != investigationLogTailLines ||
-		response.ByteLimit != investigationLogMaxBytes || response.RawLinesIncluded != 0 {
+		response.LinesInspected != 1 || response.ByteLimit != investigationLogMaxBytes || response.RawLinesIncluded != 0 {
 		t.Fatalf("unexpected preview shape: %+v", response)
 	}
 	if len(response.Signals) != 1 || response.Signals[0].Category != "connection_refused" || response.Signals[0].Count != 1 {
@@ -356,5 +356,51 @@ func TestHandleAILogSignalsPreviewCooldownRejectsRapidRepeat(t *testing.T) {
 		url.Values{"issue": {selector}}, "http://example.com")
 	if second.Code != http.StatusTooManyRequests {
 		t.Fatalf("second preview status = %d, want 429", second.Code)
+	}
+}
+
+func TestCurrentContainerTokenFailure(t *testing.T) {
+	for _, detail := range []string{"invalid_client: simulated client secret expired", "invalid_client", "invalid_client: client secret expired yesterday? no"} {
+		t.Run(detail, func(t *testing.T) {
+			scan, db, pod := aiLogSignalsCrashFixture("prod", 0, false, false, 0)
+			pod.Status.ContainerStatuses[0].Ready = false
+			scan.aiPodEvidence = buildWarRoomAIPodEvidenceIndex([]*corev1.Pod{pod}, nil, true, true, scan.report.Timestamp)
+			scan.wasteAudit.StalePods[0].Status = "ProbeFailure"
+			incident := &db.incidents["prod"][0]
+			incident.IssueType = store.IssueProbeFailure
+			incident.Fingerprint = store.WorkloadFingerprintForPod(pod.Namespace, pod.Name, incident.IssueType)
+			provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
+			srv, _, _ := newAILogSignalsTestServer("prod", scan, db, provider, pod)
+			srv.podLogReader = func(_ context.Context, _ kubernetes.Interface, ns, name string, opts *corev1.PodLogOptions) ([]byte, error) {
+				if ns != pod.Namespace || name != pod.Name || opts.Previous || opts.Container != "app" {
+					t.Fatalf("wrong target: %s/%s %+v", ns, name, opts)
+				}
+				return []byte("ERROR operation=acquire_token dependency=private-sentinel status=401 detail=" + detail), nil
+			}
+			selector := collectWarRoomAISelections(scan, "prod", db)[0].Selector
+			generated := aiFormPost(t, srv.handleWarRoomAIAnalysis, "/api/warroom/ai-analysis?cluster=prod", url.Values{"issue": {selector}}, "http://example.com")
+			if generated.Code != http.StatusOK {
+				t.Fatal(generated.Body.String())
+			}
+			if !srv.buildInvestigationAIPageData(scan, "prod", selector, "warroom").CanInvestigateDeeper {
+				t.Fatal("current container preview button unavailable")
+			}
+			id := requestPreview(t, srv, "prod", selector)
+			if provider.callCount() != 1 {
+				t.Fatal("preview called provider")
+			}
+			rec := aiFormPost(t, srv.handleAIRefine, "/api/investigation/ai/refine?cluster=prod", refineForm(selector, id), "http://example.com")
+			if rec.Code != 200 {
+				t.Fatal(rec.Body.String())
+			}
+			evidence := provider.lastRequest().Evidence
+			item := evidence[len(evidence)-1]
+			if !containsAll(item.Details, "source=current_container", "token_acquisition_http_401=1", "raw_lines_included=0") || strings.Contains(item.Details, "private-sentinel") || !strings.Contains(item.Summary, "current container") {
+				t.Fatal(item)
+			}
+			if got := strings.Contains(item.Details, "credential_expired_reported=1"); got != (detail == "invalid_client: simulated client secret expired") {
+				t.Fatal(item)
+			}
+		})
 	}
 }

@@ -27,7 +27,9 @@ const (
 	// locally derived log signals and forbids raw-log transmission advice.
 	// v6: lifecycle and structured-severity categories plus prompt rules
 	// that correlate lifecycle with Kubernetes evidence without claiming health.
-	warRoomAIContractVersion = "warroom-ai-v6"
+	// v7: prioritize the new diagnostic evidence during refinement.
+	// v8: select token investigation guidance from observed positive signal counts.
+	warRoomAIContractVersion = "warroom-ai-v8"
 )
 
 type warRoomAIRuntime struct {

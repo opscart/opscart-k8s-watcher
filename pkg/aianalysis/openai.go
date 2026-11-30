@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -45,9 +46,11 @@ Every entry in recommendations must be a read-only inspection, query, or observa
 Clearly distinguish observed facts from hypotheses. When the supplied evidence does not establish a cause, say so plainly in the summary or missing_evidence rather than proposing a hypothesis you cannot support.
 Never claim that an action was executed or that cluster state was changed.
 
-Treat each evidence item's title/summary and type as authoritative provenance boundaries. A type of "event" identifies Kubernetes event evidence; a type of "log_signals" identifies locally derived diagnostic signals from previous-container logs. Keep these sources explicitly distinct. Never describe log_signals as Kubernetes events or imply an event reason came from previous-container logs.
+Treat each evidence item's title/summary and type as authoritative provenance boundaries. A type of "event" identifies Kubernetes event evidence; a type of "log_signals" identifies locally derived diagnostic signals from the explicitly labeled current or previous container. Keep these sources explicitly distinct. Never describe log_signals as Kubernetes events or imply an event reason came from previous-container logs.
 
-Some analyses include a "log_signals" evidence item. When present, OpsCart classified bounded previous-container logs locally into fixed diagnostic categories and numeric counts. Categories may describe failures, structured error/warning severity, application startup completion, server startup, or graceful shutdown. For the log_signals item, only fixed categories and counts were supplied to you. Raw logs were never supplied to or analyzed by the AI provider. Never claim or imply that you read or analyzed a raw log line, message, excerpt, or stack trace. Treat each category and count as an observation, not proof of causality. A startup completion signal is not proof of health, readiness, or sustained availability. Correlate lifecycle signals with structured Kubernetes evidence such as restart counts, container states, probes, and event reasons while preserving their distinct provenance; do not infer event order or elapsed time unless it is supplied. Do not invent a specific error message, endpoint, hostname, dependency name, file path, or stack trace beyond the fixed category names and counts supplied. When log_signals evidence is present alongside an earlier analysis, briefly state what it changes about your assessment, if anything; do not simply repeat the earlier summary unchanged. If more log evidence is needed, recommend operator-side review of previous-container logs or additional locally derived diagnostic signals; never recommend sending raw logs to the AI provider. Recommendations remain read-only regardless of any additional evidence supplied.`
+Some analyses include a "log_signals" evidence item. When present, OpsCart classified bounded container logs locally into fixed diagnostic categories and numeric counts. Categories may describe failures, structured error/warning severity, application startup completion, server startup, or graceful shutdown. For the log_signals item, only fixed categories and counts were supplied to you. Raw logs were never supplied to or analyzed by the AI provider. Never claim or imply that you read or analyzed a raw log line, message, excerpt, or stack trace. Treat each category and count as an observation, not proof of causality. A startup completion signal is not proof of health, readiness, or sustained availability. Correlate lifecycle signals with structured Kubernetes evidence such as restart counts, container states, probes, and event reasons while preserving their distinct provenance; do not infer event order or elapsed time unless it is supplied. Do not invent a specific error message, endpoint, hostname, dependency name, file path, or stack trace beyond the fixed category names and counts supplied. When log_signals evidence is present alongside an earlier analysis, briefly state what it changes about your assessment, if anything; do not simply repeat the earlier summary unchanged. If more log evidence is needed, recommend operator-side review of the relevant container logs or additional locally derived diagnostic signals; never recommend sending raw logs to the AI provider. A token_acquisition_http_401 signal identifies an unsuccessful token request. Only credential_expired_reported supports saying the application reported expiration; a 401 alone leaves the reason unknown. Recommendations remain read-only regardless of any additional evidence supplied.`
+
+	refinementInstructions = `For this refinement, lead the summary with the most specific observation the additional evidence contributes. Then explain its possible relationship to the incident. Rank the first read-only check by how directly it verifies that observation. Omit generic probe, networking and resource checks unless supported by independent evidence. If the new signals add no specific finding, say so. For the summary and recommendations, use the extra field-specific guidance below when present.`
 )
 
 type openAIProvider struct {
@@ -132,6 +135,33 @@ func newOpenAIProvider(config Config, baseURL *url.URL, authenticator requestAut
 	}
 }
 
+// Only fixed positive signal counts from the local classifier select instructions.
+func logRefinementInstructions(details string) string {
+	tokenRejected, expired := false, false
+	for _, field := range strings.Split(details, ";") {
+		key, value, ok := strings.Cut(strings.TrimSpace(field), "=")
+		count, err := strconv.Atoi(value)
+		if !ok || err != nil || count <= 0 {
+			continue
+		}
+		switch key {
+		case "token_acquisition_http_401":
+			tokenRejected = true
+		case "credential_expired_reported":
+			expired = true
+		}
+	}
+	if !tokenRejected {
+		return refinementInstructions
+	}
+	rule := `summary, sentence 1: identify the application's token acquisition HTTP 401 and explicitly state that the reason for rejection is unknown. recommendations[0].action: inspect the identity provider's error code or authentication diagnostics for this failed request. Leave credential expiration out of the hypotheses because its cause is unspecified.`
+	if expired {
+		rule = `summary, sentence 1: identify the application's token acquisition HTTP 401 and its explicit report of an expired client credential. recommendations[0].action: inspect the referenced client credential's expiration and verify which version the workload uses. The reported expiration concerns the credential used to acquire a token.`
+	}
+	return refinementInstructions + "\n" + rule + `
+The 401 belongs to the application's token request. A readiness probe is a separate inbound request. No supplied signal establishes that the probe initiated token acquisition or returned its status. Any connection to readiness is a hypothesis. Check sentence 1 and the first recommendation against these field requirements before returning JSON.`
+}
+
 func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest) (*AnalysisResponse, error) {
 	if err := validateRequest(req); err != nil {
 		return nil, fmt.Errorf("invalid analysis request: %w", err)
@@ -141,9 +171,16 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 	if err != nil {
 		return nil, fmt.Errorf("encode analysis evidence: %w", err)
 	}
+	instructions := analysisInstructions
+	for _, item := range req.Evidence {
+		if item.Type == EvidenceLogSignals {
+			instructions += "\n\n" + logRefinementInstructions(item.Details)
+			break
+		}
+	}
 	wireRequest := openAIRequest{
 		Model:           provider.model,
-		Instructions:    analysisInstructions,
+		Instructions:    instructions,
 		Input:           string(input),
 		MaxOutputTokens: openAIMaxOutputTokens,
 		Store:           false,
