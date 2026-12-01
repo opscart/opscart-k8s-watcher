@@ -25,8 +25,7 @@ func sanitizedLogExcerpt(data []byte) string {
 	if len(data) > int(investigationLogMaxBytes) {
 		return ""
 	}
-	var selected []string
-	size := 0
+	trace := excerptTrace{cause: -1}
 	inPEM := false
 	for len(data) > 0 {
 		var line []byte
@@ -36,26 +35,162 @@ func sanitizedLogExcerpt(data []byte) string {
 		}
 		if inPEM {
 			inPEM = !bytes.Contains(line, []byte("-----END "))
+			trace.cause, trace.native = -1, false
 			continue
 		}
 		if len(line) > 8192 { // oversized values are ineligible
+			trace.cause, trace.native = -1, false
 			continue
 		}
-		entry := sanitizedLogLine(strings.TrimSpace(string(line)))
-		if entry == "" || (len(selected) > 0 && selected[len(selected)-1] == entry) {
-			continue
-		}
-		selected = append(selected, entry)
-		size += len(entry) + 1
-		for size > maxLogExcerptBytes+1 && len(selected) > 0 {
-			size -= len(selected[0]) + 1
-			selected = selected[1:]
-		}
+		trace.add(strings.TrimSpace(string(line)))
 	}
-	return strings.Join(selected, "\n")
+	return trace.String()
 }
 
-func sanitizedLogLine(line string) string {
+// excerptTrace assembles retained entries in log order within the excerpt budget.
+// cause indexes the Java exception that a following native status line may
+// still describe: only stack frames may separate the two.
+// native is set once a recognized native block header follows that exception;
+// only then may blank records sit between the header and its status line.
+type excerptTrace struct {
+	entries []excerptEntry
+	cause   int
+	native  bool
+}
+
+func (t *excerptTrace) add(line string) {
+	text := logText(line)
+	switch {
+	case javaFrame.MatchString(text):
+		return
+	case t.cause >= 0 && nativeHeader.MatchString(text):
+		t.native = true
+		return
+	case t.native && blankLogRecord(line):
+		return
+	}
+	if diag, ok := parseNativeDiagnostic(text); ok {
+		t.addNative(diag)
+		return
+	}
+	t.native = false
+	entry := sanitizedLogEntry(line)
+	if entry.String() == "" {
+		t.cause = -1
+		return
+	}
+	if n := len(t.entries); n > 0 && t.entries[n-1].String() == entry.String() {
+		t.cause = -1
+		if entry.cause != "" {
+			t.cause = n - 1
+		}
+		return
+	}
+	if entry.diag.known() {
+		t.clearDiagnostic(entry.diag)
+	}
+	t.push(entry)
+}
+
+// addNative attaches the diagnostic to the immediately preceding exception when
+// that association is unambiguous; otherwise it stands alone. A diagnostic
+// already shown is never repeated.
+func (t *excerptTrace) addNative(diag javaDiagnostic) {
+	cause := t.cause
+	t.cause, t.native = -1, false
+	if cause >= 0 && !t.entries[cause].diag.known() {
+		t.clearDiagnostic(diag)
+		t.entries[cause].diag = diag
+		return
+	}
+	if t.holds(diag) {
+		return
+	}
+	t.push(excerptEntry{text: diag.fields(), diag: diag})
+	t.cause = -1
+}
+
+func (t *excerptTrace) holds(diag javaDiagnostic) bool {
+	for _, e := range t.entries {
+		if e.diag == diag {
+			return true
+		}
+	}
+	return false
+}
+
+// clearDiagnostic keeps a diagnostic on its latest, most specific holder only.
+func (t *excerptTrace) clearDiagnostic(diag javaDiagnostic) {
+	for i := range t.entries {
+		if t.entries[i].diag == diag {
+			t.entries[i].diag = javaDiagnostic{}
+			if t.entries[i].cause == "" {
+				t.entries = append(t.entries[:i], t.entries[i+1:]...)
+				if t.cause > i {
+					t.cause--
+				}
+			}
+			return
+		}
+	}
+}
+
+func (t *excerptTrace) push(entry excerptEntry) {
+	t.entries = append(t.entries, entry)
+	t.cause = -1
+	if entry.cause != "" {
+		t.cause = len(t.entries) - 1
+	}
+	for t.size() > maxLogExcerptBytes+1 && len(t.entries) > 0 {
+		t.entries = t.entries[1:]
+		t.cause--
+	}
+	if t.cause < 0 {
+		t.cause = -1
+	}
+}
+
+func (t *excerptTrace) size() int {
+	size := 0
+	for _, e := range t.entries {
+		size += len(e.String()) + 1
+	}
+	return size
+}
+
+func (t *excerptTrace) String() string {
+	lines := make([]string, len(t.entries))
+	for i, e := range t.entries {
+		lines[i] = e.String()
+	}
+	return strings.Join(lines, "\n")
+}
+
+// blankLogRecord reports a record with a timestamp and no message.
+func blankLogRecord(line string) bool {
+	if line == "" {
+		return true
+	}
+	_, err := time.Parse(time.RFC3339Nano, line)
+	return err == nil
+}
+
+// logText removes the Kubernetes timestamp and a leading severity word.
+func logText(line string) string {
+	if stamp, rest, ok := strings.Cut(line, " "); ok {
+		if _, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+			line = strings.TrimSpace(rest)
+		}
+	}
+	for _, level := range []string{"ERROR ", "FATAL ", "WARN "} {
+		if strings.HasPrefix(line, level) {
+			return strings.TrimPrefix(line, level)
+		}
+	}
+	return line
+}
+
+func sanitizedLogEntry(line string) excerptEntry {
 	stamp, rest, hasRest := strings.Cut(line, " ")
 	if hasRest {
 		if _, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
@@ -66,7 +201,7 @@ func sanitizedLogLine(line string) string {
 	if strings.HasPrefix(line, "{") {
 		var record map[string]json.RawMessage
 		if json.Unmarshal([]byte(line), &record) != nil {
-			return ""
+			return excerptEntry{}
 		}
 		fields = make(map[string]string)
 		for _, key := range []string{"operation", "direction", "dependency", "method", "route", "status", "detail"} {
@@ -84,11 +219,11 @@ func sanitizedLogLine(line string) string {
 			if json.Unmarshal(raw, &message) == nil {
 				var causes []string
 				for _, part := range strings.Split(message, "\n") {
-					if cause := sanitizedJavaCause(strings.TrimSpace(part)); cause != "" {
-						causes = append(causes, cause)
+					if cause, ok := sanitizedJavaCause(strings.TrimSpace(part)); ok {
+						causes = append(causes, cause.String())
 					}
 				}
-				return strings.Join(causes, "\n")
+				return excerptEntry{text: strings.Join(causes, "\n")}
 			}
 		}
 	} else {
@@ -98,7 +233,7 @@ func sanitizedLogLine(line string) string {
 				break
 			}
 		}
-		if cause := sanitizedJavaCause(line); cause != "" {
+		if cause, ok := sanitizedJavaCause(line); ok {
 			return cause
 		}
 		fields = make(map[string]string)
@@ -120,7 +255,7 @@ func sanitizedLogLine(line string) string {
 			value, line, _ = strings.Cut(remaining, " ")
 			line = strings.TrimLeft(line, " ")
 			if _, duplicate := fields[key]; duplicate {
-				return ""
+				return excerptEntry{}
 			}
 			fields[key] = value
 		}
@@ -128,7 +263,7 @@ func sanitizedLogLine(line string) string {
 
 	status, err := strconv.Atoi(fields["status"])
 	if err != nil || len(fields["status"]) != 3 || status < 400 || status > 599 {
-		return ""
+		return excerptEntry{}
 	}
 	var result []string
 	if v := fields["operation"]; safeLogLabel(v) {
@@ -151,24 +286,18 @@ func sanitizedLogLine(line string) string {
 	if identityError.MatchString(fields["detail"]) {
 		result = append(result, "detail=invalid_client: client secret expired")
 	}
-	return strings.Join(result, " ")
+	return excerptEntry{text: strings.Join(result, " ")}
 }
 
 // Class names and nested-cause relations retain unfamiliar JVM failure types.
-// Exception messages and stack frames may contain arbitrary runtime values.
-func sanitizedJavaCause(line string) string {
-	if strings.HasPrefix(line, `Exception in thread "`) {
-		_, rest, ok := strings.Cut(strings.TrimPrefix(line, `Exception in thread "`), `" `)
-		if !ok {
-			return ""
-		}
-		line = rest
+// Exception messages and stack frames may contain arbitrary runtime values;
+// only the diagnostic fields lifted by parseJavaCause survive.
+func sanitizedJavaCause(line string) (excerptEntry, bool) {
+	label, operation, diag, ok := parseJavaCause(line)
+	if !ok {
+		return excerptEntry{}, false
 	}
-	m := javaFailure.FindStringSubmatch(line)
-	if m == nil {
-		return ""
-	}
-	return m[1] + m[2]
+	return excerptEntry{cause: label, operation: operation, diag: diag}, true
 }
 
 func safeLogLabel(s string) bool {
