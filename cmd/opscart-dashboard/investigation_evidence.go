@@ -248,11 +248,11 @@ func investigationVolumeEvidence(ctx context.Context, client kubernetes.Interfac
 		summary := "Referenced persistent volume claim"
 		if err != nil {
 			item := investigationGap(summary, err)
-			item.Details = "claim=" + v.ClaimName + "; " + item.Details
+			item.Details = "pod=" + pod.Name + "; claim=" + v.ClaimName + "; " + item.Details
 			items = append(items, item)
 			continue
 		}
-		details := "claim=" + pvc.Name + "; phase=" + string(pvc.Status.Phase)
+		details := "pod=" + pod.Name + "; claim=" + pvc.Name + "; phase=" + string(pvc.Status.Phase)
 		if pvc.Spec.StorageClassName != nil {
 			details += "; storage_class=" + *pvc.Spec.StorageClassName
 		}

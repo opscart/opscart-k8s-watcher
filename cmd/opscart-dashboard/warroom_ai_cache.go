@@ -30,7 +30,7 @@ const (
 	// v7: prioritize the new diagnostic evidence during refinement.
 	// v8: select token investigation guidance from observed positive signal counts.
 	// v9: incident investigation uses the one-click evidence and proposed repair contract.
-	warRoomAIContractVersion = "warroom-ai-v11"
+	warRoomAIContractVersion = "warroom-ai-v12"
 )
 
 type warRoomAIRuntime struct {

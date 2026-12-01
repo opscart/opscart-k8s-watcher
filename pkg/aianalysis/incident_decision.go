@@ -106,6 +106,7 @@ func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse,
 		return nil, err
 	}
 	reviewRouteDecision(req, &d)
+	reviewVolumeDecision(req, &d)
 	for _, f := range []struct {
 		name, value string
 		max         int
