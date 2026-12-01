@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -145,7 +147,32 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
 		return
 	}
-	if _, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && !regenerate {
+	if !srv.aiRuntime.cache.begin(cluster, selector) {
+		writeWarRoomAIError(w, http.StatusConflict, "analysis is already in progress for this issue")
+		return
+	}
+	defer srv.aiRuntime.cache.finish(cluster, selector)
+
+	baseHash := capture.Hash
+	if srv.incidentEvidenceEnabled {
+		items := srv.collectInvestigationEvidence(r.Context(), cluster, scan, capture)
+		capture.Request.IncidentInvestigation = true
+		capture.Request.Evidence = append(cloneEvidenceItems(capture.Request.Evidence), items...)
+		if _, err := validateAndEncodeWarRoomAIRequest(capture.Request); err != nil {
+			writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
+			return
+		}
+		stable := capture.Request
+		stable.Evidence = append(cloneEvidenceItems(capture.StableEvidence), items...)
+		encoded, err := validateAndEncodeWarRoomAIRequest(stable)
+		if err != nil {
+			writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
+			return
+		}
+		digest := sha256.Sum256(encoded)
+		capture.Hash = hex.EncodeToString(digest[:])
+	}
+	if _, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && !regenerate && (current || !srv.incidentEvidenceEnabled) {
 		status := "stale"
 		message := "New evidence is available; regenerate to analyze it."
 		if current {
@@ -155,12 +182,6 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		writeWarRoomAIJSON(w, http.StatusOK, warRoomAIAPIResponse{Status: status, Message: message})
 		return
 	}
-	if !srv.aiRuntime.cache.begin(cluster, selector) {
-		writeWarRoomAIError(w, http.StatusConflict, "analysis is already in progress for this issue")
-		return
-	}
-	defer srv.aiRuntime.cache.finish(cluster, selector)
-
 	response, err := srv.aiProvider.Analyze(r.Context(), capture.Request)
 	if err != nil {
 		switch {
@@ -169,6 +190,11 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		case errors.Is(err, context.DeadlineExceeded):
 			writeWarRoomAIError(w, http.StatusGatewayTimeout, "AI analysis timed out")
 		default:
+			var decisionError *aianalysis.DecisionValidationError
+			if errors.As(err, &decisionError) {
+				writeWarRoomAIErrorWithReason(w, http.StatusBadGateway, "invalid_incident_decision", decisionError.Error())
+				return
+			}
 			if message, ok := providerFailureMessage(err); ok {
 				writeWarRoomAIErrorWithReason(w, http.StatusBadGateway, "provider_access_error", message)
 				return
@@ -194,7 +220,7 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 	// a future scan cycle — see resolveAILogSignalsTargetWithFallback.
 	resolvedNamespace, resolvedPod, resolvedContainer, resolvedIssueType := aiLogSignalsResolvedTarget(scan, cluster, srv.db, selector)
 	entry := warRoomAICacheEntry{
-		ClusterKey: cluster, Selector: selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
+		ClusterKey: cluster, Selector: selector, EvidenceHash: capture.Hash, BaseEvidenceHash: baseHash,
 		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
 		EvidenceCaptured: capture.CapturedAt, GeneratedAt: generatedAt, Response: *response,
@@ -207,7 +233,7 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 
 	status := "generated"
 	message := "Analysis generated from the supplied read-only evidence."
-	if !srv.warRoomAICaptureStillCurrent(cluster, selector, capture.Hash) {
+	if !srv.warRoomAICaptureStillCurrent(cluster, selector, baseHash) {
 		status = "stale"
 		message = "Analysis completed, but the issue or its evidence changed while generation was in progress."
 	}

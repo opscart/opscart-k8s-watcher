@@ -29,7 +29,8 @@ const (
 	// that correlate lifecycle with Kubernetes evidence without claiming health.
 	// v7: prioritize the new diagnostic evidence during refinement.
 	// v8: select token investigation guidance from observed positive signal counts.
-	warRoomAIContractVersion = "warroom-ai-v8"
+	// v9: incident investigation uses the one-click evidence and proposed repair contract.
+	warRoomAIContractVersion = "warroom-ai-v11"
 )
 
 type warRoomAIRuntime struct {

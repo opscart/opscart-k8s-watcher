@@ -9,6 +9,7 @@ import "strings"
 const (
 	IssueCrashLoop            = "crash_loop"
 	IssueProbeFailure         = "probe_failure"
+	IssuePodStartupBlocked    = "pod_startup_blocked"
 	IssueOOMKilled            = "oomkilled"
 	IssueImagePullBackOff     = "image_pull_backoff"
 	IssueHighRestartCount     = "high_restart_count"
@@ -29,6 +30,8 @@ func CanonicalIssueType(issueType string) string {
 		return "oomkilled"
 	case "ImagePullBackOff", "ErrImagePull", "image_pull", "image_pull_backoff":
 		return "image_pull_backoff"
+	case "PodStartupBlocked", IssuePodStartupBlocked:
+		return IssuePodStartupBlocked
 	case "HighRestartCount", "high_restart_count":
 		return "high_restart_count"
 	default:

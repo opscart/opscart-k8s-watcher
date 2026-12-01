@@ -130,7 +130,7 @@
 .ai-ev-row{padding:.55rem 0;border-bottom:1px solid rgba(35,42,69,.6);font-size:.82rem}
 .ai-ev-row:last-child{border-bottom:none}
 .ai-ev-label{color:var(--text-muted);font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.15rem}
-.ai-ev-value{font-family:ui-monospace,Menlo,monospace;font-size:.78rem;color:var(--text-secondary);overflow-wrap:anywhere}
+.ai-ev-value{white-space:pre-wrap;font-family:ui-monospace,Menlo,monospace;font-size:.78rem;color:var(--text-secondary);overflow-wrap:anywhere}
 .ai-ev-note{font-size:.72rem;color:var(--text-muted);font-style:italic;padding:.7rem 0 .2rem}
 
 /* --- accessibility: visible keyboard focus on every interactive element this page adds --- */
@@ -165,7 +165,7 @@
 
   {{template "investigation-tabs" .}}
 
-  {{if .AIConfigured}}
+  {{if and .AIConfigured (not .IncidentEvidenceEnabled)}}
   <div class="ai-disclaimer">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></svg>
     <div>AI-generated hypothesis. Verify it against cluster evidence before acting. OpsCart did not execute any action.</div>
@@ -194,20 +194,20 @@
         <span class="ai-status {{.StatusClass}}" id="ai-status">{{.Status}}</span>
       </div>
       <div class="ai-head-right">
-        {{if .CanInvestigateDeeper}}<button class="ai-secondary-btn ai-investigate-btn" id="ai-investigate-deeper" type="button" data-preview-endpoint="{{.LogSignalsPreviewEndpoint}}" data-refine-endpoint="{{.RefineEndpoint}}" data-selector="{{.Selector}}" data-back-url="{{.BackURL}}" data-refine-timeout-ms="{{.AITimeoutMillis}}">Investigate deeper</button>{{end}}
-        {{if .CanGenerate}}<button class="ai-generate-btn" id="ai-generate" type="button" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}" data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
+        {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<button class="ai-secondary-btn ai-investigate-btn" id="ai-investigate-deeper" type="button" data-preview-endpoint="{{.LogSignalsPreviewEndpoint}}" data-refine-endpoint="{{.RefineEndpoint}}" data-selector="{{.Selector}}" data-back-url="{{.BackURL}}" data-refine-timeout-ms="{{.AITimeoutMillis}}">Investigate deeper</button>{{end}}
+        {{if .CanGenerate}}<button class="ai-generate-btn" id="ai-generate" type="button" data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}" data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
       </div>
     </div>
-    {{if .CanInvestigateDeeper}}<div class="ai-message" id="ai-investigate-result" role="status" hidden></div><button class="ai-secondary-btn" id="ai-investigate-cancel" type="button" hidden>Cancel inspection</button><details id="ai-investigate-details" hidden><summary>Local inspection details</summary><span>Unclassified error-like patterns observed locally: <span id="ai-investigate-unknown-count"></span></span></details><a id="ai-investigate-return" href="{{.BackURL}}" hidden>Return to War Room</a>{{end}}
+    {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<div class="ai-message" id="ai-investigate-result" role="status" hidden></div><button class="ai-secondary-btn" id="ai-investigate-cancel" type="button" hidden>Cancel inspection</button><details id="ai-investigate-details" hidden><summary>Local inspection details</summary><span>Unclassified error-like patterns observed locally: <span id="ai-investigate-unknown-count"></span></span></details><a id="ai-investigate-return" href="{{.BackURL}}" hidden>Return to War Room</a>{{end}}
 
     <div
       id="ai-message"
       class="{{if and .Refined (eq .Status "GENERATED")}}ai-refined-note{{else}}ai-message{{end}}">
-      {{if eq .Status "STALE"}}{{.StaleReason}}{{else}}{{.Message}}{{end}}
+      {{if eq .Status "STALE"}}{{.StaleReason}}{{else if and .IncidentEvidenceEnabled .CanGenerate}}{{if not .Result}}Investigate sends workload evidence and available sanitized log excerpts to your configured AI provider.{{end}}{{else}}{{.Message}}{{end}}
     </div>
 
     {{if or .EvidenceCaptured .GeneratedAt .Provider}}
-    <div class="ai-head-meta">{{if .EvidenceCaptured}}Evidence captured {{.EvidenceCaptured}}{{end}}{{if .GeneratedAt}} · Generated {{.GeneratedAt}}{{end}}{{if .Provider}} · Provider: {{.Provider}} · {{.Model}}{{end}}{{if .Result}} · Model-reported confidence: {{.Result.Confidence}}{{end}}</div>
+    <div class="ai-head-meta">{{if .EvidenceCaptured}}Evidence captured {{.EvidenceCaptured}}{{end}}{{if .GeneratedAt}} · Generated {{.GeneratedAt}}{{end}}{{if .Provider}} · Provider: {{.Provider}} · {{.Model}}{{end}}{{if and .Result (not .IncidentEvidenceEnabled)}} · Model-reported confidence: {{.Result.Confidence}}{{end}}</div>
     {{end}}
     <span class="ai-error" id="ai-error" role="alert" hidden></span>
     {{if or .PodName .ContainerName}}
@@ -223,10 +223,20 @@
 
   {{if .Result}}
   <section class="ai-assessment">
-    <h2>AI assessment</h2>
+    <h2>{{if .IncidentEvidenceEnabled}}Finding{{else}}AI assessment{{end}}</h2>
     <p>{{.Result.Summary}}</p>
   </section>
 
+  {{if .IncidentEvidenceEnabled}}
+  {{with .Result.Recommendations}}{{with index . 0}}
+  <div class="ai-two-col">
+    <section class="ai-panel"><h2>{{if eq $.Result.ActionKind "remediation"}}Remediation{{else}}Next check{{end}}</h2><p>{{.Action}}</p></section>
+    <section class="ai-panel"><h2>Verify</h2><p>{{.Rationale}}</p></section>
+  </div>
+  {{end}}{{else}}{{with .Result.MissingEvidence}}
+  <section class="ai-panel"><h2>Evidence needed</h2><p>{{index . 0}}</p></section>
+  {{end}}{{end}}
+  {{else}}
   <div class="ai-two-col">
     <section class="ai-panel">
       <h2>Possible causes</h2>
@@ -257,14 +267,16 @@
       {{end}}
     </section>
   </div>
+  {{end}}
 
   <details class="ai-evidence-toggle">
     <summary>Evidence supplied by OpsCart <span class="ai-chev">▸</span></summary>
     <div class="ai-evidence-body">
-      {{if .GenerationEvidence}}{{range .GenerationEvidence}}<div class="ai-ev-row"><div class="ai-ev-label">{{.Summary}}</div><div class="ai-ev-value">{{.Details}}</div></div>{{end}}{{else}}<div class="ai-ev-note">Generation-time evidence was not retained.</div>{{end}}
+      {{if .GenerationEvidence}}{{range $i, $ev := .GenerationEvidence}}<div class="ai-ev-row"><div class="ai-ev-label">{{if $.IncidentEvidenceEnabled}}[{{inc $i}}] {{end}}{{.Summary}}</div><div class="ai-ev-value">{{.Details}}</div></div>{{end}}{{else}}<div class="ai-ev-note">Generation-time evidence was not retained.</div>{{end}}
     </div>
   </details>
 
+  {{if not .IncidentEvidenceEnabled}}
   <details class="ai-evidence-toggle">
     <summary>Evidence cited by AI <span class="ai-chev">▸</span></summary>
     <div class="ai-evidence-body">
@@ -272,6 +284,7 @@
       {{if .Result.EvidenceUsed}}{{range .Result.EvidenceUsed}}<div class="ai-ev-row"><div class="ai-ev-value">{{.}}</div></div>{{end}}{{else}}<div class="ai-ev-note">No evidence references returned.</div>{{end}}
     </div>
   </details>
+  {{end}}
 
   {{else if .CurrentEvidence}}
   <details class="ai-evidence-toggle">
@@ -286,7 +299,7 @@
   <div class="footer">OpsCart FinOps Engine &middot; AI Analysis &middot; {{.Identity}}</div>
 </main>
 </div>
-{{if .CanInvestigateDeeper}}
+{{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}
 <dialog class="ai-preview-dialog" id="ai-preview-dialog" aria-labelledby="ai-preview-title">
   <div class="ai-preview-panel">
     <div class="ai-preview-body">
@@ -320,13 +333,15 @@
   if(!button)return;
   button.addEventListener('click',function(){
     button.disabled=true;
+    var originalLabel=button.textContent;
+    var incident=button.dataset.incident==='true';
     var regenerate=button.dataset.regenerate==='1';
-    button.textContent=regenerate?'Regenerating…':'Generating…';
+    button.textContent=incident?'Investigating…':regenerate?'Regenerating…':'Generating…';
     error.hidden=true;
     error.textContent='';
     status.textContent='GENERATING';
     status.className='ai-status generating';
-    message.textContent='Generating an analysis from the captured evidence. No cluster action will be performed.';
+    message.textContent=incident?'Collecting incident evidence and requesting the finding…':'Generating an analysis from the captured evidence. No cluster action will be performed.';
     var endpoint=button.dataset.endpoint;
     endpoint+=(endpoint.indexOf('?')===-1?'?':'&')+(regenerate?'regenerate=1':'');
     fetch(endpoint,{
@@ -347,7 +362,7 @@
       message.textContent=error.textContent;
       error.hidden=false;
       button.disabled=false;
-      button.textContent=regenerate?'Regenerate':'Generate';
+      button.textContent=originalLabel;
     });
   });
 })();

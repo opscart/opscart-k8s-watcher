@@ -17,6 +17,7 @@ import (
 // the AI runtime/cache — never from a live Kubernetes read. See
 // handleInvestigationAIPage.
 type investigationAIPageData struct {
+	IncidentEvidenceEnabled bool
 	investigationSidebarFields
 	investigationTabs
 
@@ -210,6 +211,7 @@ func (srv *server) buildInvestigationAIPageData(scan *clusterScan, cluster, sele
 	data := investigationAIPageData{
 		investigationSidebarFields: srv.buildInvestigationSidebar(cluster, scan, from),
 		investigationTabs:          tabs,
+		IncidentEvidenceEnabled:    srv.incidentEvidenceEnabled,
 		Selector:                   selector,
 		Endpoint:                   warRoomAIEndpoint(cluster),
 		LogSignalsPreviewEndpoint:  aiLogSignalsPreviewEndpoint(cluster),
@@ -266,7 +268,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 					data.Message = warRoomAIRefinedDisclosure
 					data.CurrentEvidence = cloneEvidenceItems(entry.BaseCapture.Request.Evidence)
 					data.EvidenceTabHref = investigationEvidenceHref(entry.BaseCapture.Selection.Issue, cluster, from)
-					if srv.logsEnabled {
+					if srv.logsEnabled && !srv.incidentEvidenceEnabled {
 						data.CanInvestigateDeeper = true
 					}
 					return data
@@ -316,7 +318,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 		}
 		data.CanGenerate = true
 		data.Regenerate = true
-		if srv.logsEnabled {
+		if srv.logsEnabled && !srv.incidentEvidenceEnabled {
 			if _, _, _, err := resolveAILogSignalsTargetWithFallback(scan, cluster, srv.db, selector, srv.aiRuntime.cache); err == nil {
 				data.CanInvestigateDeeper = true
 			}

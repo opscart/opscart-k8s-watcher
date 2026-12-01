@@ -43,6 +43,7 @@ logs:
 ai:
   # Manual War Room AI analysis only; no analysis is triggered automatically.
   enabled: false
+  incidentEvidence: false      # allow bounded sanitized excerpts in the first investigation request
   provider: openai
   baseURL: https://api.openai.com/v1
   model: ""                  # required when enabled

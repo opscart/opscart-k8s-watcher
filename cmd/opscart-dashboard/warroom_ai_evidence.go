@@ -188,7 +188,7 @@ func warRoomAIEvidenceForIssue(scan *clusterScan, issue warRoomIssue) (warRoomAI
 	canonicalType := store.CanonicalIssueType(issue.Type)
 	switch canonicalType {
 	case store.IssueCrashLoop, store.IssueProbeFailure, store.IssueOOMKilled,
-		store.IssueImagePullBackOff, store.IssueHighRestartCount:
+		store.IssueImagePullBackOff, store.IssueHighRestartCount, store.IssuePodStartupBlocked:
 		if scan.wasteAudit != nil {
 			for _, pod := range scan.wasteAudit.StalePods {
 				if pod.Kind == analyzer.StalePodZombie && pod.Namespace == issue.Namespace && pod.Name == issue.Resource && zombieTypeForStatus(pod.Status) == canonicalType {
@@ -292,16 +292,20 @@ func validateAndEncodeWarRoomAIRequest(request aianalysis.AnalysisRequest) ([]by
 			return nil, errWarRoomAIEvidenceTooLarge
 		}
 	}
-	if len(request.Evidence) == 0 || len(request.Evidence) > warRoomAIMaxEvidenceItems {
+	maxItems, maxDetails, maxRequest := warRoomAIMaxEvidenceItems, warRoomAIMaxDetailsBytes, warRoomAIMaxRequestBytes
+	if request.IncidentInvestigation {
+		maxItems, maxDetails, maxRequest = 28, 2048, 32<<10
+	}
+	if len(request.Evidence) == 0 || len(request.Evidence) > maxItems {
 		return nil, errWarRoomAIEvidenceTooLarge
 	}
 	for _, item := range request.Evidence {
-		if len(item.Summary) > warRoomAIMaxSummaryBytes || len(item.Details) > warRoomAIMaxDetailsBytes {
+		if len(item.Summary) > warRoomAIMaxSummaryBytes || len(item.Details) > maxDetails {
 			return nil, errWarRoomAIEvidenceTooLarge
 		}
 	}
 	encoded, err := json.Marshal(request)
-	if err != nil || len(encoded) > warRoomAIMaxRequestBytes {
+	if err != nil || len(encoded) > maxRequest {
 		return nil, errWarRoomAIEvidenceTooLarge
 	}
 	return encoded, nil
@@ -314,7 +318,7 @@ func warRoomAISupports(issue warRoomIssue) bool {
 	}
 	switch store.CanonicalIssueType(issue.Type) {
 	case store.IssueCrashLoop, store.IssueProbeFailure, store.IssueOOMKilled,
-		store.IssueImagePullBackOff, store.IssueHighRestartCount,
+		store.IssueImagePullBackOff, store.IssueHighRestartCount, store.IssuePodStartupBlocked,
 		store.IssuePrivilegedContainer, store.IssueUnprotectedNamespace, store.IssueIdleNamespace:
 		return true
 	default:

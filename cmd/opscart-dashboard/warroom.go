@@ -571,6 +571,8 @@ func classificationForIssue(issueType string) string {
 		return "OOMKilled"
 	case "image_pull_backoff":
 		return "ImagePullBackOff"
+	case store.IssuePodStartupBlocked:
+		return "Pod startup blocked"
 	case "probe_failure":
 		return "Probe failure"
 	case "privileged_container":
@@ -914,7 +916,7 @@ func warRoomIssueURL(issue warRoomIssue, activeCtx string) string {
 func zombieTypeForStatus(status string) string {
 	switch canonical := store.CanonicalIssueType(status); canonical {
 	case store.IssueOOMKilled, store.IssueImagePullBackOff, store.IssueProbeFailure,
-		store.IssueCrashLoop, store.IssueHighRestartCount:
+		store.IssueCrashLoop, store.IssueHighRestartCount, store.IssuePodStartupBlocked:
 		return canonical
 	default:
 		return store.IssueCrashLoop

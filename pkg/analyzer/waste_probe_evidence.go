@@ -10,34 +10,46 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // ================================================================
 // 2. Stale Pods
 // ================================================================
 
-// probeFailurePodsByNamespace fetches Pod events for a namespace ONCE and
-// returns the set of pod names that have at least one probe-failure event
-// (kubelet killing the container because a liveness/startup probe failed).
-//
-// This is the discriminator between "the probe is killing an otherwise-viable
-// container" (ProbeFailure) and "the process is crashing on its own"
-// (CrashLoopBackOff/OOMKilled/etc.) — instantaneous pod state alone cannot
-// tell these apart, since a probe-killed pod alternates between Waiting and
-// Running from one scan to the next.
-//
-// An event-list failure returns an empty map for classification and an error
-// so the audit can preserve that the pod detector was incomplete.
-func (w *WasteAuditor) probeFailurePodsByNamespace(namespace string) (map[string]bool, error) {
+// Each namespace index is built once from the same Warning events used by
+// both snapshot analysis and the direct Kubernetes fallback.
+type podWarningIndex struct {
+	probeFailures  map[string]bool
+	volumeFailures map[types.UID]string
+}
+
+func indexPodWarnings(events []corev1.Event) podWarningIndex {
+	index := podWarningIndex{probeFailurePodsFromEvents(events), make(map[types.UID]string)}
+	for _, ev := range events {
+		if ev.Type != corev1.EventTypeWarning || ev.InvolvedObject.Kind != "Pod" || ev.InvolvedObject.UID == "" {
+			continue
+		}
+		switch ev.Reason {
+		case "FailedAttachVolume", "FailedMount":
+			uid := ev.InvolvedObject.UID
+			if previous := index.volumeFailures[uid]; previous == "" || ev.Reason < previous {
+				index.volumeFailures[uid] = ev.Reason
+			}
+		}
+	}
+	return index
+}
+
+func (w *WasteAuditor) warningsByNamespace(namespace string) (podWarningIndex, error) {
 	events, err := w.clientset.CoreV1().Events(namespace).List(w.ctx, metav1.ListOptions{
 		FieldSelector:  "involvedObject.kind=Pod",
 		TimeoutSeconds: int64Ptr(10),
 	})
 	if err != nil {
-		fmt.Printf("⚠️  Could not list events in namespace %q for probe-failure detection: %v\n", namespace, err)
-		return map[string]bool{}, err
+		return podWarningIndex{}, err
 	}
-	return probeFailurePodsFromEvents(events.Items), nil
+	return indexPodWarnings(events.Items), nil
 }
 
 func probeFailurePodsFromEvents(events []corev1.Event) map[string]bool {
@@ -228,7 +240,7 @@ func (w *WasteAuditor) detectStalePodsWithClusterEvents(audit *WasteAudit, filte
 	// Namespace event cache: fetched at most once per namespace encountered,
 	// not once per pod (a 350-pod cluster must not turn into hundreds of
 	// extra API calls).
-	probeFailurePods := make(map[string]map[string]bool)
+	warnings := make(map[string]podWarningIndex)
 	var eventScanErr error
 
 	for _, pod := range podItems {
@@ -239,20 +251,20 @@ func (w *WasteAuditor) detectStalePodsWithClusterEvents(audit *WasteAudit, filte
 
 		ageDays := int(now.Sub(pod.CreationTimestamp.Time).Hours() / 24)
 
-		if _, ok := probeFailurePods[pod.Namespace]; !ok {
+		if _, ok := warnings[pod.Namespace]; !ok {
 			if eventsByNamespace != nil {
-				probeFailurePods[pod.Namespace] = probeFailurePodsFromEvents(eventsByNamespace[pod.Namespace])
+				warnings[pod.Namespace] = indexPodWarnings(eventsByNamespace[pod.Namespace])
 			} else {
 				var err error
-				probeFailurePods[pod.Namespace], err = w.probeFailurePodsByNamespace(pod.Namespace)
+				warnings[pod.Namespace], err = w.warningsByNamespace(pod.Namespace)
 				if err != nil && eventScanErr == nil {
 					eventScanErr = fmt.Errorf("list pod events in namespace %q: %w", pod.Namespace, err)
 				}
 			}
 		}
-		hasProbeFailureEvent := probeFailurePods[pod.Namespace][pod.Name]
+		podWarnings := warnings[pod.Namespace]
 
-		if stale, ok := evaluateStalePod(pod, ageDays, hasProbeFailureEvent, w.minAgeDays, now); ok {
+		if stale, ok := evaluateStalePod(pod, ageDays, podWarnings, w.minAgeDays, now); ok {
 			audit.StalePods = append(audit.StalePods, stale)
 		}
 	}
@@ -273,13 +285,16 @@ func (w *WasteAuditor) detectStalePodsWithClusterEvents(audit *WasteAudit, filte
 // identical inputs. Callers are responsible for the isInfraPattern skip and
 // for computing ageDays themselves (docs/08 Phase 4D.5: the infra skip must
 // happen before any per-namespace Event evidence is gathered, not after).
-func evaluateStalePod(pod corev1.Pod, ageDays int, hasProbeFailureEvent bool, minAgeDays int, now time.Time) (StalePod, bool) {
+func evaluateStalePod(pod corev1.Pod, ageDays int, warnings podWarningIndex, minAgeDays int, now time.Time) (StalePod, bool) {
 	// ── ACTIVE POD-FAILURE CLASSIFICATION ───────────────────────
 	// The CLI and dashboard reduce the same independent container signals
 	// through pkg/classify. classifyStalePodFailure deliberately inspects
 	// every container before deciding; API container order cannot choose
 	// the winning issue. Age is not a gate for an active malfunction.
-	if stale, ok := classifyStalePodFailure(pod, ageDays, hasProbeFailureEvent); ok {
+	if stale, ok := classifyStalePodFailure(pod, ageDays, warnings.probeFailures[pod.Name]); ok {
+		return stale, true
+	}
+	if stale, ok := classifyPodStartup(pod, ageDays, warnings.volumeFailures[pod.UID]); ok {
 		return stale, true
 	}
 
@@ -362,7 +377,7 @@ func analyzeStalePods(pods []corev1.Pod, warningEvents []corev1.Event, minAgeDay
 		eventsByNamespace[event.Namespace] = append(eventsByNamespace[event.Namespace], event)
 	}
 
-	probeFailurePods := make(map[string]map[string]bool)
+	warnings := make(map[string]podWarningIndex)
 	var stalePods []StalePod
 
 	for _, pod := range pods {
@@ -372,12 +387,12 @@ func analyzeStalePods(pods []corev1.Pod, warningEvents []corev1.Event, minAgeDay
 
 		ageDays := int(now.Sub(pod.CreationTimestamp.Time).Hours() / 24)
 
-		if _, ok := probeFailurePods[pod.Namespace]; !ok {
-			probeFailurePods[pod.Namespace] = probeFailurePodsFromEvents(eventsByNamespace[pod.Namespace])
+		if _, ok := warnings[pod.Namespace]; !ok {
+			warnings[pod.Namespace] = indexPodWarnings(eventsByNamespace[pod.Namespace])
 		}
-		hasProbeFailureEvent := probeFailurePods[pod.Namespace][pod.Name]
+		podWarnings := warnings[pod.Namespace]
 
-		if stale, ok := evaluateStalePod(pod, ageDays, hasProbeFailureEvent, minAgeDays, now); ok {
+		if stale, ok := evaluateStalePod(pod, ageDays, podWarnings, minAgeDays, now); ok {
 			stalePods = append(stalePods, stale)
 		}
 	}

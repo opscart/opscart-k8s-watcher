@@ -82,21 +82,22 @@ func (s *clusterScan) securityScore() int {
 // ── Server ────────────────────────────────────────────────────────────────────
 
 type server struct {
-	clusterList         []string
-	mu                  sync.RWMutex
-	states              map[string]*dashboardState
-	db                  store.Store
-	retentionDays       int
-	dbPersistent        bool
-	auth                *authConfig
-	aiProvider          aianalysis.AIProvider
-	aiRuntime           *warRoomAIRuntime
-	backgroundWG        sync.WaitGroup
-	logsEnabled         bool
-	kubeClientFor       kubeClientFactory
-	podLogReader        podLogReaderFunc
-	investigationMu     sync.RWMutex
-	latestInvestigation investigationObservation
+	clusterList             []string
+	mu                      sync.RWMutex
+	states                  map[string]*dashboardState
+	db                      store.Store
+	retentionDays           int
+	dbPersistent            bool
+	auth                    *authConfig
+	aiProvider              aianalysis.AIProvider
+	aiRuntime               *warRoomAIRuntime
+	backgroundWG            sync.WaitGroup
+	incidentEvidenceEnabled bool
+	logsEnabled             bool
+	kubeClientFor           kubeClientFactory
+	podLogReader            podLogReaderFunc
+	investigationMu         sync.RWMutex
+	latestInvestigation     investigationObservation
 
 	// aiLogSignalsPreviewCache and aiOperationCooldown back the operator-
 	// approved log-derived-evidence refinement flow (ai_log_signals.go,

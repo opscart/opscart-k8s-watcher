@@ -24,10 +24,12 @@ const (
 	EvidenceLifecycle     EvidenceType = "lifecycle"
 	// EvidenceLogSignals identifies a controlled, locally derived diagnostic
 	// signal item: fixed category names and integer counts classified from
-	// bounded previous-container logs. It never carries raw log lines,
+	// bounded container logs. It never carries raw log lines,
 	// excerpts, stack traces, or any other log-derived free-form string —
 	// see cmd/opscart-dashboard/ai_log_signals.go, the sole producer.
 	EvidenceLogSignals EvidenceType = "log_signals"
+	// EvidenceLogExcerpt is an operator-enabled excerpt produced by the outbound sanitizer.
+	EvidenceLogExcerpt EvidenceType = "log_excerpt"
 )
 
 // EvidenceItem is the sanitization boundary for provider transmission.
@@ -43,15 +45,18 @@ type EvidenceItem struct {
 // AnalysisRequest contains only the issue identity and evidence eligible for
 // transmission to an AI provider.
 type AnalysisRequest struct {
-	Cluster       string         `json:"cluster"`
-	Namespace     string         `json:"namespace"`
-	ResourceKind  string         `json:"resource_kind"`
-	ResourceName  string         `json:"resource_name"`
-	IssueType     string         `json:"issue_type"`
-	Severity      string         `json:"severity"`
-	FirstDetected time.Time      `json:"first_detected"`
-	ReopenCount   int            `json:"reopen_count"`
-	Evidence      []EvidenceItem `json:"evidence"`
+	// IncidentInvestigation selects the investigation contract even when evidence collection
+	// found no logs. It is local policy, independent of any text in Evidence.
+	IncidentInvestigation bool           `json:"-"`
+	Cluster               string         `json:"cluster"`
+	Namespace             string         `json:"namespace"`
+	ResourceKind          string         `json:"resource_kind"`
+	ResourceName          string         `json:"resource_name"`
+	IssueType             string         `json:"issue_type"`
+	Severity              string         `json:"severity"`
+	FirstDetected         time.Time      `json:"first_detected"`
+	ReopenCount           int            `json:"reopen_count"`
+	Evidence              []EvidenceItem `json:"evidence"`
 }
 
 // Confidence is the provider's confidence in its evidence-bound analysis.
@@ -69,7 +74,7 @@ type LikelyCause struct {
 	Rationale string `json:"rationale"`
 }
 
-// Recommendation is a read-only operator action with its rationale.
+// Recommendation describes an operator action. For incident investigations Rationale describes verification.
 type Recommendation struct {
 	Action    string `json:"action"`
 	Rationale string `json:"rationale"`
@@ -77,6 +82,7 @@ type Recommendation struct {
 
 // AnalysisResponse is independent of any provider wire format or UI rendering.
 type AnalysisResponse struct {
+	ActionKind      string           `json:"action_kind,omitempty"`
 	Summary         string           `json:"summary"`
 	LikelyCauses    []LikelyCause    `json:"likely_causes"`
 	Recommendations []Recommendation `json:"recommendations"`
@@ -95,7 +101,13 @@ func validateRequest(req AnalysisRequest) error {
 	if req.ReopenCount < 0 {
 		return fmt.Errorf("reopen count cannot be negative")
 	}
+	if req.IncidentInvestigation && len(req.Evidence) == 0 {
+		return fmt.Errorf("incident investigation requires evidence")
+	}
 	for i, item := range req.Evidence {
+		if item.Type == EvidenceLogExcerpt && !req.IncidentInvestigation {
+			return fmt.Errorf("evidence item %d: log excerpt outside incident investigation", i)
+		}
 		if !validEvidenceType(item.Type) {
 			return fmt.Errorf("evidence item %d has unsupported type", i)
 		}
@@ -108,7 +120,7 @@ func validateRequest(req AnalysisRequest) error {
 
 func validEvidenceType(value EvidenceType) bool {
 	switch value {
-	case EvidenceObservation, EvidenceMetric, EvidenceEvent, EvidenceConfiguration, EvidenceLifecycle, EvidenceLogSignals:
+	case EvidenceObservation, EvidenceMetric, EvidenceEvent, EvidenceConfiguration, EvidenceLifecycle, EvidenceLogSignals, EvidenceLogExcerpt:
 		return true
 	default:
 		return false

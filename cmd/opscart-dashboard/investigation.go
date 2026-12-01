@@ -222,7 +222,7 @@ type blastSharedDep struct {
 	SharedItems    []string // names of the shared CMs/Secrets
 }
 
-func investigationHints(issueType string, stateReason string, restarts int32, pod *corev1.Pod, namespace string) []investigationHint {
+func investigationHints(issueType string, containerName string, restarts int32, pod *corev1.Pod, namespace string) []investigationHint {
 	var hints []investigationHint
 
 	switch issueType {
@@ -342,23 +342,7 @@ func investigationHints(issueType string, stateReason string, restarts int32, po
 			),
 		})
 	case "probe_failure":
-		hints = append(hints, investigationHint{
-			Confidence: "high",
-			Title:      "Check what the startup/liveness probe is actually testing",
-			Reason:     "The container is starting and running, but kubelet is killing it for failing its configured probe — the app itself may be healthy.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
-		})
-		hints = append(hints, investigationHint{
-			Confidence: "high",
-			Title:      "Compare probe timing against real startup time",
-			Reason:     "A probe that fires before the app finishes initializing will kill a healthy container. Check initialDelaySeconds, periodSeconds, and failureThreshold against actual startup time.",
-		})
-		hints = append(hints, investigationHint{
-			Confidence: "medium",
-			Title:      "Check previous container logs for the probe endpoint's response",
-			Reason:     "If the probe hits an HTTP endpoint, the app's own logs often show why that endpoint returned an error or timed out.",
-			Command:    fmt.Sprintf("kubectl logs %s -n %s --previous", pod.Name, pod.Namespace),
-		})
+		hints = probeInvestigationHints(pod, containerName)
 
 	default:
 		hints = append(hints, investigationHint{
@@ -1049,6 +1033,15 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// For a probe finding prefer an unambiguous target from the live status over the
+	// log viewer's default (the first container in the pod spec).
+	probeTarget := ""
+	if issueType == store.IssueProbeFailure {
+		probeTarget = probeInvestigationContainer(pod, data.ContainerName)
+		if probeTarget != "" {
+			data.ContainerName = probeTarget
+		}
+	}
 	// Status
 	data.Phase = string(pod.Status.Phase)
 	data.AgeDays = int(time.Since(pod.CreationTimestamp.Time).Hours() / 24)
@@ -1056,7 +1049,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.Severity = "critical"
 	for _, cs := range pod.Status.ContainerStatuses {
 		data.Restarts += cs.RestartCount
-		if state := effectiveContainerState(cs); state != "" && data.StateReason == "" {
+		if state := effectiveContainerState(cs); state != "" && data.StateReason == "" && (issueType != store.IssueProbeFailure || cs.Name == probeTarget) {
 			data.StateReason = state
 			if data.ContainerName == "" {
 				data.ContainerName = cs.Name
@@ -1084,7 +1077,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.DescribeCommand = fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace)
 	data.Events = podEvents(clientset, namespace, podName, 10)
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
-	data.Hints = investigationHints(issueType, data.StateReason, data.Restarts, pod, namespace)
+	data.Hints = investigationHints(issueType, probeTarget, data.Restarts, pod, namespace)
 
 	// Blast radius
 	namespacePods, err := clientset.CoreV1().Pods(namespace).List(context.TODO(), metav1.ListOptions{})
@@ -1129,9 +1122,11 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	// Investigation commands
 	data.OperationalSummary = buildOperationalSummary(&data)
 	data.Commands = []string{
-		fmt.Sprintf("kubectl logs %s -n %s --previous", podName, namespace),
 		fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace),
 		fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s --sort-by='.lastTimestamp'", namespace, podName),
+	}
+	if issueType != store.IssueProbeFailure && data.Restarts > 0 {
+		data.Commands = append(data.Commands, fmt.Sprintf("kubectl logs %s -n %s --previous", podName, namespace))
 	}
 	if data.OwnerKind == "Deployment" {
 		data.Commands = append(data.Commands,
