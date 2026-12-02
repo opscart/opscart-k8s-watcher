@@ -119,8 +119,10 @@ func investigationGap(summary string, err error) aianalysis.EvidenceItem {
 	return aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: summary, Details: "source_unavailable=" + reason}
 }
 
-func investigationTarget(pod *corev1.Pod, issue warRoomIssue) (*corev1.Container, *corev1.ContainerStatus) {
-	// Sequential init blocks outrank app-container PodInitializing placeholders.
+// blockingInitContainer returns the first init container that has not completed
+// successfully, with its own status (nil if it has none yet). Restartable
+// sidecar init containers that are running do not block.
+func blockingInitContainer(pod *corev1.Pod) (*corev1.Container, *corev1.ContainerStatus) {
 	for i := range pod.Spec.InitContainers {
 		c := &pod.Spec.InitContainers[i]
 		var s *corev1.ContainerStatus
@@ -139,6 +141,14 @@ func investigationTarget(pod *corev1.Pod, issue warRoomIssue) (*corev1.Container
 		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways && s.Started != nil && *s.Started {
 			continue
 		}
+		return c, s
+	}
+	return nil, nil
+}
+
+func investigationTarget(pod *corev1.Pod, issue warRoomIssue) (*corev1.Container, *corev1.ContainerStatus) {
+	// Sequential init blocks outrank app-container PodInitializing placeholders.
+	if c, s := blockingInitContainer(pod); c != nil {
 		return c, s
 	}
 	name := issue.Container

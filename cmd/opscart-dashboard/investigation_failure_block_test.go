@@ -13,6 +13,10 @@ import (
 
 func assertBlocks(t *testing.T, got failureSelection, want failureSelection) {
 	t.Helper()
+	got.Blocks = append([]failureBlock(nil), got.Blocks...) // positions have their own tests
+	for i := range got.Blocks {
+		got.Blocks[i].Positions, got.Blocks[i].Start, got.Blocks[i].End = nil, 0, 0
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("selection differs: blocks=%d want=%d ambiguous=%v/%v omittedBlocks=%d/%d",
 			len(got.Blocks), len(want.Blocks), got.Ambiguous, want.Ambiguous, got.OmittedBlocks, want.OmittedBlocks)
@@ -120,22 +124,61 @@ func TestSelectFailureBlocksBoundsLongLines(t *testing.T) {
 	}
 }
 
-// The prototype must stay out of the request path until a task wires it in.
-func TestFailureBlockSelectionIsNotWired(t *testing.T) {
+// The block preview is connected to exactly one place: the Evidence page's preview
+// handler. It must stay out of every AI provider path, and neither the handler nor
+// the code it runs may reach the provider, the incident store or application logs.
+func TestFailureBlockPreviewBoundaries(t *testing.T) {
+	allowedUsers := map[string]bool{
+		"investigation_failure_block.go":     true,
+		"investigation_failure_redaction.go": true,
+		"investigation_failure_preview.go":   true,
+	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") || file == "investigation_failure_block.go" {
+		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(data), "selectFailureBlocks") || strings.Contains(string(data), "failureSelection") {
-			t.Errorf("%s uses the prototype", file)
+		text := string(data)
+		if !allowedUsers[file] && (strings.Contains(text, "selectFailureBlocks") || strings.Contains(text, "redactFailureSelection")) {
+			t.Errorf("%s uses the failure-block preview; only the preview handler may", file)
+		}
+		if allowedUsers[file] {
+			for _, forbidden := range []string{"aiProvider", ".Analyze(", "aianalysis", "srv.db", "getState(", "log.Print", "log.Fatal", "slog.", "database/sql", "os.Stdout", "os.Stderr"} {
+				if strings.Contains(text, forbidden) {
+					t.Errorf("%s references %q", file, forbidden)
+				}
+			}
 		}
 	}
+	page, err := os.ReadFile("templates/investigation.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(page)
+	for _, want := range []string{"/api/investigation/failure-blocks/preview", "inv-block-preview"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("Evidence page lacks %q", want)
+		}
+	}
+	if i := strings.Index(script, "inv-block-preview-output"); i >= 0 && strings.Contains(script[i:], "innerHTML") {
+		t.Error("the preview must render with textContent, never innerHTML")
+	}
+}
+
+func TestSelectFailureBlocksExcludesPEMRegions(t *testing.T) {
+	inside := []string{"-----BEGIN PRIVATE KEY-----", "ERROR inside secret failure", "Caused by: example.InsideException: x", "-----END PRIVATE KEY-----"}
+	got := selectFailureBlocks([]byte(stamped(append(append([]string{}, inside...), "ERROR outside failure")...)))
+	assertBlocks(t, got, failureSelection{Blocks: []failureBlock{block(0, "ERROR outside failure")}})
+	if got.Blocks[0].Start != 4 {
+		t.Errorf("outside block starts at line %d, want 4", got.Blocks[0].Start)
+	}
+	unterminated := selectFailureBlocks([]byte(stamped("ERROR before", "-----BEGIN PRIVATE KEY-----", "ERROR after the key starts")))
+	assertBlocks(t, unterminated, failureSelection{Blocks: []failureBlock{block(0, "ERROR before")}})
 }

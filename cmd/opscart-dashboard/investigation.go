@@ -1042,6 +1042,13 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 			data.ContainerName = probeTarget
 		}
 	}
+	// An init container that has not completed is why the app cannot start; its
+	// status outranks the app's PodInitializing placeholder as the default focus.
+	if data.ContainerName == "" {
+		if blocking, _ := blockingInitContainer(pod); blocking != nil {
+			data.ContainerName = blocking.Name
+		}
+	}
 	// Status
 	data.Phase = string(pod.Status.Phase)
 	data.AgeDays = int(time.Since(pod.CreationTimestamp.Time).Hours() / 24)

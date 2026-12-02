@@ -28,6 +28,9 @@ const (
 
 type failureBlock struct {
 	Lines     []string // selected raw lines in log order
+	Positions []int    // source line index (0-based) of each selected line
+	Start     int      // first and last source line of the block, inclusive; a
+	End       int      // native status that follows a native header is included
 	Omitted   int      // continuation lines of the block that were not selected
 	Truncated bool
 }
@@ -65,6 +68,10 @@ var (
 
 type openBlock struct {
 	header    string
+	start     int
+	end       int
+	causePos  []int
+	native    bool // a native block header was seen; its status line may follow
 	severity  bool // header is a bare severity record whose throwable may follow
 	causes    []string
 	omitted   int
@@ -75,9 +82,22 @@ func selectFailureBlocks(data []byte) failureSelection {
 	var blocks []*openBlock
 	var cur *openBlock
 	state := stackNone
-	for len(data) > 0 {
+	inPEM := false
+	for lineNo := 0; len(data) > 0; lineNo++ {
 		var raw []byte
 		raw, data, _ = bytes.Cut(data, []byte("\n"))
+		// A PEM-delimited region is excluded from the whole read, exactly as the
+		// excerpt sanitizer excludes it; block spans and later slices of the read
+		// must never reach into it, so the boundary is enforced here, once, over
+		// the full input.
+		if bytes.Contains(raw, []byte("-----BEGIN ")) {
+			inPEM = true
+		}
+		if inPEM {
+			inPEM = !bytes.Contains(raw, []byte("-----END "))
+			cur, state = nil, stackNone
+			continue
+		}
 		text, indented := recordText(string(raw))
 		if text == "" {
 			continue
@@ -87,11 +107,19 @@ func selectFailureBlocks(data []byte) failureSelection {
 			continue
 		}
 		if cur != nil {
+			if _, isStatus := parseNativeDiagnostic(text); isStatus && cur.native {
+				cur.end, cur.native = lineNo, false // the native block's own status line
+				continue
+			}
 			if role, next, ok := continuation(text, indented, state, cur); ok {
 				state = next
-				if role == "cause" {
+				cur.end = lineNo
+				switch {
+				case role == "cause":
 					cur.causes = append(cur.causes, text)
-				} else {
+					cur.causePos = append(cur.causePos, lineNo)
+					cur.native = nativeHeader.MatchString(text)
+				default:
 					cur.omitted++
 				}
 				continue
@@ -100,7 +128,7 @@ func selectFailureBlocks(data []byte) failureSelection {
 		cur, state = nil, stackNone
 		if severityStart.MatchString(text) || runtimeStart.MatchString(text) || exceptionForm.MatchString(text) ||
 			causeLine.MatchString(text) || terminationEnd.MatchString(text) {
-			cur = &openBlock{header: text, severity: severityStart.MatchString(text) && !exceptionForm.MatchString(text)}
+			cur = &openBlock{start: lineNo, end: lineNo, header: text, severity: severityStart.MatchString(text) && !exceptionForm.MatchString(text)}
 			blocks = append(blocks, cur)
 			switch {
 			case strings.HasPrefix(text, "Traceback ("):
@@ -165,11 +193,12 @@ func compactFailureBlocks(blocks []*openBlock) failureSelection {
 	}
 	selection.Ambiguous = len(blocks)+selection.OmittedBlocks > 1
 	for _, b := range blocks {
-		lines := []string{b.header}
+		lines, positions := []string{b.header}, []int{b.start}
 		for _, i := range keptCauses(b) {
 			lines = append(lines, b.causes[i])
+			positions = append(positions, b.causePos[i])
 		}
-		out := failureBlock{Omitted: b.omitted + len(b.causes) - (len(lines) - 1)}
+		out := failureBlock{Omitted: b.omitted + len(b.causes) - (len(lines) - 1), Positions: positions, Start: b.start, End: b.end}
 		for _, line := range lines {
 			short, cut := boundLine(line)
 			out.Lines = append(out.Lines, short)
