@@ -12,10 +12,24 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// firstInvestigationExcerpt runs the operator's first one-click request against
-// a pod whose current or previous container log is raw, and returns the log
-// excerpt item exactly as the fake provider received it.
+// firstInvestigationExcerpt returns the log excerpt item exactly as the fake
+// provider received it in the operator's first request.
 func firstInvestigationExcerpt(t *testing.T, previous bool, raw string) aianalysis.EvidenceItem {
+	t.Helper()
+	request := firstInvestigationRequest(t, previous, raw)
+	for _, item := range request.Evidence {
+		if item.Type == aianalysis.EvidenceLogExcerpt {
+			return item
+		}
+	}
+	t.Fatal("provider received no log excerpt")
+	return aianalysis.EvidenceItem{}
+}
+
+// firstInvestigationRequest runs the operator's first one-click request against
+// a pod whose current or previous container log is raw, and returns the complete
+// request the fake provider received.
+func firstInvestigationRequest(t *testing.T, previous bool, raw string) aianalysis.AnalysisRequest {
 	t.Helper()
 	scan, db, pod := aiLogSignalsCrashFixture("prod", 0, false, false, 0)
 	status := "ProbeFailure"
@@ -35,7 +49,7 @@ func firstInvestigationExcerpt(t *testing.T, previous bool, raw string) aianalys
 	srv, _, _ := newAILogSignalsTestServer("prod", scan, db, provider, pod)
 	srv.incidentEvidenceEnabled = true
 	srv.podLogReader = func(_ context.Context, _ kubernetes.Interface, _, _ string, opts *corev1.PodLogOptions) ([]byte, error) {
-		if opts.Previous != previous || !opts.Timestamps {
+		if opts.Previous != previous || !opts.Timestamps || *opts.TailLines != investigationLogTailLines || *opts.LimitBytes != investigationLogMaxBytes {
 			t.Fatalf("unexpected log options %+v", opts)
 		}
 		return []byte(raw), nil
@@ -48,13 +62,7 @@ func firstInvestigationExcerpt(t *testing.T, previous bool, raw string) aianalys
 	if r.Code != 200 || provider.calls != 1 {
 		t.Fatalf("first investigation HTTP %d: %s", r.Code, r.Body.String())
 	}
-	for _, item := range provider.requests[0].Evidence {
-		if item.Type == aianalysis.EvidenceLogExcerpt {
-			return item
-		}
-	}
-	t.Fatal("provider received no log excerpt")
-	return aianalysis.EvidenceItem{}
+	return provider.requests[0]
 }
 
 // stamped prefixes each line like `kubectl logs --timestamps` does.
