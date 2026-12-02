@@ -61,6 +61,8 @@ type investigationTabs struct {
 	AITabHref       string
 	AIAvailable     bool
 	AIConfigured    bool
+	// IssueSelector is the opaque selector of the issue, empty when none resolves.
+	IssueSelector string
 }
 
 // buildInvestigationSidebar builds the sidebar/navigation fields shared by
@@ -96,20 +98,24 @@ type investigationPageData struct {
 	investigationTabs
 
 	// Pod identity
-	PodName          string
-	Namespace        string
-	IssueType        string // crash_loop, image_pull_backoff, oomkilled, privileged_container, probe_failure...
-	Severity         string
-	OwnerKind        string // Deployment / StatefulSet / Job / (none)
-	OwnerName        string
-	ContainerName    string // set when the finding is container-scoped (e.g. privileged_container); empty otherwis
-	LogContainers    []investigationLogContainer
-	LogsAvailable    bool
-	DefaultLogSource string
-	WorkloadLabel    string
-	TrackingLabel    string
-	PodAge           string
-	DescribeCommand  string
+	PodName       string
+	Namespace     string
+	IssueType     string // crash_loop, image_pull_backoff, oomkilled, privileged_container, probe_failure...
+	Severity      string
+	OwnerKind     string // Deployment / StatefulSet / Job / (none)
+	OwnerName     string
+	ContainerName string // set when the finding is container-scoped (e.g. privileged_container); empty otherwis
+	LogContainers []investigationLogContainer
+	LogsAvailable bool
+	// EvidencePreviewAvailable shows "Evidence to send" in Container Logs: logs and AI
+	// incident evidence are enabled and the issue resolves to an AI selector.
+	EvidencePreviewAvailable bool
+	EvidencePreviewEndpoint  string
+	DefaultLogSource         string
+	WorkloadLabel            string
+	TrackingLabel            string
+	PodAge                   string
+	DescribeCommand          string
 
 	// Status
 	Phase         string
@@ -1063,9 +1069,22 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 			}
 		}
 	}
+	// Current Observation describes one container. When that container is an init
+	// container, its name, state and restart count all come from its own status entry,
+	// not from the application containers' statuses.
+	if initStatus := containerStatusNamed(pod.Status.InitContainerStatuses, data.ContainerName); initStatus != nil && data.ContainerName != "" {
+		data.Restarts = initStatus.RestartCount
+		data.StateReason = effectiveContainerState(*initStatus)
+		if data.StateReason == "" && initStatus.State.Running != nil {
+			data.StateReason = "Running"
+		}
+	}
 	populateInvestigationLogContainers(&data, pod)
 	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 &&
 		isActiveInvestigationTarget(scan, namespace, podName, issueType)
+	data.EvidencePreviewAvailable = data.LogsAvailable && srv.incidentEvidenceEnabled && srv.aiProvider != nil &&
+		data.AIAvailable && data.IssueSelector != ""
+	data.EvidencePreviewEndpoint = evidencePreviewEndpoint(ctx)
 
 	// Owner, events, related resources, hints
 	ownerResolver := newOwnerResolver(clientset)

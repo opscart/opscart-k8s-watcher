@@ -1,0 +1,90 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"sync"
+	"time"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
+)
+
+const (
+	evidenceSnapshotTTL      = 15 * time.Minute
+	evidenceSnapshotCapacity = 32
+)
+
+// evidenceSnapshot is the complete sanitized evidence an operator previewed for one
+// issue. Investigate sends exactly this set; the cluster is not read again, so a
+// restart after the preview can never substitute another container run. Only
+// sanitized items are held, in memory, until the snapshot expires.
+type evidenceSnapshot struct {
+	id, cluster, selector string
+	captured              time.Time
+	baseHash              string
+	focus                 investigationFocus        // the container and run the operator selected
+	base, stableBase      []aianalysis.EvidenceItem // the issue's own evidence, as captured
+	collected             []aianalysis.EvidenceItem // pod state, events and the log excerpt
+}
+
+// evidence is everything the provider receives, in citation order.
+func (s *evidenceSnapshot) evidence() []aianalysis.EvidenceItem {
+	return append(cloneEvidenceItems(s.base), s.collected...)
+}
+
+type evidenceSnapshotStore struct {
+	mu    sync.Mutex
+	now   func() time.Time
+	items map[string]*evidenceSnapshot
+	order []string
+}
+
+func newEvidenceSnapshotStore(now func() time.Time) *evidenceSnapshotStore {
+	return &evidenceSnapshotStore{now: now, items: map[string]*evidenceSnapshot{}}
+}
+
+func (store *evidenceSnapshotStore) put(snapshot *evidenceSnapshot) string {
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	snapshot.id = hex.EncodeToString(raw[:])
+	snapshot.captured = store.now()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.pruneLocked()
+	for len(store.order) >= evidenceSnapshotCapacity {
+		delete(store.items, store.order[0])
+		store.order = store.order[1:]
+	}
+	store.items[snapshot.id] = snapshot
+	store.order = append(store.order, snapshot.id)
+	return snapshot.id
+}
+
+// get returns the snapshot only for the cluster and issue it was captured for.
+func (store *evidenceSnapshotStore) get(id, cluster, selector string) (*evidenceSnapshot, bool) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.pruneLocked()
+	snapshot, ok := store.items[id]
+	if !ok || snapshot.cluster != cluster || snapshot.selector != selector {
+		return nil, false
+	}
+	return snapshot, true
+}
+
+func (store *evidenceSnapshotStore) pruneLocked() {
+	kept := store.order[:0]
+	for _, id := range store.order {
+		if store.now().Sub(store.items[id].captured) > evidenceSnapshotTTL {
+			delete(store.items, id)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	store.order = kept
+}
+
+func (srv *server) evidenceSnapshots() *evidenceSnapshotStore {
+	srv.snapshotsOnce.Do(func() { srv.snapshots = newEvidenceSnapshotStore(time.Now) })
+	return srv.snapshots
+}

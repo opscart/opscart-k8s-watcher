@@ -19,9 +19,60 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+// investigationFocus is the operator's explicit choice on the Evidence page: which
+// container's log, and its current or previous run. The zero value keeps the
+// automatic selection the one-click flow has always used.
+type investigationFocus struct {
+	Container string
+	Run       string // "", "current" or "previous"
+}
+
+var (
+	errFocusContainerUnknown = errors.New("container not found in the pod")
+	errFocusRunUnavailable   = errors.New("previous run unavailable for the container")
+)
+
+// focusedLogTarget finds a named container, init or regular, with its own status.
+func focusedLogTarget(pod *corev1.Pod, name string) (*corev1.Container, *corev1.ContainerStatus, bool) {
+	for i := range pod.Spec.InitContainers {
+		if pod.Spec.InitContainers[i].Name == name {
+			return &pod.Spec.InitContainers[i], containerStatusNamed(pod.Status.InitContainerStatuses, name), true
+		}
+	}
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name == name {
+			return &pod.Spec.Containers[i], containerStatusNamed(pod.Status.ContainerStatuses, name), true
+		}
+	}
+	return nil, nil, false
+}
+
+func containerStatusNamed(statuses []corev1.ContainerStatus, name string) *corev1.ContainerStatus {
+	for i := range statuses {
+		if statuses[i].Name == name {
+			return &statuses[i]
+		}
+	}
+	return nil
+}
+
 // Supplement the incident snapshot only during an operator-requested investigation.
 // All names passed to the API come from the server selection or the live Pod manifest.
 func (srv *server) collectInvestigationEvidence(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture) []aianalysis.EvidenceItem {
+	items, _ := srv.collectInvestigationEvidenceFor(ctx, cluster, scan, capture, investigationFocus{})
+	return items
+}
+
+// collectInvestigationEvidenceFor honors an explicit container and run. A container
+// the pod does not have, or a previous run that never existed, is an error the caller
+// reports; it is never replaced by a different container or run.
+func (srv *server) collectInvestigationEvidenceFor(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus) ([]aianalysis.EvidenceItem, error) {
+	var focusErr error
+	items := srv.collectEvidence(ctx, cluster, scan, capture, focus, &focusErr)
+	return items, focusErr
+}
+
+func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus, focusErr *error) []aianalysis.EvidenceItem {
 	issue := capture.Selection.Issue
 	kind := store.CanonicalIssueType(issue.Type)
 	if issue.IsNode || (!logSignalsSupportedIssueType(issue) && kind != store.IssuePodStartupBlocked) {
@@ -52,6 +103,13 @@ func (srv *server) collectInvestigationEvidence(ctx context.Context, cluster str
 	}
 	items = append(items, investigationVolumeEvidence(ctx, client, pod)...)
 	target, status := investigationTarget(pod, issue)
+	if focus.Container != "" {
+		var found bool
+		if target, status, found = focusedLogTarget(pod, focus.Container); !found {
+			*focusErr = errFocusContainerUnknown
+			return nil
+		}
+	}
 	if target == nil {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=no_unambiguous_container"})
 	}
@@ -74,6 +132,16 @@ func (srv *server) collectInvestigationEvidence(ctx context.Context, cluster str
 	}
 	source := "current"
 	switch {
+	case focus.Run == "previous":
+		if status.RestartCount == 0 {
+			*focusErr = errFocusRunUnavailable
+			return nil
+		}
+		source = "previous"
+	case focus.Run == "current" && status.State.Waiting != nil && status.RestartCount > 0:
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "container=" + target.Name + "; run=current; source_unavailable=current_run_not_running; waiting_reason=" + warRoomAIReason(status.State.Waiting.Reason)})
+	case focus.Run == "current" && status.State.Waiting == nil:
+		// The container's current run, as asked.
 	case status.State.Waiting != nil && status.RestartCount == 0:
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=no_observed_container_run; waiting_reason=" + warRoomAIReason(status.State.Waiting.Reason)})
 	case status.State.Terminated != nil:
@@ -97,7 +165,7 @@ func (srv *server) collectInvestigationEvidence(ctx context.Context, cluster str
 	if len(data) == 0 {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=empty_log_stream"})
 	}
-	excerpt := sanitizedLogExcerpt(data)
+	excerpt := failureContextExcerpt(data).Text
 	if excerpt == "" {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=no_shareable_diagnostic_excerpt"})
 	}

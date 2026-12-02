@@ -82,8 +82,10 @@ type warRoomAICacheEntry struct {
 	Provider         string
 	Model            string
 	EvidenceCaptured time.Time
-	GeneratedAt      time.Time
-	Response         aianalysis.AnalysisResponse
+	// SnapshotID is the previewed evidence snapshot Investigate submitted, if any.
+	SnapshotID  string
+	GeneratedAt time.Time
+	Response    aianalysis.AnalysisResponse
 	// Evidence is the exact sanitized evidence transmitted for this
 	// generation (see aianalysis.AnalysisRequest.Evidence). Kept alongside
 	// Response so a stale result can still show the evidence it was

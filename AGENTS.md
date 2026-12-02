@@ -611,7 +611,20 @@ Line count is not a success metric by itself.
 Use it to detect responsibility creep.
 
 ---
+### File and test naming
 
+- Follow the package’s existing naming conventions. Choose the shortest name
+  that distinguishes the file’s responsibility from its neighbors.
+- Name files for the behavior they implement or test. Keep development history
+  such as “prototype,” “withheld,” or “phase 2” in commit messages or test
+  comments when that context matters.
+- Put regression cases for the same behavior in the existing test file. Use
+  descriptive subtest names, such as `same exception in separate failures`.
+  Split a test file when it covers distinct behavior or becomes hard to navigate.
+- Check for naming collisions before creating a file. Keep unrelated renames
+  separate from functional changes.
+
+---
 ## 26. Git and Commit Policy
 
 Do not commit unless explicitly asked.

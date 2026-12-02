@@ -22,13 +22,14 @@ import (
 const (
 	maxFailureBlocks    = 3
 	maxBlockLines       = 4 // header plus at most three causes
-	maxBlockLineBytes   = 240
+	maxBlockLineBytes   = 400
 	failureBlockTailEnd = "\u2026"
 )
 
 type failureBlock struct {
 	Lines     []string // selected raw lines in log order
 	Positions []int    // source line index (0-based) of each selected line
+	After     []string // text that belongs directly after each selected line: its top stack frame, or a Python traceback's failing frame and expression
 	Start     int      // first and last source line of the block, inclusive; a
 	End       int      // native status that follows a native header is included
 	Omitted   int      // continuation lines of the block that were not selected
@@ -38,6 +39,8 @@ type failureBlock struct {
 type failureSelection struct {
 	Blocks        []failureBlock
 	OmittedBlocks int
+	// PrivateKeyWithheld is set when a PEM-delimited region was excluded from the read.
+	PrivateKeyWithheld bool
 	// Ambiguous is set when several independent failures were found. The log
 	// alone does not say which one initiated the others, so none is preferred.
 	Ambiguous bool
@@ -53,7 +56,7 @@ const (
 )
 
 var (
-	severityStart  = regexp.MustCompile(`^(?:ERROR|FATAL|SEVERE|CRITICAL|PANIC)\b|(?i:\blevel=(?:error|fatal|critical|panic)\b)|(?i:"level"\s*:\s*"(?:error|fatal|critical|panic)")`)
+	severityStart  = regexp.MustCompile(`^\[?(?:ERROR|FATAL|SEVERE|CRITICAL|PANIC)\]?\b|(?i:\blevel=(?:error|fatal|critical|panic)\b)|(?i:"level"\s*:\s*"(?:error|fatal|critical|panic)")`)
 	runtimeStart   = regexp.MustCompile(`^(?:panic: |fatal error: |Exception in thread "|Traceback \(most recent call last\):$)`)
 	exceptionForm  = regexp.MustCompile(`^(?:[A-Za-z_$][\w$]*\.)*(?:[A-Z][\w$]*)?(?:Exception|Error|Failure|Fault):(?:\s|$)`)
 	causeLine      = regexp.MustCompile(`^(?:Caused by|Suppressed): `)
@@ -62,7 +65,8 @@ var (
 	pythonTerminal = regexp.MustCompile(`^[A-Za-z_][\w.]*(?::\s|$)`)
 	goStackHeader  = regexp.MustCompile(`^goroutine \d+ \[`)
 	goCallLine     = regexp.MustCompile(`^[\w./*()\[\]-]+\(.*\)$`)
-	terminationEnd = regexp.MustCompile(`^(?:exit status \d+|exited with code [1-9]\d*|Killed|signal: \w+)$`)
+	terminationEnd = regexp.MustCompile(`^(?:exit status \d+|exited with code [1-9]\d*|Killed|signal: \w+|(?i:.*\bworker\b.*\b(?:exited|terminated|killed|failed to boot)\b.*)|(?i:.*\bcontainer\b.*\bexited with (?:code|status) [1-9]\d*.*))$`)
+	pythonFrame    = regexp.MustCompile(`^File "[^"]*", line \d+`)
 	wordToken      = regexp.MustCompile(`[A-Za-z0-9_.$]+`)
 )
 
@@ -71,16 +75,21 @@ type openBlock struct {
 	start     int
 	end       int
 	causePos  []int
-	native    bool // a native block header was seen; its status line may follow
 	severity  bool // header is a bare severity record whose throwable may follow
 	causes    []string
 	omitted   int
 	truncated bool
+	// topFrame[0] is the first stack frame under the header, topFrame[i+1] the one
+	// under cause i; pyFrame is a Python traceback's last frame and its code lines.
+	topFrame   []string
+	awaitFrame int // index in topFrame still waiting for its frame, -1 when none
+	pyFrame    []string
 }
 
 func selectFailureBlocks(data []byte) failureSelection {
 	var blocks []*openBlock
 	var cur *openBlock
+	var selection failureSelection
 	state := stackNone
 	inPEM := false
 	for lineNo := 0; len(data) > 0; lineNo++ {
@@ -89,11 +98,19 @@ func selectFailureBlocks(data []byte) failureSelection {
 		// A PEM-delimited region is excluded from the whole read, exactly as the
 		// excerpt sanitizer excludes it; block spans and later slices of the read
 		// must never reach into it, so the boundary is enforced here, once, over
-		// the full input.
-		if bytes.Contains(raw, []byte("-----BEGIN ")) {
-			inPEM = true
-		}
-		if inPEM {
+		// the full input. Text before the key on the same line is the diagnostic
+		// sentence and is kept.
+		if idx := bytes.Index(raw, []byte("-----BEGIN ")); idx >= 0 && !inPEM {
+			inPEM = !bytes.Contains(raw[idx:], []byte("-----END "))
+			selection.PrivateKeyWithheld = true
+			raw = raw[:idx]
+			if prefix, _ := recordText(string(raw)); prefix == "" {
+				cur, state = nil, stackNone
+				continue
+			}
+			trimmed := bytes.TrimRight(raw, " \t")
+			raw = append(trimmed[:len(trimmed):len(trimmed)], " [private key withheld]"...)
+		} else if inPEM {
 			inPEM = !bytes.Contains(raw, []byte("-----END "))
 			cur, state = nil, stackNone
 			continue
@@ -107,8 +124,8 @@ func selectFailureBlocks(data []byte) failureSelection {
 			continue
 		}
 		if cur != nil {
-			if _, isStatus := parseNativeDiagnostic(text); isStatus && cur.native {
-				cur.end, cur.native = lineNo, false // the native block's own status line
+			if _, isStatus := parseNativeDiagnostic(text); isStatus {
+				cur.end = lineNo // a native status line continues the block; the extractor decides whom it describes
 				continue
 			}
 			if role, next, ok := continuation(text, indented, state, cur); ok {
@@ -118,9 +135,11 @@ func selectFailureBlocks(data []byte) failureSelection {
 				case role == "cause":
 					cur.causes = append(cur.causes, text)
 					cur.causePos = append(cur.causePos, lineNo)
-					cur.native = nativeHeader.MatchString(text)
+					cur.topFrame = append(cur.topFrame, "")
+					cur.awaitFrame = len(cur.causes)
 				default:
 					cur.omitted++
+					cur.noteDetail(text)
 				}
 				continue
 			}
@@ -128,7 +147,7 @@ func selectFailureBlocks(data []byte) failureSelection {
 		cur, state = nil, stackNone
 		if severityStart.MatchString(text) || runtimeStart.MatchString(text) || exceptionForm.MatchString(text) ||
 			causeLine.MatchString(text) || terminationEnd.MatchString(text) {
-			cur = &openBlock{start: lineNo, end: lineNo, header: text, severity: severityStart.MatchString(text) && !exceptionForm.MatchString(text)}
+			cur = &openBlock{start: lineNo, end: lineNo, topFrame: []string{""}, header: text, severity: severityStart.MatchString(text) && !exceptionForm.MatchString(text)}
 			blocks = append(blocks, cur)
 			switch {
 			case strings.HasPrefix(text, "Traceback ("):
@@ -138,7 +157,22 @@ func selectFailureBlocks(data []byte) failureSelection {
 			}
 		}
 	}
-	return compactFailureBlocks(blocks)
+	compacted := compactFailureBlocks(blocks)
+	compacted.PrivateKeyWithheld = selection.PrivateKeyWithheld
+	return compacted
+}
+
+// noteDetail records the first stack frame under the current header or cause, and a
+// Python traceback's most recent frame with its code and caret lines.
+func (b *openBlock) noteDetail(text string) {
+	switch {
+	case strings.HasPrefix(text, "at ") && b.awaitFrame >= 0 && b.awaitFrame < len(b.topFrame) && b.topFrame[b.awaitFrame] == "":
+		b.topFrame[b.awaitFrame] = text
+	case pythonFrame.MatchString(text):
+		b.pyFrame = []string{text}
+	case len(b.pyFrame) > 0 && len(b.pyFrame) < 3:
+		b.pyFrame = append(b.pyFrame, text)
+	}
 }
 
 // recordText strips the Kubernetes timestamp but keeps the indentation that marks
@@ -194,11 +228,16 @@ func compactFailureBlocks(blocks []*openBlock) failureSelection {
 	selection.Ambiguous = len(blocks)+selection.OmittedBlocks > 1
 	for _, b := range blocks {
 		lines, positions := []string{b.header}, []int{b.start}
+		after := []string{b.topFrame[0]}
+		if len(b.pyFrame) > 0 {
+			after[0] = strings.Join(b.pyFrame, "\n")
+		}
 		for _, i := range keptCauses(b) {
 			lines = append(lines, b.causes[i])
 			positions = append(positions, b.causePos[i])
+			after = append(after, b.topFrame[i+1])
 		}
-		out := failureBlock{Omitted: b.omitted + len(b.causes) - (len(lines) - 1), Positions: positions, Start: b.start, End: b.end}
+		out := failureBlock{Omitted: b.omitted + len(b.causes) - (len(lines) - 1), Positions: positions, After: after, Start: b.start, End: b.end}
 		for _, line := range lines {
 			short, cut := boundLine(line)
 			out.Lines = append(out.Lines, short)

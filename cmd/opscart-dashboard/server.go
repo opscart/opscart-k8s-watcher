@@ -91,6 +91,8 @@ type server struct {
 	auth                    *authConfig
 	aiProvider              aianalysis.AIProvider
 	aiRuntime               *warRoomAIRuntime
+	snapshotsOnce           sync.Once
+	snapshots               *evidenceSnapshotStore
 	backgroundWG            sync.WaitGroup
 	incidentEvidenceEnabled bool
 	logsEnabled             bool
@@ -314,6 +316,7 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/api/summary", srv.handleSummary)
 	mux.HandleFunc("/api/warroom", srv.handleWarRoom)
 	mux.HandleFunc("/api/warroom/ai-analysis", srv.handleWarRoomAIAnalysis)
+	mux.HandleFunc("/api/warroom/ai-evidence-preview", srv.handleEvidencePreview)
 	mux.HandleFunc("/api/investigation/ai/log-signals/preview", srv.handleAILogSignalsPreview)
 	mux.HandleFunc("/api/investigation/ai/refine", srv.handleAIRefine)
 	mux.HandleFunc("/warroom", srv.handleWarRoomPage)
@@ -324,7 +327,6 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/node-optimization/evidence", srv.handleNodeOptimizationEvidencePage)
 	mux.HandleFunc("/investigate", srv.handleInvestigationPage)
 	mux.HandleFunc("/api/investigation/logs", srv.handleInvestigationLogs)
-	mux.HandleFunc("/api/investigation/failure-blocks/preview", srv.handleInvestigationFailurePreview)
 	mux.HandleFunc("/incidents", srv.handleIncidentsPage)
 	mux.HandleFunc("/security", srv.handleSecurityPage)
 	mux.HandleFunc("/waste", srv.handleWastePage)

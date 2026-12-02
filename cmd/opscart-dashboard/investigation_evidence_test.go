@@ -24,7 +24,7 @@ func TestFirstInvestigationProviderEvidence(t *testing.T) {
 		{"readiness", "ProbeFailure", "ERROR operation=load_catalog direction=outbound dependency=mock-catalog method=GET route=/v1/catalog status=404 token=private-sentinel", "app", false, []string{"probe=readiness; probe_http_status=503", "direction=outbound", "route=/v1/catalog status=404", "run=current"}},
 		{"lost previous logs", "CrashLoopBackOff", "", "app", true, []string{"run=previous", "empty_log_stream"}},
 		{"blocked storage", "PodStartupBlocked", "", "", false, []string{"claim=data", "source_unavailable=not_found", "container_status_not_observed"}},
-		{"failed init", "PodStartupBlocked", "Caused by: java.net.ConnectException: private-sentinel", "setup", true, []string{"container=setup; run=previous", "ConnectException"}},
+		{"failed init", "PodStartupBlocked", "Caused by: java.net.ConnectException: connection failed password=private-sentinel", "setup", true, []string{"container=setup; run=previous", "java.net.ConnectException: connection failed password=[REDACTED]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scan, db, pod := aiLogSignalsCrashFixture("prod", 0, false, false, 0)

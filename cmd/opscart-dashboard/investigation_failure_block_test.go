@@ -13,10 +13,11 @@ import (
 
 func assertBlocks(t *testing.T, got failureSelection, want failureSelection) {
 	t.Helper()
-	got.Blocks = append([]failureBlock(nil), got.Blocks...) // positions have their own tests
+	got.Blocks = append([]failureBlock(nil), got.Blocks...) // positions and frames have their own tests
 	for i := range got.Blocks {
-		got.Blocks[i].Positions, got.Blocks[i].Start, got.Blocks[i].End = nil, 0, 0
+		got.Blocks[i].Positions, got.Blocks[i].After, got.Blocks[i].Start, got.Blocks[i].End = nil, nil, 0, 0
 	}
+	got.PrivateKeyWithheld = false
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("selection differs: blocks=%d want=%d ambiguous=%v/%v omittedBlocks=%d/%d",
 			len(got.Blocks), len(want.Blocks), got.Ambiguous, want.Ambiguous, got.OmittedBlocks, want.OmittedBlocks)
@@ -124,15 +125,10 @@ func TestSelectFailureBlocksBoundsLongLines(t *testing.T) {
 	}
 }
 
-// The block preview is connected to exactly one place: the Evidence page's preview
-// handler. It must stay out of every AI provider path, and neither the handler nor
-// the code it runs may reach the provider, the incident store or application logs.
-func TestFailureBlockPreviewBoundaries(t *testing.T) {
-	allowedUsers := map[string]bool{
-		"investigation_failure_block.go":     true,
-		"investigation_failure_redaction.go": true,
-		"investigation_failure_preview.go":   true,
-	}
+// The selector feeds one consumer, the excerpt the provider and the Evidence to send
+// preview both show. Neither file may reach the provider, the incident store or logs.
+func TestFailureBlockSelectionBoundaries(t *testing.T) {
+	allowedUsers := map[string]bool{"investigation_failure_block.go": true, "failure_context.go": true}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -146,8 +142,8 @@ func TestFailureBlockPreviewBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(data)
-		if !allowedUsers[file] && (strings.Contains(text, "selectFailureBlocks") || strings.Contains(text, "redactFailureSelection")) {
-			t.Errorf("%s uses the failure-block preview; only the preview handler may", file)
+		if !allowedUsers[file] && strings.Contains(text, "selectFailureBlocks") {
+			t.Errorf("%s uses the failure-block selector; only the excerpt builder may", file)
 		}
 		if allowedUsers[file] {
 			for _, forbidden := range []string{"aiProvider", ".Analyze(", "aianalysis", "srv.db", "getState(", "log.Print", "log.Fatal", "slog.", "database/sql", "os.Stdout", "os.Stderr"} {
@@ -156,19 +152,6 @@ func TestFailureBlockPreviewBoundaries(t *testing.T) {
 				}
 			}
 		}
-	}
-	page, err := os.ReadFile("templates/investigation.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	script := string(page)
-	for _, want := range []string{"/api/investigation/failure-blocks/preview", "inv-block-preview"} {
-		if !strings.Contains(script, want) {
-			t.Errorf("Evidence page lacks %q", want)
-		}
-	}
-	if i := strings.Index(script, "inv-block-preview-output"); i >= 0 && strings.Contains(script[i:], "innerHTML") {
-		t.Error("the preview must render with textContent, never innerHTML")
 	}
 }
 

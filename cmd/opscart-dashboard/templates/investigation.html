@@ -78,13 +78,13 @@
 .inv-log-meta{color:var(--text-muted);font-size:.75rem;line-height:1.5;margin:.5rem 0}
 .inv-log-output{background:var(--inv-inset);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text-secondary);font-family:'Consolas','Monaco',monospace;font-size:.76rem;line-height:1.55;margin:.75rem 0 0;max-height:420px;overflow:auto;padding:1rem;white-space:pre;word-break:normal}
 .inv-log-error{color:var(--danger);font-size:.8rem;margin-top:.75rem}
-.inv-block-preview{background:transparent;border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);cursor:pointer;font:inherit;font-size:.78rem;font-weight:600;padding:.57rem .9rem}
-.inv-block-preview:disabled{cursor:wait;opacity:.65}
-.inv-block-list{margin-top:.75rem;display:grid;gap:.6rem}
+.inv-evidence-preview{background:transparent;border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);cursor:pointer;font:inherit;font-size:.78rem;font-weight:600;padding:.57rem .9rem}
+.inv-evidence-preview:disabled{cursor:wait;opacity:.65}
+.inv-evidence-list{margin-top:.75rem;display:grid;gap:.6rem}
 .inv-block{background:var(--inv-inset);border:1px solid var(--border);border-radius:var(--radius-sm);padding:.75rem 1rem}
-.inv-block h3{font-size:.72rem;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);margin:0 0 .4rem}
-.inv-block pre{font-family:'Consolas','Monaco',monospace;font-size:.76rem;line-height:1.55;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.inv-block .inv-block-omit{color:var(--text-muted);font-size:.74rem;margin-top:.4rem}
+.inv-evidence-item h3{font-size:.72rem;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);margin:0 0 .4rem}
+.inv-evidence-item pre{font-family:'Consolas','Monaco',monospace;font-size:.76rem;line-height:1.55;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.inv-evidence-item .inv-block-omit{color:var(--text-muted);font-size:.74rem;margin-top:.4rem}
 .inv-evidence{display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem}
 .inv-evidence-chip{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0.6rem 1rem;min-width:120px}
 .inv-evidence-label{font-size:0.65rem;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:0.25rem}
@@ -328,13 +328,13 @@ spec:
         </select>
       </div>
       <button class="inv-log-load" id="inv-log-load" type="button">Load logs</button>
-      <button class="inv-block-preview" id="inv-block-preview" type="button">Preview failure blocks</button>
+      {{if .EvidencePreviewAvailable}}<button class="inv-evidence-preview" id="inv-evidence-preview" type="button" data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.IssueSelector}}">Evidence to send</button>{{end}}
     </div>
     <div class="inv-log-meta">Last 200 lines, maximum 256 KiB. Fetched directly from Kubernetes on request and discarded by OpsCart. Application logs may contain sensitive data.</div>
     <div class="inv-log-error" id="inv-log-error" role="alert" hidden></div>
     <pre class="inv-log-output" id="inv-log-output" tabindex="0" hidden></pre>
-    <div class="inv-log-meta" id="inv-block-preview-note" hidden>Failure-block preview: sanitized on the server from the same bounded read. Only redacted entries and the reason anything was withheld are shown. Nothing is sent to an AI provider, logged or stored.</div>
-    <div class="inv-block-list" id="inv-block-preview-output" aria-live="polite" hidden></div>
+    {{if .EvidencePreviewAvailable}}<div class="inv-log-meta" id="inv-evidence-note" hidden></div>
+    <div class="inv-evidence-list" id="inv-evidence-output" aria-live="polite" hidden></div>{{end}}
   </div>
   {{end}}
 
@@ -696,68 +696,57 @@ spec:
       load.textContent='Load logs';
     }
   });
-  var blockBtn=document.getElementById('inv-block-preview');
-  var blockOut=document.getElementById('inv-block-preview-output');
-  var blockNote=document.getElementById('inv-block-preview-note');
-  function clearBlocks(){
-    while(blockOut.firstChild)blockOut.removeChild(blockOut.firstChild);
-    blockOut.hidden=true;
-    blockNote.hidden=true;
+  var previewBtn=document.getElementById('inv-evidence-preview');
+  var evidenceOut=document.getElementById('inv-evidence-output');
+  var evidenceNote=document.getElementById('inv-evidence-note');
+  var aiTab=document.getElementById('inv-tab-ai');
+  var aiTabBase=aiTab?aiTab.getAttribute('href'):'';
+  // Any change to the selection discards the preview, so AI Analysis can never be
+  // handed evidence collected for a different container or run.
+  function clearEvidence(){
+    if(!previewBtn)return;
+    while(evidenceOut.firstChild)evidenceOut.removeChild(evidenceOut.firstChild);
+    evidenceOut.hidden=true;
+    evidenceNote.hidden=true;
+    if(aiTab)aiTab.setAttribute('href',aiTabBase);
   }
-  container.addEventListener('change',clearBlocks);
-  source.addEventListener('change',clearBlocks);
-  function blockCard(index,block){
-    var card=document.createElement('div');card.className='inv-block';
-    var title=document.createElement('h3');title.textContent='Failure block '+(index+1);card.appendChild(title);
-    var entries=document.createElement('pre');
-    entries.textContent=block.entries.length?block.entries.join('\n'):'No shareable entry';
-    card.appendChild(entries);
-    if(block.omissions.length){
-      var omit=document.createElement('div');omit.className='inv-block-omit';
-      omit.textContent='Withheld: '+block.omissions.join(', ');card.appendChild(omit);
-    }
-    return card;
-  }
-  blockBtn.addEventListener('click',async function(){
-    clearBlocks();clearLogs();
-    blockBtn.disabled=true;
-    blockBtn.textContent='Previewing…';
-    var params=new URLSearchParams({
-      cluster:panel.dataset.cluster,
-      ns:panel.dataset.namespace,
-      pod:panel.dataset.pod,
-      type:panel.dataset.issueType,
-      container:container.value,
-      previous:String(source.value==='previous')
+  if(previewBtn){
+    container.addEventListener('change',clearEvidence);
+    source.addEventListener('change',clearEvidence);
+    previewBtn.addEventListener('click',async function(){
+      clearEvidence();clearLogs();
+      previewBtn.disabled=true;
+      var label=previewBtn.textContent;
+      previewBtn.textContent='Collecting…';
+      try{
+        var response=await fetch(previewBtn.dataset.endpoint,{
+          method:'POST',credentials:'same-origin',cache:'no-store',
+          headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},
+          body:new URLSearchParams({issue:previewBtn.dataset.selector,container:container.value,run:source.value}).toString()
+        });
+        var payload=await response.json();
+        if(!response.ok)throw new Error(payload.message||payload.error||'Evidence could not be previewed');
+        payload.items.forEach(function(item){
+          var card=document.createElement('div');card.className='inv-evidence-item';
+          var title=document.createElement('h3');title.textContent='['+item.index+'] '+item.summary;card.appendChild(title);
+          var body=document.createElement('pre');body.textContent=item.details;card.appendChild(body);
+          evidenceOut.appendChild(card);
+        });
+        evidenceNote.textContent='Sanitized evidence for '+payload.container+' ('+payload.run+' run), captured '+payload.captured_at+'. AI Analysis sends exactly this evidence; nothing is sent until you choose Investigate there.';
+        evidenceNote.hidden=false;
+        evidenceOut.hidden=false;
+        if(aiTab)aiTab.setAttribute('href',aiTabBase+(aiTabBase.indexOf('?')===-1?'?':'&')+'snapshot='+encodeURIComponent(payload.snapshot_id));
+      }catch(err){
+        error.textContent=err.message||'Evidence could not be previewed';
+        error.hidden=false;
+      }finally{
+        previewBtn.disabled=false;
+        previewBtn.textContent=label;
+      }
     });
-    try{
-      var response=await fetch('/api/investigation/failure-blocks/preview?'+params.toString(),{
-        credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}
-      });
-      var payload=await response.json();
-      if(!response.ok)throw new Error(payload.error||'Failure blocks could not be previewed');
-      blockNote.hidden=false;
-      blockOut.hidden=false;
-      if(!payload.blocks.length){
-        var none=document.createElement('div');none.className='inv-log-meta';
-        none.textContent='No failure block was found in this read.';blockOut.appendChild(none);
-      }
-      payload.blocks.forEach(function(block,i){blockOut.appendChild(blockCard(i,block));});
-      if(payload.ambiguous){
-        var amb=document.createElement('div');amb.className='inv-log-meta';
-        amb.textContent='Several independent failures were found; the log does not show which caused the others.'+(payload.omitted_blocks?' '+payload.omitted_blocks+' more were not shown.':'');
-        blockOut.appendChild(amb);
-      }
-    }catch(err){
-      error.textContent=err.message||'Failure blocks could not be previewed';
-      error.hidden=false;
-    }finally{
-      blockBtn.disabled=false;
-      blockBtn.textContent='Preview failure blocks';
-    }
-  });
-  window.addEventListener('pagehide',function(){clearLogs();clearBlocks();});
-  window.addEventListener('pageshow',function(event){if(event.persisted){clearLogs();clearBlocks();}});
+  }
+  window.addEventListener('pagehide',function(){clearLogs();clearEvidence();});
+  window.addEventListener('pageshow',function(event){if(event.persisted){clearLogs();clearEvidence();}});
 })();
 </script>
 </body>

@@ -195,11 +195,17 @@
       </div>
       <div class="ai-head-right">
         {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<button class="ai-secondary-btn ai-investigate-btn" id="ai-investigate-deeper" type="button" data-preview-endpoint="{{.LogSignalsPreviewEndpoint}}" data-refine-endpoint="{{.RefineEndpoint}}" data-selector="{{.Selector}}" data-back-url="{{.BackURL}}" data-refine-timeout-ms="{{.AITimeoutMillis}}">Investigate deeper</button>{{end}}
-        {{if .CanGenerate}}<button class="ai-generate-btn" id="ai-generate" type="button" data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}" data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
+        {{if and .CanGenerate .IncidentEvidenceEnabled}}<button class="ai-secondary-btn" id="ai-preview-evidence" type="button" data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.Selector}}">Preview evidence</button>{{end}}
+        {{if .CanGenerate}}<button class="ai-generate-btn" id="ai-generate" type="button" data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}"{{if .Previewed}} data-snapshot="{{.Previewed.ID}}"{{end}} data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
       </div>
     </div>
     {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<div class="ai-message" id="ai-investigate-result" role="status" hidden></div><button class="ai-secondary-btn" id="ai-investigate-cancel" type="button" hidden>Cancel inspection</button><details id="ai-investigate-details" hidden><summary>Local inspection details</summary><span>Unclassified error-like patterns observed locally: <span id="ai-investigate-unknown-count"></span></span></details><a id="ai-investigate-return" href="{{.BackURL}}" hidden>Return to War Room</a>{{end}}
 
+    {{if and .CanGenerate .IncidentEvidenceEnabled}}<section class="ai-panel" id="ai-evidence-preview"{{if not .Previewed}} hidden{{end}}>
+      <h2>{{if .Result}}Preview for next investigation{{else}}Evidence to send{{end}}</h2>
+      <p class="ai-ev-note" id="ai-evidence-note">{{if .Previewed}}Sanitized evidence{{if .Previewed.Container}} for {{.Previewed.Container}} ({{.Previewed.Run}} run){{end}}, captured {{.Previewed.CapturedAt}}. Investigate sends exactly this evidence. A later restart does not change it.{{end}}</p>
+      <div id="ai-evidence-items">{{if .Previewed}}{{range .Previewed.Items}}<div class="ai-ev-row"><div class="ai-ev-label">[{{.Index}}] {{.Summary}}</div><pre class="ai-ev-value" style="white-space:pre-wrap">{{.Details}}</pre></div>{{end}}{{end}}</div>
+    </section>{{end}}
     <div
       id="ai-message"
       class="{{if and .Refined (eq .Status "GENERATED")}}ai-refined-note{{else}}ai-message{{end}}">
@@ -270,7 +276,7 @@
   {{end}}
 
   <details class="ai-evidence-toggle">
-    <summary>Evidence supplied by OpsCart <span class="ai-chev">▸</span></summary>
+    <summary>{{if .IncidentEvidenceEnabled}}View evidence used ({{len .GenerationEvidence}} items){{else}}Evidence supplied by OpsCart{{end}} <span class="ai-chev">▸</span></summary>
     <div class="ai-evidence-body">
       {{if .GenerationEvidence}}{{range $i, $ev := .GenerationEvidence}}<div class="ai-ev-row"><div class="ai-ev-label">{{if $.IncidentEvidenceEnabled}}[{{inc $i}}] {{end}}{{.Summary}}</div><div class="ai-ev-value">{{.Details}}</div></div>{{end}}{{else}}<div class="ai-ev-note">Generation-time evidence was not retained.</div>{{end}}
     </div>
@@ -347,7 +353,12 @@
     fetch(endpoint,{
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({issue:button.dataset.selector}).toString()
+      body:(function(){
+        var fields={issue:button.dataset.selector};
+        // Evidence the operator previewed is sent exactly as shown.
+        if(button.dataset.snapshot)fields.snapshot=button.dataset.snapshot;
+        return new URLSearchParams(fields).toString();
+      })()
     }).then(function(response){
       return response.json().catch(function(){return{message:'AI analysis request failed.'}}).then(function(payload){
         if(!response.ok)throw new Error(payload.message||'AI analysis request failed.');
@@ -363,6 +374,49 @@
       error.hidden=false;
       button.disabled=false;
       button.textContent=originalLabel;
+    });
+  });
+})();
+(function(){
+  var previewBtn=document.getElementById('ai-preview-evidence');
+  var generateBtn=document.getElementById('ai-generate');
+  var panel=document.getElementById('ai-evidence-preview');
+  if(!previewBtn||!generateBtn||!panel)return;
+  var items=document.getElementById('ai-evidence-items');
+  var note=document.getElementById('ai-evidence-note');
+  var errorBox=document.getElementById('ai-error');
+  previewBtn.addEventListener('click',function(){
+    previewBtn.disabled=true;
+    var label=previewBtn.textContent;
+    previewBtn.textContent='Collecting…';
+    errorBox.hidden=true;
+    delete generateBtn.dataset.snapshot;
+    fetch(previewBtn.dataset.endpoint,{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({issue:previewBtn.dataset.selector}).toString()
+    }).then(function(response){
+      return response.json().catch(function(){return{message:'Evidence preview failed.'}}).then(function(payload){
+        if(!response.ok)throw new Error(payload.message||'Evidence preview failed.');
+        return payload;
+      });
+    }).then(function(payload){
+      while(items.firstChild)items.removeChild(items.firstChild);
+      payload.items.forEach(function(item){
+        var row=document.createElement('div');row.className='ai-ev-row';
+        var key=document.createElement('div');key.className='ai-ev-label';key.textContent='['+item.index+'] '+item.summary;
+        var value=document.createElement('pre');value.className='ai-ev-value';value.style.whiteSpace='pre-wrap';value.textContent=item.details;
+        row.appendChild(key);row.appendChild(value);items.appendChild(row);
+      });
+      note.textContent='Sanitized evidence captured '+payload.captured_at+'. Investigate sends exactly this evidence; nothing is sent until then. A later restart does not change it.';
+      panel.hidden=false;
+      generateBtn.dataset.snapshot=payload.snapshot_id;
+    }).catch(function(err){
+      errorBox.textContent=err.message||'Evidence preview failed.';
+      errorBox.hidden=false;
+    }).finally(function(){
+      previewBtn.disabled=false;
+      previewBtn.textContent=label;
     });
   });
 })();

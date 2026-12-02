@@ -1,0 +1,155 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"mime"
+	"net/http"
+	"net/url"
+	"time"
+
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+type evidencePreviewItem struct {
+	Index   int    `json:"index"` // the citation number the finding will use
+	Type    string `json:"type"`
+	Summary string `json:"summary"`
+	Details string `json:"details"`
+}
+
+type evidencePreviewResponse struct {
+	SnapshotID string `json:"snapshot_id"`
+	CapturedAt string `json:"captured_at"`
+	// Container and Run echo the operator's selection the evidence was collected for.
+	Container string                `json:"container,omitempty"`
+	Run       string                `json:"run,omitempty"`
+	Items     []evidencePreviewItem `json:"items"`
+}
+
+func evidencePreviewEndpoint(cluster string) string {
+	values := url.Values{}
+	if cluster != "" {
+		values.Set("cluster", cluster)
+	}
+	if encoded := values.Encode(); encoded != "" {
+		return "/api/warroom/ai-evidence-preview?" + encoded
+	}
+	return "/api/warroom/ai-evidence-preview"
+}
+
+// handleEvidencePreview collects and sanitizes exactly the evidence Investigate would
+// send, keeps it as one snapshot, and returns it for the operator to read. It makes
+// no AI provider call. Investigate may submit the snapshot id to send this evidence
+// unchanged; skipping the preview keeps the one-click flow.
+func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeWarRoomAIError(w, http.StatusMethodNotAllowed, "use POST to preview evidence")
+		return
+	}
+	if !sameOriginWarRoomAIRequest(r) {
+		writeWarRoomAIError(w, http.StatusForbidden, "cross-origin request rejected")
+		return
+	}
+	if srv.aiProvider == nil || srv.aiRuntime == nil || !srv.incidentEvidenceEnabled {
+		writeWarRoomAIError(w, http.StatusServiceUnavailable, "evidence preview is unavailable")
+		return
+	}
+	cluster, ok := srv.warRoomCluster(r)
+	if !ok {
+		writeWarRoomAIError(w, http.StatusBadRequest, "unknown cluster")
+		return
+	}
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/x-www-form-urlencoded" {
+		writeWarRoomAIError(w, http.StatusUnsupportedMediaType, "use application/x-www-form-urlencoded")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, warRoomAIMaxFormBytes)
+	focus, selector, ok := evidencePreviewForm(r)
+	if !ok {
+		writeWarRoomAIError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+
+	state := srv.getState(cluster)
+	state.mu.RLock()
+	scan := state.scan
+	state.mu.RUnlock()
+	selection, err := findWarRoomAISelection(scan, cluster, srv.db, selector)
+	if err != nil {
+		writeWarRoomAIError(w, http.StatusNotFound, "selected issue is not active")
+		return
+	}
+	capture, err := captureWarRoomAIEvidence(scan, cluster, srv.db, selection)
+	if err != nil {
+		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
+		return
+	}
+	collected, err := srv.collectInvestigationEvidenceFor(r.Context(), cluster, scan, capture, focus)
+	switch {
+	case errors.Is(err, errFocusContainerUnknown):
+		writeWarRoomAIError(w, http.StatusNotFound, "container not found")
+		return
+	case errors.Is(err, errFocusRunUnavailable):
+		writeWarRoomAIError(w, http.StatusConflict, "previous logs are unavailable for this container")
+		return
+	}
+	request := capture.Request
+	request.IncidentInvestigation = true
+	request.Evidence = append(cloneEvidenceItems(capture.Request.Evidence), collected...)
+	if _, err := validateAndEncodeWarRoomAIRequest(request); err != nil {
+		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
+		return
+	}
+	snapshot := &evidenceSnapshot{
+		cluster: cluster, selector: selector, baseHash: capture.Hash,
+		base: cloneEvidenceItems(capture.Request.Evidence), stableBase: cloneEvidenceItems(capture.StableEvidence),
+		collected: collected, focus: focus,
+	}
+	id := srv.evidenceSnapshots().put(snapshot)
+	response := evidencePreviewResponse{SnapshotID: id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339), Container: focus.Container, Run: focus.Run}
+	for i, item := range request.Evidence {
+		response.Items = append(response.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Details: item.Details})
+	}
+	writeEvidencePreview(w, response)
+}
+
+func writeEvidencePreview(w http.ResponseWriter, response evidencePreviewResponse) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+// evidencePreviewForm reads the issue and the optional container and run selection.
+// The same container-name validation as the log endpoints applies.
+func evidencePreviewForm(r *http.Request) (investigationFocus, string, bool) {
+	if err := r.ParseForm(); err != nil {
+		return investigationFocus{}, "", false
+	}
+	for key, values := range r.PostForm {
+		if (key != "issue" && key != "container" && key != "run") || len(values) != 1 {
+			return investigationFocus{}, "", false
+		}
+	}
+	focus := investigationFocus{Container: r.PostForm.Get("container"), Run: r.PostForm.Get("run")}
+	if r.PostForm.Get("issue") == "" ||
+		(focus.Container != "" && len(validation.IsDNS1123Label(focus.Container)) > 0) ||
+		(focus.Run != "" && focus.Run != "current" && focus.Run != "previous") {
+		return investigationFocus{}, "", false
+	}
+	return focus, r.PostForm.Get("issue"), true
+}
+
+// previewedEvidence is a snapshot rendered on the AI Analysis page.
+type previewedEvidence struct {
+	ID, CapturedAt, Container, Run string
+	Items                          []evidencePreviewItem
+}
+
+func newPreviewedEvidence(snapshot *evidenceSnapshot) *previewedEvidence {
+	shown := &previewedEvidence{ID: snapshot.id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339), Container: snapshot.focus.Container, Run: snapshot.focus.Run}
+	for i, item := range snapshot.evidence() {
+		shown.Items = append(shown.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Details: item.Details})
+	}
+	return shown
+}
