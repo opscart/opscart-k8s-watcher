@@ -71,7 +71,7 @@ Instead of requiring operators to correlate several dashboards during triage, Op
 
 OpsCart is designed for platform engineers managing Kubernetes clusters who want faster operational triage without deploying node agents or modifying application workloads.
 
-An optional, manual, read-only AI analysis feature can generate an evidence-bound hypothesis for a selected issue — disabled by default; see the [chart README](helm/opscart-watcher/README.md#ai-analysis) for setup.
+Optional [AI investigation](docs/AI-Investigation.md) lets operators preview sanitized incident evidence and request a finding, a next check or remediation, and a way to verify recovery. AI is disabled by default.
 
 ---
 
@@ -258,7 +258,7 @@ Node/workload relationships are labeled **correlated by node placement — not a
 | **CVE scan** | 0 vulnerabilities (Trivy) |
 | **Cluster permissions** | Read-only ClusterRole (`get`, `list`); includes `get` on `pods/log` by default and removes it when `logs.enabled=false` |
 | **Mutations** | None — never modifies cluster state |
-| **External calls** | No telemetry or phone-home. Azure pricing may query the public Azure Retail Prices API for SKUs absent from the embedded catalog; optional AWS pricing uses the AWS Price List API. |
+| **External calls** | No telemetry or phone-home. Azure pricing may query the public Azure Retail Prices API for SKUs absent from the embedded catalog; optional AWS pricing uses the AWS Price List API. Operator-initiated AI investigations send evidence to the configured provider when enabled. |
 | **Authentication** | Basic auth on by default, no disable path — env var, Secret, or auto-generated password |
 
 ```bash

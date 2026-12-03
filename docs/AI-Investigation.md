@@ -1,0 +1,24 @@
+# AI investigation
+
+Use AI Analysis from the War Room or an incident’s investigation page to diagnose a workload. OpsCart combines Kubernetes observations with selected application diagnostics. The operator decides whether to act on the result. OpsCart does not change the workload.
+
+## Enable incident evidence
+
+AI is disabled by default. Enable AI and configure the provider and model. For incident-specific evidence, also enable `ai.incidentEvidence` in Helm or set `OPSCART_AI_INCIDENT_EVIDENCE=true` for a local dashboard. Container log access must be enabled to include excerpts. See the [Helm setup and configuration values](../helm/opscart-watcher/README.md#ai-analysis).
+
+## Inspect and send
+
+1. Open **Evidence → Container Logs**. Select the application or init container and choose **Current** or **Previous**. Previous logs depend on a prior container run still being available.
+2. Use **Load logs** to inspect the raw Kubernetes response locally. Use **Evidence to send** to see the sanitized snapshot, including pod state, relevant events, and the selected log excerpt when available. Previewing makes no AI request.
+3. Open **AI Analysis** and choose **Investigate** to send the previewed snapshot. OpsCart reuses that snapshot even if the container restarts. If the snapshot expires, capture another preview. You can also start an investigation directly and let OpsCart select the container and run.
+4. Read the **Finding**, **Next check** or **Remediation**, and **Verify**. Expand **View evidence used** to inspect the numbered observations cited in the result. A later preview is identified separately from the evidence used for the displayed finding.
+
+## What the provider receives
+
+The log read is bounded to the last 200 lines and 256 KiB. The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Credential redaction applies before the excerpt enters the evidence snapshot. Diagnostic endpoints, resource identifiers, and personal information in application messages can remain visible. Review the preview against the disclosure policy for the configured provider.
+
+Raw log reads are transient. The dashboard holds sanitized preview snapshots temporarily in memory. If the container never started, previous logs are unavailable, or the bounded read yields no shareable excerpt, the investigation can still use pod state and events. For example, a scheduling event and an unavailable volume claim can explain why a pod is Pending before any application logs exist.
+
+## Interpreting a next check
+
+A log can identify the failed operation while leaving the correct change uncertain. If a messaging sender reports a missing destination, compare the configured namespace and entity with the intended release configuration and provisioned destination. Verify recovery by checking that the sender initializes and the workload becomes ready. The cited evidence helps distinguish a confirmed failure from a proposed fix.

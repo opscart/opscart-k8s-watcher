@@ -120,7 +120,7 @@ spec:
 
       containers:
         - name: dashboard
-          image: ghcr.io/opscart/opscart-dashboard:v1.16.0
+          image: ghcr.io/opscart/opscart-dashboard:v1.17.0
           imagePullPolicy: Always
           args:
             - "--port=8080"
