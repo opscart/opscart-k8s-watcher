@@ -23,13 +23,14 @@ const (
 // Config describes process-level AI provider configuration. APIKey is kept in
 // memory only and must never be logged, rendered, or persisted.
 type Config struct {
-	Enabled  bool
-	Provider string
-	AuthMode string
-	BaseURL  string
-	Model    string
-	APIKey   string
-	Timeout  time.Duration
+	IncidentEvidence bool
+	Enabled          bool
+	Provider         string
+	AuthMode         string
+	BaseURL          string
+	Model            string
+	APIKey           string
+	Timeout          time.Duration
 }
 
 // LoadConfigFromEnv reads the environment-backed provider configuration.
@@ -49,6 +50,13 @@ func LoadConfigFromEnv() (Config, error) {
 	}
 	if !config.Enabled {
 		return config, nil
+	}
+	if value := strings.TrimSpace(os.Getenv("OPSCART_AI_INCIDENT_EVIDENCE")); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid OPSCART_AI_INCIDENT_EVIDENCE: %w", err)
+		}
+		config.IncidentEvidence = enabled
 	}
 	if value := strings.TrimSpace(os.Getenv("OPSCART_AI_PROVIDER")); value != "" {
 		config.Provider = strings.ToLower(value)

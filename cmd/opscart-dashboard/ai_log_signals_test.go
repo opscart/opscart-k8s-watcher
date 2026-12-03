@@ -33,7 +33,7 @@ func TestClassifyLogSignalsDetectsEveryFixedCategory(t *testing.T) {
 	}
 	for category, line := range lines {
 		t.Run(string(category), func(t *testing.T) {
-			counts := classifyLogSignals([]byte(line + "\n"))
+			counts, _ := classifyLogSignals([]byte(line + "\n"))
 			if counts[category] != 1 {
 				t.Fatalf("category %s count = %d, want 1 (counts=%v)", category, counts[category], counts)
 			}
@@ -42,9 +42,9 @@ func TestClassifyLogSignalsDetectsEveryFixedCategory(t *testing.T) {
 }
 
 func TestClassifyLogSignalsIsCaseInsensitive(t *testing.T) {
-	upper := classifyLogSignals([]byte("CONNECTION REFUSED\n"))
-	lower := classifyLogSignals([]byte("connection refused\n"))
-	mixed := classifyLogSignals([]byte("Connection Refused\n"))
+	upper, _ := classifyLogSignals([]byte("CONNECTION REFUSED\n"))
+	lower, _ := classifyLogSignals([]byte("connection refused\n"))
+	mixed, _ := classifyLogSignals([]byte("Connection Refused\n"))
 	if upper[logSignalConnectionRefused] != 1 || lower[logSignalConnectionRefused] != 1 || mixed[logSignalConnectionRefused] != 1 {
 		t.Fatalf("case-insensitive detection failed: upper=%d lower=%d mixed=%d", upper[logSignalConnectionRefused], lower[logSignalConnectionRefused], mixed[logSignalConnectionRefused])
 	}
@@ -55,14 +55,14 @@ func TestClassifyLogSignalsCountsRepeatedLines(t *testing.T) {
 	for i := 0; i < 17; i++ {
 		buf.WriteString("2026-09-15T00:00:00Z connection refused by upstream\n")
 	}
-	counts := classifyLogSignals([]byte(buf.String()))
+	counts, _ := classifyLogSignals([]byte(buf.String()))
 	if counts[logSignalConnectionRefused] != 17 {
 		t.Fatalf("repeated-line count = %d, want 17", counts[logSignalConnectionRefused])
 	}
 }
 
 func TestClassifyLogSignalsNoMatchProducesNoCategories(t *testing.T) {
-	counts := classifyLogSignals([]byte("2026-09-15T00:00:00Z worker initialized\nready to serve traffic\n"))
+	counts, _ := classifyLogSignals([]byte("2026-09-15T00:00:00Z worker initialized\nready to serve traffic\n"))
 	for category, count := range counts {
 		if count != 0 {
 			t.Fatalf("unexpected non-zero category %s=%d for benign input", category, count)
@@ -80,7 +80,7 @@ func TestClassifyLogSignalsHandlesInvalidUTF8AndVeryLongLines(t *testing.T) {
 	data := append([]byte(longLine+"\n"), invalidUTF8...)
 	data = append(data, []byte("panic: boom\n")...)
 
-	counts := classifyLogSignals(data)
+	counts, _ := classifyLogSignals(data)
 	if counts[logSignalConnectionRefused] != 1 {
 		t.Fatalf("expected the very long line to still be classified, got %v", counts)
 	}
@@ -216,7 +216,7 @@ func TestClassifyLogSignalsAdversarialFixturesNeverLeak(t *testing.T) {
 	}
 	data := []byte(strings.Join(lines, "\n") + "\n")
 
-	counts := classifyLogSignals(data)
+	counts, _ := classifyLogSignals(data)
 	preview := buildLogSignalsPreview(counts, len(data))
 	encoded, err := json.Marshal(preview)
 	if err != nil {
@@ -240,3 +240,12 @@ func TestClassifyLogSignalsAdversarialFixturesNeverLeak(t *testing.T) {
 }
 
 func secret(i int) string { return strings.Repeat("z", i+1) }
+
+func TestInspectedLineCount(t *testing.T) {
+	for input, want := range map[string]int{"": 0, "entry": 1, "entry\n": 1, "entry\nsecond": 2, "entry\r\n\r\nsecond\r\n": 3} {
+		_, got := classifyLogSignals([]byte(input))
+		if got != want {
+			t.Errorf("input %q: inspected %d lines, want %d", input, got, want)
+		}
+	}
+}

@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -81,6 +84,16 @@ func warRoomAIEndpoint(cluster string) string {
 	return "/api/warroom/ai-analysis"
 }
 
+// Only typed provider diagnostics may cross the UI and logging boundary.
+func providerFailureMessage(err error) (string, bool) {
+	var failure *aianalysis.ProviderFailure
+	if !errors.As(err, &failure) {
+		return "", false
+	}
+	log.Printf("AI authentication/authorization failure: %s", failure)
+	return failure.OperatorMessage(), true
+}
+
 func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeWarRoomAIError(w, http.StatusMethodNotAllowed, "use POST to generate an AI analysis")
@@ -114,11 +127,16 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		writeWarRoomAIError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
-	if len(r.PostForm) != 1 || len(r.PostForm["issue"]) != 1 {
+	snapshotID := r.PostForm.Get("snapshot")
+	if len(r.PostForm["issue"]) != 1 || len(r.PostForm) != 1+len(r.PostForm["snapshot"]) || len(r.PostForm["snapshot"]) > 1 {
 		writeWarRoomAIError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	selector := r.PostForm.Get("issue")
+	if snapshotID != "" && !srv.incidentEvidenceEnabled {
+		writeWarRoomAIError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
 
 	state := srv.getState(cluster)
 	state.mu.RLock()
@@ -134,7 +152,51 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
 		return
 	}
-	if _, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && !regenerate {
+	if !srv.aiRuntime.cache.begin(cluster, selector) {
+		writeWarRoomAIError(w, http.StatusConflict, "analysis is already in progress for this issue")
+		return
+	}
+	defer srv.aiRuntime.cache.finish(cluster, selector)
+
+	baseHash := capture.Hash
+	evidenceCaptured, usedSnapshot := capture.CapturedAt, ""
+	if srv.incidentEvidenceEnabled {
+		var items []aianalysis.EvidenceItem
+		if snapshotID != "" {
+			// The operator previewed this evidence; send exactly it. If it is gone,
+			// say so rather than collect a different run in its place.
+			snapshot, found := srv.evidenceSnapshots().get(snapshotID, cluster, selector)
+			if !found {
+				writeWarRoomAIErrorWithReason(w, http.StatusConflict, "evidence_preview_expired", "The evidence preview expired or does not match this issue. Preview the evidence again, or investigate without a preview.")
+				return
+			}
+			capture.Request.Evidence = cloneEvidenceItems(snapshot.base)
+			capture.StableEvidence = cloneEvidenceItems(snapshot.stableBase)
+			baseHash = snapshot.baseHash
+			// The result is tied to the evidence the operator previewed, so it
+			// carries that snapshot's capture time, not the scan's.
+			evidenceCaptured, usedSnapshot = snapshot.captured, snapshotID
+			items = snapshot.collected
+		} else {
+			items = srv.collectInvestigationEvidence(r.Context(), cluster, scan, capture)
+		}
+		capture.Request.IncidentInvestigation = true
+		capture.Request.Evidence = append(cloneEvidenceItems(capture.Request.Evidence), items...)
+		if _, err := validateAndEncodeWarRoomAIRequest(capture.Request); err != nil {
+			writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
+			return
+		}
+		stable := capture.Request
+		stable.Evidence = append(cloneEvidenceItems(capture.StableEvidence), items...)
+		encoded, err := validateAndEncodeWarRoomAIRequest(stable)
+		if err != nil {
+			writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
+			return
+		}
+		digest := sha256.Sum256(encoded)
+		capture.Hash = hex.EncodeToString(digest[:])
+	}
+	if _, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && !regenerate && (current || !srv.incidentEvidenceEnabled) {
 		status := "stale"
 		message := "New evidence is available; regenerate to analyze it."
 		if current {
@@ -144,12 +206,6 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		writeWarRoomAIJSON(w, http.StatusOK, warRoomAIAPIResponse{Status: status, Message: message})
 		return
 	}
-	if !srv.aiRuntime.cache.begin(cluster, selector) {
-		writeWarRoomAIError(w, http.StatusConflict, "analysis is already in progress for this issue")
-		return
-	}
-	defer srv.aiRuntime.cache.finish(cluster, selector)
-
 	response, err := srv.aiProvider.Analyze(r.Context(), capture.Request)
 	if err != nil {
 		switch {
@@ -158,6 +214,15 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		case errors.Is(err, context.DeadlineExceeded):
 			writeWarRoomAIError(w, http.StatusGatewayTimeout, "AI analysis timed out")
 		default:
+			var decisionError *aianalysis.DecisionValidationError
+			if errors.As(err, &decisionError) {
+				writeWarRoomAIErrorWithReason(w, http.StatusBadGateway, "invalid_incident_decision", decisionError.Error())
+				return
+			}
+			if message, ok := providerFailureMessage(err); ok {
+				writeWarRoomAIErrorWithReason(w, http.StatusBadGateway, "provider_access_error", message)
+				return
+			}
 			writeWarRoomAIError(w, http.StatusBadGateway, "AI analysis could not be generated")
 		}
 		return
@@ -179,10 +244,10 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 	// a future scan cycle — see resolveAILogSignalsTargetWithFallback.
 	resolvedNamespace, resolvedPod, resolvedContainer, resolvedIssueType := aiLogSignalsResolvedTarget(scan, cluster, srv.db, selector)
 	entry := warRoomAICacheEntry{
-		ClusterKey: cluster, Selector: selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
+		ClusterKey: cluster, Selector: selector, EvidenceHash: capture.Hash, BaseEvidenceHash: baseHash,
 		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
-		EvidenceCaptured: capture.CapturedAt, GeneratedAt: generatedAt, Response: *response,
+		EvidenceCaptured: evidenceCaptured, SnapshotID: usedSnapshot, GeneratedAt: generatedAt, Response: *response,
 		Evidence:          capture.Request.Evidence,
 		BaseCapture:       capture,
 		ResolvedNamespace: resolvedNamespace, ResolvedPodName: resolvedPod,
@@ -192,7 +257,7 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 
 	status := "generated"
 	message := "Analysis generated from the supplied read-only evidence."
-	if !srv.warRoomAICaptureStillCurrent(cluster, selector, capture.Hash) {
+	if !srv.warRoomAICaptureStillCurrent(cluster, selector, baseHash) {
 		status = "stale"
 		message = "Analysis completed, but the issue or its evidence changed while generation was in progress."
 	}

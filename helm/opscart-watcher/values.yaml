@@ -2,7 +2,7 @@
 
 image:
   repository: ghcr.io/opscart/opscart-dashboard
-  tag: "v1.16.0"
+  tag: "v1.17.0"
   # For local development with a locally-built image (e.g. minikube):
   # the image must be loaded under the EXACT repository:tag rendered by
   # this chart — kubelet does no fuzzy matching with pullPolicy Never.
@@ -43,6 +43,7 @@ logs:
 ai:
   # Manual War Room AI analysis only; no analysis is triggered automatically.
   enabled: false
+  incidentEvidence: false      # allow bounded sanitized excerpts in the first investigation request
   provider: openai
   baseURL: https://api.openai.com/v1
   model: ""                  # required when enabled

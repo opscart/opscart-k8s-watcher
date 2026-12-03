@@ -236,6 +236,9 @@ func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base
 			log.Printf("[%s] ai refinement: failed reason=%s", displayName(cluster), aiReasonTimeout)
 			return aiRefineOutcome{httpStatus: http.StatusGatewayTimeout, status: "error", message: "AI analysis timed out", reason: aiReasonTimeout}
 		default:
+			if message, ok := providerFailureMessage(err); ok {
+				return aiRefineOutcome{httpStatus: http.StatusBadGateway, status: "error", reason: "provider_access_error", message: message}
+			}
 			log.Printf("[%s] ai refinement: failed reason=%s", displayName(cluster), aiReasonProviderError)
 			return aiRefineOutcome{httpStatus: http.StatusBadGateway, status: "error", message: "AI analysis could not be generated", reason: aiReasonProviderError}
 		}

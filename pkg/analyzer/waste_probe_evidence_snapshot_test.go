@@ -109,3 +109,26 @@ func TestAnalyzeStalePodsEventFromDifferentNamespaceDoesNotMatch(t *testing.T) {
 		t.Fatalf("analyzeStalePods = %+v, want no finding — the Event belongs to a different namespace", got)
 	}
 }
+
+func TestPendingPodRequiresSpecificBlocker(t *testing.T) {
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "lab", UID: "new"}, Status: corev1.PodStatus{Phase: corev1.PodPending}}
+	ev := corev1.Event{Type: "Warning", Reason: "FailedMount", InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: pod.Name, UID: "old"}}
+	check := func(want bool) {
+		t.Helper()
+		finding, ok := evaluateStalePod(pod, 0, indexPodWarnings([]corev1.Event{ev}), 7, time.Now())
+		if ok != want || (ok && finding.Status != "PodStartupBlocked") {
+			t.Fatalf("finding=%+v, detected=%t, want=%t", finding, ok, want)
+		}
+	}
+	check(false)
+	ev.InvolvedObject.UID = pod.UID
+	check(true)
+	ev.Reason = "Started"
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
+	check(true)
+	pod.Status.Conditions = nil
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "setup", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 2}}}}
+	check(true)
+	pod.Status.InitContainerStatuses[0].State.Terminated.ExitCode = 0
+	check(false)
+}

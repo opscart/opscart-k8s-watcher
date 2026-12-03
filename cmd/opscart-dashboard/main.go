@@ -142,6 +142,7 @@ func runDashboard(_ *cobra.Command, _ []string) error {
 	}()
 	srv := newServer(cl, db, retentionDays, dbPersistent)
 	srv.aiProvider = aiProvider
+	srv.incidentEvidenceEnabled = aiConfig.IncidentEvidence
 	if aiProvider != nil {
 		srv.aiRuntime = newWarRoomAIRuntime(aiConfig.Provider, aiConfig.Model)
 		if err := srv.configureAITimeout(aiConfig.Timeout); err != nil {

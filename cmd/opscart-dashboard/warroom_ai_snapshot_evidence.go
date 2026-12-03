@@ -28,6 +28,7 @@ type warRoomAIPodEvidenceIndex struct {
 }
 
 type warRoomAIPodEvidence struct {
+ uid string
 	phase             string
 	containers        []warRoomAIContainerEvidence
 	warningEvents     []warRoomAIWarningEventEvidence
@@ -75,7 +76,8 @@ func buildWarRoomAIPodEvidenceIndex(
 			continue
 		}
 		index.pods[pod.Namespace+"/"+pod.Name] = warRoomAIPodEvidence{
-			phase:      warRoomAIPodPhase(pod.Status.Phase),
+			uid: string(pod.UID),
+ phase: warRoomAIPodPhase(pod.Status.Phase),
 			containers: buildWarRoomAIContainerEvidence(pod),
 		}
 	}

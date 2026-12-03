@@ -55,6 +55,8 @@ func NewAIProvider(config Config) (AIProvider, error) {
 		return nil, err
 	}
 
+	config.Provider = provider
+	config.AuthMode = authMode
 	return newOpenAIProvider(config, baseURL, authenticator), nil
 }
 

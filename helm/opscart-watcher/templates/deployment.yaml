@@ -59,6 +59,8 @@ spec:
             {{- if .Values.ai.enabled }}
             - name: OPSCART_AI_ENABLED
               value: "true"
+            - name: OPSCART_AI_INCIDENT_EVIDENCE
+              value: {{ .Values.ai.incidentEvidence | quote }}
             - name: OPSCART_AI_PROVIDER
               value: {{ .Values.ai.provider | quote }}
             - name: OPSCART_AI_BASE_URL

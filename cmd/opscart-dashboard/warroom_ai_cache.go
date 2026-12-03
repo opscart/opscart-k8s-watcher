@@ -27,7 +27,10 @@ const (
 	// locally derived log signals and forbids raw-log transmission advice.
 	// v6: lifecycle and structured-severity categories plus prompt rules
 	// that correlate lifecycle with Kubernetes evidence without claiming health.
-	warRoomAIContractVersion = "warroom-ai-v6"
+	// v7: prioritize the new diagnostic evidence during refinement.
+	// v8: select token investigation guidance from observed positive signal counts.
+	// v9: incident investigation uses the one-click evidence and proposed repair contract.
+	warRoomAIContractVersion = "warroom-ai-v13"
 )
 
 type warRoomAIRuntime struct {
@@ -79,8 +82,10 @@ type warRoomAICacheEntry struct {
 	Provider         string
 	Model            string
 	EvidenceCaptured time.Time
-	GeneratedAt      time.Time
-	Response         aianalysis.AnalysisResponse
+	// SnapshotID is the previewed evidence snapshot Investigate submitted, if any.
+	SnapshotID  string
+	GeneratedAt time.Time
+	Response    aianalysis.AnalysisResponse
 	// Evidence is the exact sanitized evidence transmitted for this
 	// generation (see aianalysis.AnalysisRequest.Evidence). Kept alongside
 	// Response so a stale result can still show the evidence it was

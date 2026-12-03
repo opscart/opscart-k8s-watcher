@@ -14,7 +14,7 @@ func TestStructuredLogSeverityIgnoresNamesInInfoAndDebugLines(t *testing.T) {
 		`{"level":"INFO","message":"literal level=ERROR in a bean description"}`,
 		`level=DEBUG logger=ExampleErrorSink message="literal level=ERROR in a method description"`,
 	}
-	counts := classifyLogSignals([]byte(strings.Join(lines, "\n") + "\n"))
+	counts, _ := classifyLogSignals([]byte(strings.Join(lines, "\n") + "\n"))
 	if counts[logSignalUnknownErrorMarker] != 0 || counts[logSignalSeverityError] != 0 || counts[logSignalSeverityWarning] != 0 {
 		t.Fatalf("benign names became error signals: %v", counts)
 	}
@@ -29,7 +29,7 @@ func TestStructuredLogSeveritiesAndLifecycleCategories(t *testing.T) {
 		`{"severity":"ERROR","message":"processing stopped"}`,
 		"level=warning logger=ExampleLogger message=retrying",
 	}
-	counts := classifyLogSignals([]byte(strings.Join(lines, "\n") + "\n"))
+	counts, _ := classifyLogSignals([]byte(strings.Join(lines, "\n") + "\n"))
 	for category, want := range map[logSignalCategory]int{
 		logSignalServerStartup: 1, logSignalApplicationStartup: 2,
 		logSignalGracefulShutdown: 1, logSignalSeverityError: 1,
@@ -50,7 +50,7 @@ func TestStructuredLogSeveritiesAndLifecycleCategories(t *testing.T) {
 
 func TestLogSignalCountsAreBounded(t *testing.T) {
 	data := strings.Repeat("2026-09-15T12:00:00Z ERROR request failed\n", 250)
-	counts := classifyLogSignals([]byte(data))
+	counts, _ := classifyLogSignals([]byte(data))
 	if counts[logSignalSeverityError] != int(investigationLogTailLines) {
 		t.Fatalf("severity count=%d, want cap %d", counts[logSignalSeverityError], investigationLogTailLines)
 	}

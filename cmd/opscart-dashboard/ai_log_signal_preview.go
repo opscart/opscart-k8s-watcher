@@ -113,7 +113,8 @@ func resolveAILogSignalsTarget(scan *clusterScan, cluster string, db store.Store
 		return selection, "", errAILogSignalsIstioProxyRejected
 	}
 	restarts, err := strconv.ParseInt(target.restartCount, 10, 32)
-	if err != nil || restarts <= 0 {
+	current := store.CanonicalIssueType(selection.Issue.Type) == store.IssueProbeFailure && target.currentState == "running" && target.ready == "false"
+	if err != nil || restarts < 0 || (restarts == 0 && !current) {
 		return selection, "", errAILogSignalsNoPreviousLogs
 	}
 	return selection, target.name, nil
@@ -232,6 +233,7 @@ type aiLogSignalsPreviewResponse struct {
 	PreviewID             string           `json:"preview_id"`
 	Source                string           `json:"source"`
 	ContainerRole         string           `json:"container_role"`
+	LinesInspected        int              `json:"lines_inspected"`
 	LinesRequested        int64            `json:"lines_requested"`
 	ByteLimit             int64            `json:"byte_limit"`
 	BytesReceived         int              `json:"bytes_received"`
@@ -352,9 +354,11 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 	// substitutes a different container if it's missing; that is reported
 	// as target_unavailable, not silently redirected to another container.
 	liveRestartCount := int32(-1)
+	currentEligible := false
 	for _, status := range pod.Status.ContainerStatuses {
 		if status.Name == containerName {
 			liveRestartCount = status.RestartCount
+			currentEligible = store.CanonicalIssueType(selection.Issue.Type) == store.IssueProbeFailure && status.State.Running != nil && !status.Ready
 			break
 		}
 	}
@@ -368,7 +372,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		writeWarRoomAIErrorWithReason(w, http.StatusNotFound, aiReasonTargetUnavailable, "the target container no longer exists")
 		return
 	}
-	if liveRestartCount == 0 {
+	if liveRestartCount == 0 && !currentEligible {
 		log.Printf("[%s] ai log signals: rejected reason=%s", displayName(cluster), aiReasonNoPreviousLogs)
 		writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonNoPreviousLogs, "previous logs are unavailable for this container")
 		return
@@ -376,7 +380,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 
 	options := &corev1.PodLogOptions{
 		Container:  containerName,
-		Previous:   true,
+		Previous:   liveRestartCount > 0,
 		TailLines:  int64Pointer(investigationLogTailLines),
 		LimitBytes: int64Pointer(investigationLogMaxBytes),
 		Timestamps: true,
@@ -387,16 +391,19 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 			writeWarRoomAIError(w, http.StatusGatewayTimeout, "log request timed out")
 			return
 		}
-		log.Printf("[%s] ai log signals: reading previous logs: request failed", displayName(cluster))
+		log.Printf("[%s] ai log signals: reading container logs: request failed", displayName(cluster))
 		writeWarRoomAIError(w, http.StatusBadGateway, "logs could not be read")
 		return
 	}
 
-	counts := classifyLogSignals(logBytes)
+	counts, linesInspected := classifyLogSignals(logBytes)
 	bytesReceived := len(logBytes)
 	logBytes = nil // discard immediately — never retained, logged, or returned
 
 	preview := buildLogSignalsPreview(counts, bytesReceived)
+	if !options.Previous {
+		preview.Source = aiLogSignalsSourceCurrentContainer
+	}
 	actionableCount := actionableLogSignalCount(preview.Signals)
 	previewID := ""
 	if actionableCount > 0 {
@@ -442,7 +449,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 	_ = json.NewEncoder(w).Encode(aiLogSignalsPreviewResponse{
 		Status: "ok", PreviewID: previewID,
 		Source: preview.Source, ContainerRole: preview.ContainerRole,
-		LinesRequested: preview.LinesRequested, ByteLimit: preview.ByteLimit,
+		LinesInspected: linesInspected, LinesRequested: preview.LinesRequested, ByteLimit: preview.ByteLimit,
 		BytesReceived: preview.BytesReceived, RawLinesIncluded: preview.RawLinesIncluded,
 		Signals:               preview.Signals,
 		ActionableSignalCount: actionableCount,

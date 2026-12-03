@@ -161,6 +161,8 @@ sends only the sanitized evidence assembled by OpsCart. It does not send
 Secrets, environment variables, raw Kubernetes objects, or raw logs, and it
 does not execute cluster actions.
 
+Set `ai.incidentEvidence=true` (or `OPSCART_AI_INCIDENT_EVIDENCE=true` for the local dashboard) to collect incident-specific evidence on the first investigation. When log access is enabled, this mode can send sanitized log excerpts to the configured provider and keep the supplied evidence in the temporary in-process analysis cache. Review your provider and log-sharing policy before enabling it. The dashboard only proposes changes; it makes no workload mutations.
+
 An internal-hosted, OpenAI-API-compatible endpoint is the recommended
 default — sanitized evidence never leaves your cluster or private network.
 A third-party provider such as OpenAI is also supported, but sends that
@@ -217,7 +219,7 @@ provider and model; the base URL, Secret name, and credential are not rendered.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `image.repository` | `ghcr.io/opscart/opscart-dashboard` | Image repository |
-| `image.tag` | `v1.16.0` | Image tag |
+| `image.tag` | `v1.17.0` | Image tag |
 | `image.pullPolicy` | `Always` | Pull policy |
 | `persistence.enabled` | `true` | Persist incident history on a PVC |
 | `persistence.size` | `1Gi` | PVC size |
@@ -225,6 +227,7 @@ provider and model; the base URL, Secret name, and credential are not rendered.
 | `persistence.existingClaim` | `""` | Use a pre-created PVC |
 | `logs.enabled` | `true` | Enable bounded, non-persistent current/previous container log preview |
 | `ai.enabled` | `false` | Enable manual AI analysis |
+| `ai.incidentEvidence` | `false` | Enable incident-specific collection and sanitized excerpt transmission |
 | `ai.provider` | `openai` | Provider adapter |
 | `ai.baseURL` | `https://api.openai.com/v1` | Responses API base URL |
 | `ai.model` | `""` | Required model name when enabled |

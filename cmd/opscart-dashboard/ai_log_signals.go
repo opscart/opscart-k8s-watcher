@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	aiLogSignalsSourceCurrentContainer       = "current_container"
 	aiLogSignalsSourcePreviousContainer      = "previous_container"
 	aiLogSignalsContainerRoleTargetContainer = "target_container"
 )
@@ -19,6 +20,8 @@ const (
 type logSignalCategory string
 
 const (
+	logSignalToken401              logSignalCategory = "token_acquisition_http_401"
+	logSignalExpiredCredential     logSignalCategory = "credential_expired_reported"
 	logSignalPanic                 logSignalCategory = "panic"
 	logSignalFatalError            logSignalCategory = "fatal_error"
 	logSignalUncaughtException     logSignalCategory = "uncaught_exception"
@@ -44,7 +47,7 @@ const (
 // logSignalCategoryOrder is the fixed, deterministic output order for every
 // safe preview and evidence representation this file produces.
 var logSignalCategoryOrder = []logSignalCategory{
-	logSignalPanic, logSignalFatalError, logSignalUncaughtException,
+	logSignalToken401, logSignalExpiredCredential, logSignalPanic, logSignalFatalError, logSignalUncaughtException,
 	logSignalDependencyTimeout, logSignalDNSFailure, logSignalConnectionRefused,
 	logSignalConnectionReset, logSignalTLSFailure, logSignalAuthenticationFailure,
 	logSignalAuthorizationFailure, logSignalConfigurationError, logSignalOutOfMemorySignal,
@@ -80,18 +83,34 @@ var logSignalKeywords = map[logSignalCategory][]string{
 // and error-channel.
 var logSignalGenericErrorMarker = regexp.MustCompile(`(?:^|[\s:([{])(?:error|exception|failure|failed)(?:$|[\s:,;!?)}\]])`)
 
+// Allowlisted outcomes of a single structured token acquisition failure.
+var (
+	tokenOperation      = regexp.MustCompile(`(?:^|\s)operation=acquire_token(?:\s|$)`)
+	tokenUnauthorized   = regexp.MustCompile(`(?:^|\s)status=401(?:\s|$)`)
+	expiredClientSecret = regexp.MustCompile(`(?:^|\s)detail=invalid_client:\s+(?:simulated\s+)?client secret (?:has )?expired(?:[.!]?)(?:\s*$)`)
+)
+
 // classifyLogSignals inspects data locally, line by line, and returns only
-// fixed category counters — never a line, a captured substring, or any
+// a line count and fixed category counters — never a line, a captured substring, or any
 // other value derived from the content itself. The caller must discard
 // data immediately after this call returns (see handleAILogSignalsPreview,
 // ai_log_signal_preview.go).
-func classifyLogSignals(data []byte) map[logSignalCategory]int {
+func classifyLogSignals(data []byte) (map[logSignalCategory]int, int) {
+	linesInspected := 0
 	counts := make(map[logSignalCategory]int, len(logSignalCategoryOrder))
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64*1024), len(data)+1)
 	for scanner.Scan() {
+		linesInspected++
 		line := bytes.ToLower(scanner.Bytes())
 		matched := false
+		if bytes.Contains(line, []byte("operation=acquire_token")) && tokenOperation.Match(line) && tokenUnauthorized.Match(line) {
+			incrementLogSignal(counts, logSignalToken401)
+			if expiredClientSecret.Match(line) {
+				incrementLogSignal(counts, logSignalExpiredCredential)
+			}
+			matched = true
+		}
 		for _, category := range classifyLogLifecycle(line) {
 			incrementLogSignal(counts, category)
 			matched = true
@@ -120,7 +139,7 @@ func classifyLogSignals(data []byte) map[logSignalCategory]int {
 			incrementLogSignal(counts, logSignalUnknownErrorMarker)
 		}
 	}
-	return counts
+	return counts, linesInspected
 }
 
 func incrementLogSignal(counts map[logSignalCategory]int, category logSignalCategory) {

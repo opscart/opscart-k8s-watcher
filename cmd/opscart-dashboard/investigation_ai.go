@@ -17,6 +17,7 @@ import (
 // the AI runtime/cache — never from a live Kubernetes read. See
 // handleInvestigationAIPage.
 type investigationAIPageData struct {
+	IncidentEvidenceEnabled bool
 	investigationSidebarFields
 	investigationTabs
 
@@ -25,6 +26,12 @@ type investigationAIPageData struct {
 
 	Selector string
 	Endpoint string
+	// EvidencePreviewEndpoint serves the "Evidence to send" preview shown before Investigate.
+	EvidencePreviewEndpoint string
+	// Previewed is the snapshot carried over from Container Logs (snapshot query
+	// parameter), when it is still valid for this cluster and issue. Investigate
+	// submits it unchanged.
+	Previewed *previewedEvidence
 
 	// CanInvestigateDeeper gates the Investigate-deeper control: shown only
 	// for a current GENERATED analysis whose server-resolved focus pod and
@@ -76,6 +83,8 @@ type investigationAIPageData struct {
 	// available for a not-yet-generated analysis; the template only ever
 	// renders one of the two, and clearly labels which it is showing.
 	GenerationEvidence []aianalysis.EvidenceItem
+	// GenerationSnapshot is the previewed snapshot the result was generated from.
+	GenerationSnapshot string
 	CurrentEvidence    []aianalysis.EvidenceItem
 
 	CanGenerate bool
@@ -126,6 +135,7 @@ func (srv *server) buildInvestigationTabs(cluster string, scan *clusterScan, iss
 	if selector != "" {
 		tabs.AIAvailable = true
 		tabs.AITabHref = investigationAIHref(cluster, selector, from)
+		tabs.IssueSelector = selector
 	}
 	return tabs
 }
@@ -196,6 +206,13 @@ func (srv *server) handleInvestigationAIPage(w http.ResponseWriter, r *http.Requ
 	state.mu.RUnlock()
 
 	data := srv.buildInvestigationAIPageData(scan, cluster, selector, from)
+	if id := r.URL.Query().Get("snapshot"); id != "" && srv.incidentEvidenceEnabled && data.CanGenerate {
+		// A snapshot the shown result was generated from is listed with that result,
+		// not offered again as a preview.
+		if snapshot, found := srv.evidenceSnapshots().get(id, cluster, selector); found && id != data.GenerationSnapshot {
+			data.Previewed = newPreviewedEvidence(snapshot)
+		}
+	}
 	renderInvestigationAI(w, data)
 }
 
@@ -210,8 +227,10 @@ func (srv *server) buildInvestigationAIPageData(scan *clusterScan, cluster, sele
 	data := investigationAIPageData{
 		investigationSidebarFields: srv.buildInvestigationSidebar(cluster, scan, from),
 		investigationTabs:          tabs,
+		IncidentEvidenceEnabled:    srv.incidentEvidenceEnabled,
 		Selector:                   selector,
 		Endpoint:                   warRoomAIEndpoint(cluster),
+		EvidencePreviewEndpoint:    evidencePreviewEndpoint(cluster),
 		LogSignalsPreviewEndpoint:  aiLogSignalsPreviewEndpoint(cluster),
 		RefineEndpoint:             aiRefineEndpoint(cluster),
 		AITimeoutMillis:            srv.aiTimeout.Milliseconds(),
@@ -266,7 +285,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 					data.Message = warRoomAIRefinedDisclosure
 					data.CurrentEvidence = cloneEvidenceItems(entry.BaseCapture.Request.Evidence)
 					data.EvidenceTabHref = investigationEvidenceHref(entry.BaseCapture.Selection.Issue, cluster, from)
-					if srv.logsEnabled {
+					if srv.logsEnabled && !srv.incidentEvidenceEnabled {
 						data.CanInvestigateDeeper = true
 					}
 					return data
@@ -316,7 +335,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 		}
 		data.CanGenerate = true
 		data.Regenerate = true
-		if srv.logsEnabled {
+		if srv.logsEnabled && !srv.incidentEvidenceEnabled {
 			if _, _, _, err := resolveAILogSignalsTargetWithFallback(scan, cluster, srv.db, selector, srv.aiRuntime.cache); err == nil {
 				data.CanInvestigateDeeper = true
 			}
@@ -372,6 +391,7 @@ func populateInvestigationAIFromEntry(data *investigationAIPageData, entry warRo
 	data.EvidenceCaptured = formatWarRoomAITime(entry.EvidenceCaptured)
 	data.GeneratedAt = formatWarRoomAITime(entry.GeneratedAt)
 	data.GenerationEvidence = entry.Evidence
+	data.GenerationSnapshot = entry.SnapshotID
 	data.ConfidenceClass = warRoomAIConfidenceClass(entry.Response.Confidence)
 	data.Refined = entry.Refined
 	response := entry.Response

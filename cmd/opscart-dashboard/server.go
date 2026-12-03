@@ -82,21 +82,24 @@ func (s *clusterScan) securityScore() int {
 // ── Server ────────────────────────────────────────────────────────────────────
 
 type server struct {
-	clusterList         []string
-	mu                  sync.RWMutex
-	states              map[string]*dashboardState
-	db                  store.Store
-	retentionDays       int
-	dbPersistent        bool
-	auth                *authConfig
-	aiProvider          aianalysis.AIProvider
-	aiRuntime           *warRoomAIRuntime
-	backgroundWG        sync.WaitGroup
-	logsEnabled         bool
-	kubeClientFor       kubeClientFactory
-	podLogReader        podLogReaderFunc
-	investigationMu     sync.RWMutex
-	latestInvestigation investigationObservation
+	clusterList             []string
+	mu                      sync.RWMutex
+	states                  map[string]*dashboardState
+	db                      store.Store
+	retentionDays           int
+	dbPersistent            bool
+	auth                    *authConfig
+	aiProvider              aianalysis.AIProvider
+	aiRuntime               *warRoomAIRuntime
+	snapshotsOnce           sync.Once
+	snapshots               *evidenceSnapshotStore
+	backgroundWG            sync.WaitGroup
+	incidentEvidenceEnabled bool
+	logsEnabled             bool
+	kubeClientFor           kubeClientFactory
+	podLogReader            podLogReaderFunc
+	investigationMu         sync.RWMutex
+	latestInvestigation     investigationObservation
 
 	// aiLogSignalsPreviewCache and aiOperationCooldown back the operator-
 	// approved log-derived-evidence refinement flow (ai_log_signals.go,
@@ -313,6 +316,7 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/api/summary", srv.handleSummary)
 	mux.HandleFunc("/api/warroom", srv.handleWarRoom)
 	mux.HandleFunc("/api/warroom/ai-analysis", srv.handleWarRoomAIAnalysis)
+	mux.HandleFunc("/api/warroom/ai-evidence-preview", srv.handleEvidencePreview)
 	mux.HandleFunc("/api/investigation/ai/log-signals/preview", srv.handleAILogSignalsPreview)
 	mux.HandleFunc("/api/investigation/ai/refine", srv.handleAIRefine)
 	mux.HandleFunc("/warroom", srv.handleWarRoomPage)

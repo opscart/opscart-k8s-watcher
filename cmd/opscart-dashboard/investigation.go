@@ -61,6 +61,8 @@ type investigationTabs struct {
 	AITabHref       string
 	AIAvailable     bool
 	AIConfigured    bool
+	// IssueSelector is the opaque selector of the issue, empty when none resolves.
+	IssueSelector string
 }
 
 // buildInvestigationSidebar builds the sidebar/navigation fields shared by
@@ -96,20 +98,24 @@ type investigationPageData struct {
 	investigationTabs
 
 	// Pod identity
-	PodName          string
-	Namespace        string
-	IssueType        string // crash_loop, image_pull_backoff, oomkilled, privileged_container, probe_failure...
-	Severity         string
-	OwnerKind        string // Deployment / StatefulSet / Job / (none)
-	OwnerName        string
-	ContainerName    string // set when the finding is container-scoped (e.g. privileged_container); empty otherwis
-	LogContainers    []investigationLogContainer
-	LogsAvailable    bool
-	DefaultLogSource string
-	WorkloadLabel    string
-	TrackingLabel    string
-	PodAge           string
-	DescribeCommand  string
+	PodName       string
+	Namespace     string
+	IssueType     string // crash_loop, image_pull_backoff, oomkilled, privileged_container, probe_failure...
+	Severity      string
+	OwnerKind     string // Deployment / StatefulSet / Job / (none)
+	OwnerName     string
+	ContainerName string // set when the finding is container-scoped (e.g. privileged_container); empty otherwis
+	LogContainers []investigationLogContainer
+	LogsAvailable bool
+	// EvidencePreviewAvailable shows "Evidence to send" in Container Logs: logs and AI
+	// incident evidence are enabled and the issue resolves to an AI selector.
+	EvidencePreviewAvailable bool
+	EvidencePreviewEndpoint  string
+	DefaultLogSource         string
+	WorkloadLabel            string
+	TrackingLabel            string
+	PodAge                   string
+	DescribeCommand          string
 
 	// Status
 	Phase         string
@@ -222,7 +228,7 @@ type blastSharedDep struct {
 	SharedItems    []string // names of the shared CMs/Secrets
 }
 
-func investigationHints(issueType string, stateReason string, restarts int32, pod *corev1.Pod, namespace string) []investigationHint {
+func investigationHints(issueType string, containerName string, restarts int32, pod *corev1.Pod, namespace string) []investigationHint {
 	var hints []investigationHint
 
 	switch issueType {
@@ -342,23 +348,7 @@ func investigationHints(issueType string, stateReason string, restarts int32, po
 			),
 		})
 	case "probe_failure":
-		hints = append(hints, investigationHint{
-			Confidence: "high",
-			Title:      "Check what the startup/liveness probe is actually testing",
-			Reason:     "The container is starting and running, but kubelet is killing it for failing its configured probe — the app itself may be healthy.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
-		})
-		hints = append(hints, investigationHint{
-			Confidence: "high",
-			Title:      "Compare probe timing against real startup time",
-			Reason:     "A probe that fires before the app finishes initializing will kill a healthy container. Check initialDelaySeconds, periodSeconds, and failureThreshold against actual startup time.",
-		})
-		hints = append(hints, investigationHint{
-			Confidence: "medium",
-			Title:      "Check previous container logs for the probe endpoint's response",
-			Reason:     "If the probe hits an HTTP endpoint, the app's own logs often show why that endpoint returned an error or timed out.",
-			Command:    fmt.Sprintf("kubectl logs %s -n %s --previous", pod.Name, pod.Namespace),
-		})
+		hints = probeInvestigationHints(pod, containerName)
 
 	default:
 		hints = append(hints, investigationHint{
@@ -1049,6 +1039,22 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// For a probe finding prefer an unambiguous target from the live status over the
+	// log viewer's default (the first container in the pod spec).
+	probeTarget := ""
+	if issueType == store.IssueProbeFailure {
+		probeTarget = probeInvestigationContainer(pod, data.ContainerName)
+		if probeTarget != "" {
+			data.ContainerName = probeTarget
+		}
+	}
+	// An init container that has not completed is why the app cannot start; its
+	// status outranks the app's PodInitializing placeholder as the default focus.
+	if data.ContainerName == "" {
+		if blocking, _ := blockingInitContainer(pod); blocking != nil {
+			data.ContainerName = blocking.Name
+		}
+	}
 	// Status
 	data.Phase = string(pod.Status.Phase)
 	data.AgeDays = int(time.Since(pod.CreationTimestamp.Time).Hours() / 24)
@@ -1056,16 +1062,29 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.Severity = "critical"
 	for _, cs := range pod.Status.ContainerStatuses {
 		data.Restarts += cs.RestartCount
-		if state := effectiveContainerState(cs); state != "" && data.StateReason == "" {
+		if state := effectiveContainerState(cs); state != "" && data.StateReason == "" && (issueType != store.IssueProbeFailure || cs.Name == probeTarget) {
 			data.StateReason = state
 			if data.ContainerName == "" {
 				data.ContainerName = cs.Name
 			}
 		}
 	}
+	// Current Observation describes one container. When that container is an init
+	// container, its name, state and restart count all come from its own status entry,
+	// not from the application containers' statuses.
+	if initStatus := containerStatusNamed(pod.Status.InitContainerStatuses, data.ContainerName); initStatus != nil && data.ContainerName != "" {
+		data.Restarts = initStatus.RestartCount
+		data.StateReason = effectiveContainerState(*initStatus)
+		if data.StateReason == "" && initStatus.State.Running != nil {
+			data.StateReason = "Running"
+		}
+	}
 	populateInvestigationLogContainers(&data, pod)
 	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 &&
 		isActiveInvestigationTarget(scan, namespace, podName, issueType)
+	data.EvidencePreviewAvailable = data.LogsAvailable && srv.incidentEvidenceEnabled && srv.aiProvider != nil &&
+		data.AIAvailable && data.IssueSelector != ""
+	data.EvidencePreviewEndpoint = evidencePreviewEndpoint(ctx)
 
 	// Owner, events, related resources, hints
 	ownerResolver := newOwnerResolver(clientset)
@@ -1084,7 +1103,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.DescribeCommand = fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace)
 	data.Events = podEvents(clientset, namespace, podName, 10)
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
-	data.Hints = investigationHints(issueType, data.StateReason, data.Restarts, pod, namespace)
+	data.Hints = investigationHints(issueType, probeTarget, data.Restarts, pod, namespace)
 
 	// Blast radius
 	namespacePods, err := clientset.CoreV1().Pods(namespace).List(context.TODO(), metav1.ListOptions{})
@@ -1129,9 +1148,11 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	// Investigation commands
 	data.OperationalSummary = buildOperationalSummary(&data)
 	data.Commands = []string{
-		fmt.Sprintf("kubectl logs %s -n %s --previous", podName, namespace),
 		fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace),
 		fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s --sort-by='.lastTimestamp'", namespace, podName),
+	}
+	if issueType != store.IssueProbeFailure && data.Restarts > 0 {
+		data.Commands = append(data.Commands, fmt.Sprintf("kubectl logs %s -n %s --previous", podName, namespace))
 	}
 	if data.OwnerKind == "Deployment" {
 		data.Commands = append(data.Commands,
