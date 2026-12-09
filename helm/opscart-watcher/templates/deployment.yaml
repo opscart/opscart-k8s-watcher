@@ -1,3 +1,15 @@
+{{- $paths := list -}}
+{{- if .Values.kubeconfig.existingSecret -}}
+{{- if empty .Values.kubeconfig.keys -}}
+{{- fail "kubeconfig.keys must contain at least one Secret key" -}}
+{{- end -}}
+{{- range .Values.kubeconfig.keys -}}
+{{- if not (regexMatch "^[A-Za-z0-9_-][A-Za-z0-9._-]*$" .) -}}
+{{- fail "kubeconfig.keys must contain plain filenames starting with a letter, digit, underscore or hyphen" -}}
+{{- end -}}
+{{- $paths = append $paths (printf "/etc/opscart/kubeconfig/%s" .) -}}
+{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -44,6 +56,10 @@ spec:
           args:
             {{- toYaml .Values.args | nindent 12 }}
           env:
+            {{- if $paths }}
+            - name: KUBECONFIG
+              value: {{ join ":" $paths | quote }}
+            {{- end }}
             - name: OPSCART_DB_PATH
               value: /data/opscart.db
             {{- if .Values.persistence.enabled }}
@@ -88,6 +104,11 @@ spec:
           volumeMounts:
             - name: opscart-data
               mountPath: /data
+            {{- if $paths }}
+            - name: kubeconfig
+              mountPath: /etc/opscart/kubeconfig
+              readOnly: true
+            {{- end }}
             - name: auth-secret
               mountPath: /etc/opscart/auth
               readOnly: true
@@ -123,6 +144,17 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if $paths }}
+        - name: kubeconfig
+          secret:
+            secretName: {{ .Values.kubeconfig.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              {{- range .Values.kubeconfig.keys }}
+              - key: {{ . | quote }}
+                path: {{ . | quote }}
+              {{- end }}
+        {{- end }}
         - name: auth-secret
           secret:
             secretName: {{ include "opscart-watcher.authSecretName" . }}

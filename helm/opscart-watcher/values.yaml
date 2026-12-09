@@ -88,6 +88,11 @@ resources:
     cpu: 500m
     memory: 256Mi
 
+# Optional Secret in the dashboard namespace. Each selected key holds one kubeconfig.
+kubeconfig:
+  existingSecret: ""
+  keys: [config]
+
 args:
   - "--port=8080"
   - "--breakdown=deployment"

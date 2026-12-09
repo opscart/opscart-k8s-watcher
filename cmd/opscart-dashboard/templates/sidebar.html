@@ -39,9 +39,12 @@
     <div class="cluster-selector-label">Current Cluster</div>
     <div class="cluster-selector-value">{{.ClusterName}}</div>
     {{if .Clusters}}
+    <div class="cluster-selector-label">Switch cluster</div>
     <div class="cluster-list">
       {{range .Clusters}}
-      <a class="cluster-list-item{{if .IsActive}} active{{end}}" href="{{.Href}}">{{.Label}}</a>
+        {{if not .IsActive}}
+        <a class="cluster-list-item" href="{{.Href}}">{{.Label}}</a>
+        {{end}}
       {{end}}
     </div>
     {{end}}
