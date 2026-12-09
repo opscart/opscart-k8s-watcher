@@ -63,6 +63,15 @@ jobs:
       - name: Render default chart
         run: helm template opscart-watcher helm/opscart-watcher --namespace opscart-system >/dev/null
 
+      - name: Check multi-cluster kubeconfig mount
+        run: |
+          helm template watcher helm/opscart-watcher -s templates/deployment.yaml \
+            --set kubeconfig.existingSecret=cluster-access \
+            --set 'kubeconfig.keys={east,west}' > deployment.yaml
+          grep -F 'value: "/etc/opscart/kubeconfig/east:/etc/opscart/kubeconfig/west"' deployment.yaml
+          grep -F 'secretName: "cluster-access"' deployment.yaml
+          grep -F 'key: "west"' deployment.yaml
+
       - name: Render chart without log access
         run: helm template opscart-watcher helm/opscart-watcher --namespace opscart-system --set logs.enabled=false >/dev/null
 

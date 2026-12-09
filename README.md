@@ -99,6 +99,8 @@ kubectl port-forward -n opscart-system svc/opscart-watcher 8080:80
 open http://localhost:8080
 ```
 
+For one dashboard with several Kubernetes contexts, see [Multi-cluster setup](docs/Multi-Cluster.md).
+
 ### Developer Build
 
 ```bash
