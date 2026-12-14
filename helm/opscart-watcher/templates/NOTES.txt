@@ -24,14 +24,17 @@
   AI analysis is ENABLED for manual, read-only generation.
   Provider: {{ .Values.ai.provider }}
   Model: {{ .Values.ai.model }}
+  Authentication: {{ .Values.ai.authMode | default "api-key" }}
+  {{- if eq (.Values.ai.authMode | default "api-key") "api-key" }}
   Credential source: existing Secret "{{ .Values.ai.existingSecret }}", key "{{ .Values.ai.apiKeyKey }}"
+  {{- end }}
   Confirm rollout:
     kubectl rollout status deployment/{{ include "opscart-watcher.fullname" . }} -n {{ .Release.Namespace }}
 {{- else }}
   AI analysis is DISABLED by default.
-  To enable it, create a provider credential Secret and set:
+  To enable it, set:
     ai.enabled=true
     ai.provider, ai.baseURL, ai.model
-    ai.existingSecret, ai.apiKeyKey
+    ai.authMode (api-key requires ai.existingSecret and ai.apiKeyKey)
   See helm/opscart-watcher/README.md for the complete setup.
 {{- end }}

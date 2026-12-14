@@ -10,6 +10,30 @@
 {{- $paths = append $paths (printf "/etc/opscart/kubeconfig/%s" .) -}}
 {{- end -}}
 {{- end -}}
+{{- $ai := merge (dict) .Values.ai (dict "authMode" "api-key") -}}
+{{- $identity := and $ai.enabled (eq $ai.authMode "workload-identity") -}}
+{{- if $ai.enabled -}}
+  {{- if not (has $ai.provider (list "openai" "azure-foundry")) -}}
+    {{- fail "ai.provider must be openai or azure-foundry" -}}
+  {{- end -}}
+  {{- if $identity -}}
+    {{- if ne $ai.provider "azure-foundry" -}}
+      {{- fail "workload-identity requires ai.provider=azure-foundry" -}}
+    {{- end -}}
+    {{- if and .Values.serviceAccount.create (empty (get .Values.serviceAccount.annotations "azure.workload.identity/client-id")) -}}
+      {{- fail "set azure.workload.identity/client-id in serviceAccount.annotations for Foundry workload identity" -}}
+    {{- end -}}
+  {{- else if ne $ai.authMode "api-key" -}}
+    {{- fail "ai.authMode must be api-key or workload-identity" -}}
+  {{- end -}}
+{{- end -}}
+{{- $labels := deepCopy (.Values.podLabels | default dict) -}}
+{{- range $key, $value := (include "opscart-watcher.selectorLabels" . | fromYaml) -}}
+  {{- $_ := set $labels $key $value -}}
+{{- end -}}
+{{- if or $identity .Values.azureBilling.workloadIdentity.enabled -}}
+  {{- $_ := set $labels "azure.workload.identity/use" "true" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,10 +53,11 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "opscart-watcher.selectorLabels" . | nindent 8 }}
-        {{- if .Values.azureBilling.workloadIdentity.enabled }}
-        azure.workload.identity/use: "true"
-        {{- end }}
+        {{- toYaml $labels | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "opscart-watcher.serviceAccountName" . }}
       securityContext:
@@ -85,11 +110,15 @@ spec:
               value: {{ required "ai.model is required when AI is enabled" .Values.ai.model | quote }}
             - name: OPSCART_AI_TIMEOUT
               value: {{ .Values.ai.timeout | quote }}
+            - name: OPSCART_AI_AUTH_MODE
+              value: {{ $ai.authMode | quote }}
+            {{- if not $identity }}
             - name: OPSCART_AI_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "ai.existingSecret is required when AI is enabled" .Values.ai.existingSecret | quote }}
-                  key: {{ .Values.ai.apiKeyKey | quote }}
+                  name: {{ required "ai.existingSecret is required for api-key authentication" .Values.ai.existingSecret | quote }}
+                  key: {{ required "ai.apiKeyKey is required for api-key authentication" .Values.ai.apiKeyKey | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.azureBilling.enabled }}
             - name: OPSCART_AZURE_BILLING_CONFIG
@@ -132,6 +161,10 @@ spec:
             initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
             failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
