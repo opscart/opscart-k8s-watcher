@@ -72,6 +72,9 @@ jobs:
           grep -F 'secretName: "cluster-access"' deployment.yaml
           grep -F 'key: "west"' deployment.yaml
 
+      - name: Check scheduling, RBAC and AI authentication
+        run: bash scripts/check-helm.sh
+
       - name: Render chart without log access
         run: helm template opscart-watcher helm/opscart-watcher --namespace opscart-system --set logs.enabled=false >/dev/null
 

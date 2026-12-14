@@ -169,7 +169,36 @@ A third-party provider such as OpenAI is also supported, but sends that
 evidence outside your environment; treat enabling it as a deliberate
 data-governance decision for your organization, not a configuration choice.
 
-Create the credential Secret in the release namespace:
+### Azure Foundry with Workload Identity
+
+Use the hosting cluster's OIDC issuer. Federate the identity with
+`system:serviceaccount:<release-namespace>:opscart-dashboard` and grant
+inference access to the intended deployment. Adjust the subject if you
+change the service account name. The chart does not create Azure resources.
+
+```yaml
+ai:
+  enabled: true
+  provider: azure-foundry
+  authMode: workload-identity
+  baseURL: https://example.openai.azure.com/openai/v1
+  model: example-deployment
+serviceAccount:
+  annotations:
+    azure.workload.identity/client-id: "<managed-identity-client-id>"
+```
+
+Replace the endpoint, deployment and client ID. The chart sets the pod label
+`azure.workload.identity/use` automatically and omits the AI API key reference.
+For an existing service account, set `serviceAccount.create=false`, specify
+its name, and apply the annotation separately. Billing and AI share the pod
+identity when both use workload identity. Azure CLI login is for local use.
+
+### API key authentication
+
+Use `ai.authMode=api-key` (default) with `openai` or `azure-foundry`.
+For Foundry supply the Azure endpoint ending in `/openai/v1` and the
+deployment name. Create the credential Secret in the release namespace:
 
 ~~~bash
 kubectl create secret generic opscart-ai --namespace opscart --from-literal=api-key='replace-with-provider-key'
@@ -192,7 +221,7 @@ helm upgrade --install opscart helm/opscart-watcher --namespace opscart --create
 The chart never creates, renders, or persists the provider credential. It reads
 the selected key from the existing Secret into the dashboard process.
 
-The current provider value is openai. The configured baseURL determines the
+For the openai adapter, the configured baseURL determines the
 actual destination, so it may point to an approved internal service. That
 service must implement the Responses API used by this adapter, including
 POST /responses, strict structured output, and the completed response envelope.
@@ -214,6 +243,27 @@ kubectl get deployment opscart-watcher -n opscart -o jsonpath='{range .spec.temp
 The Settings page reports Enabled or Disabled. When enabled it shows only the
 provider and model; the base URL, Secret name, and credential are not rendered.
 
+## Scheduling and host access
+
+For a dashboard watching only remote contexts, configure the
+[mounted kubeconfigs](../../docs/Multi-Cluster.md) and set `rbac.create=false`
+to omit the host ClusterRole and ClusterRoleBinding. This leaves the service
+account available for identity federation. Each target still needs read and
+watch access, plus pod log access if enabled. Disabling host RBAC during an
+upgrade removes previously managed grants. Check every target first.
+
+```yaml
+nodeSelector:
+  pool: shared
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: shared
+    effect: NoSchedule
+```
+
+Run `bash scripts/check-helm.sh` from the repository root to test rendering.
+
 ## Configuration
 
 | Parameter | Default | Description |
@@ -230,6 +280,11 @@ provider and model; the base URL, Secret name, and credential are not rendered.
 | `logs.enabled` | `true` | Enable bounded, non-persistent current/previous container log preview |
 | `ai.enabled` | `false` | Enable manual AI analysis |
 | `ai.incidentEvidence` | `false` | Enable incident-specific collection and sanitized excerpt transmission |
+| `rbac.create` | `true` | Create host ClusterRole and binding |
+| `tolerations` | `[]` | Pod scheduling tolerations |
+| `podLabels` | `{}` | Extra pod labels. Chart selectors and required identity labels take precedence |
+| `podAnnotations` | `{}` | Extra pod annotations |
+| `ai.authMode` | `api-key` | API key or `workload-identity` for Foundry |
 | `ai.provider` | `openai` | Provider adapter |
 | `ai.baseURL` | `https://api.openai.com/v1` | Responses API base URL |
 | `ai.model` | `""` | Required model name when enabled |

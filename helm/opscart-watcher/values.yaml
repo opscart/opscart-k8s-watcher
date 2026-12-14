@@ -14,10 +14,13 @@ image:
 nameOverride: ""
 fullnameOverride: ""
 
+rbac:
+  create: true  # Create the dashboard ClusterRole and binding on the host.
+
 serviceAccount:
   create: true
   name: opscart-dashboard
-  # Required for Azure Workload Identity when azureBilling.enabled is true:
+  # For Azure Workload Identity with Foundry or billing:
   # azure.workload.identity/client-id: "<the workload identity's client ID>"
   # See docs/09-Azure-Billing.md for the full federated-credential setup.
   annotations: {}
@@ -45,10 +48,11 @@ ai:
   enabled: false
   incidentEvidence: false      # allow bounded sanitized excerpts in the first investigation request
   provider: openai
+  authMode: api-key          # azure-foundry also supports workload-identity
   baseURL: https://api.openai.com/v1
   model: ""                  # required when enabled
   timeout: 30s
-  existingSecret: ""         # required when enabled; Secret is managed outside this chart
+  existingSecret: ""         # required for api-key authentication
   apiKeyKey: api-key          # key within existingSecret
 
 azureBilling:
@@ -116,6 +120,9 @@ volumePermissions:
   enabled: false
 
 nodeSelector: {}
+tolerations: []
+podLabels: {}
+podAnnotations: {}
 
 probes:
   readiness:
