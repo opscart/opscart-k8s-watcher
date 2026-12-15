@@ -25,8 +25,6 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	"golang.org/x/sync/singleflight"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 //go:embed templates
@@ -2187,42 +2185,4 @@ func pricingCoverageWarnings(warnings []string, matched, total int) []string {
 
 func kubeClient(ctx string) (*kubernetes.Clientset, error) {
 	return kubeClientWithCounters(ctx, nil)
-}
-
-func kubeClientWithCounters(ctx string, scanCounters *apiCounters) (*kubernetes.Clientset, error) {
-	// In-cluster deployments have no context name and typically no
-	// kubeconfig file at all — authenticate via the mounted ServiceAccount
-	// instead of trying to resolve a named context.
-	if ctx == "" {
-		if cfg, err := rest.InClusterConfig(); err == nil {
-			cfg.QPS = 50
-			cfg.Burst = 100
-			wrapKubernetesTransport(cfg, scanCounters)
-			return kubernetes.NewForConfig(cfg)
-		}
-	}
-
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	configOverrides := &clientcmd.ConfigOverrides{CurrentContext: ctx}
-	kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
-	cfg, err := kubeConfig.ClientConfig()
-	if err != nil {
-		return nil, fmt.Errorf("loading kubeconfig for %q: %w", displayName(ctx), err)
-	}
-	// Default client-go limits (QPS 5, Burst 10) cause multi-second scans and
-	// skipped sub-scans ("context deadline exceeded") on large clusters.
-	cfg.QPS = 50
-	cfg.Burst = 100
-	wrapKubernetesTransport(cfg, scanCounters)
-	return kubernetes.NewForConfig(cfg)
-}
-
-func wrapKubernetesTransport(cfg *rest.Config, localCounters *apiCounters) {
-	previous := cfg.WrapTransport
-	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		if previous != nil {
-			rt = previous(rt)
-		}
-		return &measuringTransport{base: rt, cumulative: processAPICounters, local: localCounters}
-	}
 }
