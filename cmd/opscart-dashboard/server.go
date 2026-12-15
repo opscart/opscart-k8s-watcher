@@ -338,7 +338,7 @@ func (srv *server) newMux() http.Handler {
 	// route is served through the authenticated sub-mux.
 	top := http.NewServeMux()
 	top.HandleFunc("/healthz", srv.handleHealth)
-	top.Handle("/", basicAuthMiddleware(srv.auth, mux))
+	top.Handle("/", basicAuthMiddleware(srv.auth, srv.requireConfiguredCluster(mux)))
 	return top
 }
 

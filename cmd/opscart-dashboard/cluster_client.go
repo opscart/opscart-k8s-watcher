@@ -19,10 +19,7 @@ func kubeClientWithCounters(ctx string, scanCounters *apiCounters) (*kubernetes.
 	// instead of trying to resolve a named context.
 	if ctx == "" {
 		if cfg, err := rest.InClusterConfig(); err == nil {
-			cfg.QPS = 50
-			cfg.Burst = 100
-			wrapKubernetesTransport(cfg, scanCounters)
-			return kubernetes.NewForConfig(cfg)
+			return dashboardClient(cfg, scanCounters)
 		}
 	}
 
@@ -33,6 +30,10 @@ func kubeClientWithCounters(ctx string, scanCounters *apiCounters) (*kubernetes.
 	if err != nil {
 		return nil, fmt.Errorf("loading kubeconfig for %q: %w", displayName(ctx), err)
 	}
+	return dashboardClient(cfg, scanCounters)
+}
+
+func dashboardClient(cfg *rest.Config, scanCounters *apiCounters) (*kubernetes.Clientset, error) {
 	// Default client-go limits (QPS 5, Burst 10) cause multi-second scans and
 	// skipped sub-scans ("context deadline exceeded") on large clusters.
 	cfg.QPS = 50

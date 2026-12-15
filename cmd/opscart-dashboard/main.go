@@ -52,6 +52,7 @@ All data routes accept ?cluster=<context> to target a specific cluster.`,
 
 	rootCmd.Flags().StringVarP(&port, "port", "p", "8080", "Port to listen on")
 	rootCmd.Flags().StringVarP(&cluster, "cluster", "c", "", "Kubernetes context to scan (default: current context)")
+	rootCmd.Flags().String("clusters-config", "", "Path to the declarative cluster configuration")
 	rootCmd.Flags().StringVar(&clustersFlag, "clusters", "", "Comma-separated Kubernetes contexts for the sidebar selector")
 	rootCmd.Flags().StringVar(&region, "region", "", "Region override for pricing by the effective cloud provider (auto-detected from node labels if empty)")
 	rootCmd.Flags().StringVar(&pricingSource, "pricing-source", pricingSourceDefault(), "Pricing source: auto, embedded, or aws-api")
@@ -91,7 +92,7 @@ func parseClusterList() []string {
 
 // ── runDashboard ──────────────────────────────────────────────────────────────
 
-func runDashboard(_ *cobra.Command, _ []string) error {
+func runDashboard(cmd *cobra.Command, _ []string) error {
 	signalCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 
@@ -109,7 +110,10 @@ func runDashboard(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("AI configuration: %w", err)
 	}
-	cl := parseClusterList()
+	cl, factory, err := dashboardClusters(cmd)
+	if err != nil {
+		return err
+	}
 	dbPath := os.Getenv("OPSCART_DB_PATH")
 	if dbPath == "" {
 		dbPath = "./opscart.db"
@@ -141,6 +145,9 @@ func runDashboard(_ *cobra.Command, _ []string) error {
 		}
 	}()
 	srv := newServer(cl, db, retentionDays, dbPersistent)
+	if factory != nil {
+		srv.kubeClientFor = factory
+	}
 	srv.aiProvider = aiProvider
 	srv.incidentEvidenceEnabled = aiConfig.IncidentEvidence
 	if aiProvider != nil {

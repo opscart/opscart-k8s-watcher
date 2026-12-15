@@ -84,7 +84,6 @@ func TestParseRejectsInvalidConfig(t *testing.T) {
 		{"name with slash", "clusters:\n  - name: a/b\n    auth: {type: in-cluster}\n", "must be 1-63 lower-case"},
 		{"name too long", "clusters:\n  - name: " + strings.Repeat("a", 64) + "\n    auth: {type: in-cluster}\n", "must be 1-63 lower-case"},
 		{"reserved current-context", "clusters:\n  - name: current-context\n    auth: {type: in-cluster}\n", "reserved"},
-		{"reserved auth type name", "clusters:\n  - name: kubeconfig\n    auth: {type: in-cluster}\n", "reserved"},
 		{"missing auth type", "clusters:\n  - name: a\n", "auth.type is required"},
 		{"unknown auth type", "clusters:\n  - name: a\n    auth: {type: static-token}\n", `unknown auth.type "static-token"`},
 		{"kubeconfig without context", "clusters:\n  - name: a\n    auth: {type: kubeconfig}\n", "auth.context is required"},
@@ -122,5 +121,13 @@ func TestParseReportsAllProblemsAtOnce(t *testing.T) {
 	_, err := Parse([]byte("clusters:\n  - name: a\n    auth: {type: nope}\n  - name: Bad\n    auth: {type: in-cluster}\n"))
 	if err == nil || !strings.Contains(err.Error(), "clusters[0]") || !strings.Contains(err.Error(), "clusters[1]") {
 		t.Fatalf("want errors for both clusters, got %v", err)
+	}
+}
+
+func TestClusterNamesIndependentOfAuthType(t *testing.T) {
+	for _, name := range []string{"in-cluster", "kubeconfig", "all"} {
+		if _, err := Parse([]byte("clusters:\n- name: " + name + "\n  auth: {type: in-cluster}\n")); err != nil {
+			t.Errorf("name %q: %v", name, err)
+		}
 	}
 }

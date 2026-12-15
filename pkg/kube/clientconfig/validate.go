@@ -15,16 +15,6 @@ import (
 // names can never differ only by case or punctuation.
 var namePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
-// reservedNames collide with identifiers the dashboard already gives
-// meaning to: displayName("") renders the implicit kubeconfig context as
-// "current-context", and the auth type names would read as ambiguous.
-var reservedNames = map[string]bool{
-	"current-context":      true,
-	"all":                  true,
-	string(AuthInCluster):  true,
-	string(AuthKubeconfig): true,
-}
-
 func (c *Config) validate() error {
 	if len(c.Clusters) == 0 {
 		return errors.New("clusters: at least one cluster is required")
@@ -78,7 +68,7 @@ func (s *Spec) validateName() error {
 	switch {
 	case s.Name == "":
 		return errors.New("name is required")
-	case reservedNames[s.Name]:
+	case s.Name == "current-context": // dashboard alias for the default context
 		return fmt.Errorf("name %q is reserved", s.Name)
 	case !namePattern.MatchString(s.Name):
 		return fmt.Errorf("name %q must be 1-63 lower-case letters, digits or '-', starting and ending alphanumeric", s.Name)
