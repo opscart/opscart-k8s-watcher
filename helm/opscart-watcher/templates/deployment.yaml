@@ -10,6 +10,24 @@
 {{- $paths = append $paths (printf "/etc/opscart/kubeconfig/%s" .) -}}
 {{- end -}}
 {{- end -}}
+{{- $clusters := .Values.clustersConfig -}}
+{{- $args := .Values.args | default list -}}
+{{- if $clusters.existingConfigMap -}}
+  {{- range $args -}}
+    {{- if or (regexMatch "^--(cluster|clusters|clusters-config)(=|$)" .) (hasPrefix "-c" .) -}}
+      {{- fail "clustersConfig.existingConfigMap conflicts with cluster selection in args" -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $args = prepend $args "--clusters-config=/etc/opscart/clusters/clusters.yaml" -}}
+{{- end -}}
+{{- if $clusters.workloadIdentity -}}
+  {{- if empty $clusters.existingConfigMap -}}
+    {{- fail "clustersConfig.workloadIdentity requires clustersConfig.existingConfigMap" -}}
+  {{- end -}}
+  {{- if and .Values.serviceAccount.create (empty (get .Values.serviceAccount.annotations "azure.workload.identity/client-id")) -}}
+    {{- fail "set azure.workload.identity/client-id in serviceAccount.annotations for cluster workload identity" -}}
+  {{- end -}}
+{{- end -}}
 {{- $ai := merge (dict) .Values.ai (dict "authMode" "api-key") -}}
 {{- $identity := and $ai.enabled (eq $ai.authMode "workload-identity") -}}
 {{- if $ai.enabled -}}
@@ -31,7 +49,7 @@
 {{- range $key, $value := (include "opscart-watcher.selectorLabels" . | fromYaml) -}}
   {{- $_ := set $labels $key $value -}}
 {{- end -}}
-{{- if or $identity .Values.azureBilling.workloadIdentity.enabled -}}
+{{- if or $clusters.workloadIdentity $identity .Values.azureBilling.workloadIdentity.enabled -}}
   {{- $_ := set $labels "azure.workload.identity/use" "true" -}}
 {{- end -}}
 apiVersion: apps/v1
@@ -83,7 +101,7 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
-            {{- toYaml .Values.args | nindent 12 }}
+            {{- toYaml $args | nindent 12 }}
           env:
             {{- if $paths }}
             - name: KUBECONFIG
@@ -137,6 +155,11 @@ spec:
           volumeMounts:
             - name: opscart-data
               mountPath: /data
+            {{- if $clusters.existingConfigMap }}
+            - name: clusters-config
+              mountPath: /etc/opscart/clusters
+              readOnly: true
+            {{- end }}
             {{- if $paths }}
             - name: kubeconfig
               mountPath: /etc/opscart/kubeconfig
@@ -181,6 +204,11 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if $clusters.existingConfigMap }}
+        - name: clusters-config
+          configMap:
+            name: {{ $clusters.existingConfigMap | quote }}
+        {{- end }}
         {{- if $paths }}
         - name: kubeconfig
           secret:

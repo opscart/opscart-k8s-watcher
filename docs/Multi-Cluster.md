@@ -48,3 +48,55 @@ args:
 The chart mounts only the selected files read-only and sets the Linux kubeconfig search path. The args list replaces the chart defaults, so include the flags your deployment uses. A single merged kubeconfig also works with a Secret key named `config` and the default keys list.
 
 To verify a central deployment, switch to the remote context, open a known incident, and compare its focus pod and previous-run log with kubectl for that context. Use a restarted container for this check.
+
+## Declarative cluster authentication
+
+Use a dashboard image built from a revision supporting `--clusters-config`.
+The v1.17.0 image predates this flag. Set `image.tag` to the published tag
+for your build before installing the chart.
+
+Create a ConfigMap in the dashboard namespace with a key named `clusters.yaml`.
+Include each referenced public Kubernetes CA certificate as another key in
+the same ConfigMap. For example, the contents of `clusters.yaml` could be:
+
+```yaml
+clusters:
+  - name: remote
+    auth:
+      type: azure-workload-identity
+    server: https://cluster.example.invalid
+    caFile: /etc/opscart/clusters/remote-ca.pem
+```
+
+Use the actual Kubernetes API endpoint and its trusted CA. With the two
+files in your working directory and the host context and namespace selected:
+
+```bash
+kubectl --context="$host_ctx" -n "$ns" create configmap cluster-files \
+  --from-file=clusters.yaml --from-file=remote-ca.pem
+```
+
+Helm values for an existing dashboard service account:
+
+```yaml
+clustersConfig:
+  existingConfigMap: cluster-files
+  workloadIdentity: true
+serviceAccount:
+  create: false
+  name: dashboard-reader
+```
+
+The service account must be annotated with the federated identity's client
+ID. Configure federation for its exact namespace and name, and grant the
+identity the required read permissions on each target cluster. For a
+chart-created account, set `serviceAccount.annotations.azure\.workload\.identity/client-id`
+using the literal YAML annotation key `azure.workload.identity/client-id`.
+AI can stay disabled. The current AKS token source targets Azure public cloud.
+
+The chart mounts the ConfigMap read-only at `/etc/opscart/clusters` and
+supplies the flag. Remove explicit cluster-selection flags from `args`.
+For mixed configurations, `kubeconfig.existingSecret` can still provide
+credentials for entries with `auth.type: kubeconfig`. Store only configuration
+and public CA certificates in the ConfigMap. Restart the dashboard after
+changing cluster entries or a CA because it loads these at startup.

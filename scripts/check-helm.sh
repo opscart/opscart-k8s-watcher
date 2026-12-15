@@ -95,4 +95,30 @@ reject 'ai.authMode' "${ai[@]}" --set ai.authMode=invalid
 reject 'ai.provider' "${ai[@]}" --set ai.provider=unknown
 reject 'requires ai.provider=azure-foundry' "${ai[@]}" --set ai.authMode=workload-identity
 reject 'azure.workload.identity/client-id' "${identity[@]}"
+cluster_config=(--set clustersConfig.existingConfigMap=cluster-files)
+cluster_identity=("${cluster_config[@]}" --set clustersConfig.workloadIdentity=true)
+manifest=$(render "${cluster_config[@]}" --set kubeconfig.existingSecret=remote-access)
+expect '--clusters-config=/etc/opscart/clusters/clusters.yaml'
+expect 'mountPath: /etc/opscart/clusters'
+expect 'name: "cluster-files"'
+expect 'secretName: "remote-access"'
+absent 'azure.workload.identity/use'
+manifest=$(render "${cluster_identity[@]}" --set serviceAccount.create=false,serviceAccount.name=reader)
+expect 'azure.workload.identity/use: "true"'
+expect 'serviceAccountName: reader'
+absent OPSCART_AI_
+absent 'name: KUBECONFIG'
+manifest=$(render "${cluster_identity[@]}" --set-string 'serviceAccount.annotations.azure\.workload\.identity/client-id=example-client')
+expect 'azure.workload.identity/use: "true"'
+expect 'azure.workload.identity/client-id: example-client'
+reject 'requires clustersConfig.existingConfigMap' --set clustersConfig.workloadIdentity=true
+reject 'serviceAccount.annotations' "${cluster_identity[@]}"
+for arg in '--cluster=example' '--clusters' '-c' '--clusters-config=other'; do
+  reject 'conflicts with cluster selection' "${cluster_config[@]}" --set-string "args[0]=$arg"
+done
+manifest=$(render --set kubeconfig.existingSecret=remote-access --set-string 'args[0]=--cluster=example')
+expect '--cluster=example'
+expect 'name: KUBECONFIG'
+absent '--clusters-config'
+absent 'name: clusters-config'
 echo 'Helm checks passed'

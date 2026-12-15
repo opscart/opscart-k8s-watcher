@@ -97,6 +97,11 @@ kubeconfig:
   existingSecret: ""
   keys: [config]
 
+# Existing ConfigMap containing clusters.yaml and any referenced public CA PEM files.
+clustersConfig:
+  existingConfigMap: ""
+  workloadIdentity: false
+
 args:
   - "--port=8080"
   - "--breakdown=deployment"
