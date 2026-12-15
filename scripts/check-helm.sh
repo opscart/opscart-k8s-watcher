@@ -11,6 +11,18 @@ expect() {
 absent() {
   if grep -Fq -- "$1" <<<"$manifest"; then echo "Unexpected $1" >&2; exit 1; fi
 }
+expect_dashboard_security() {
+  local dashboard
+  dashboard=$(awk '
+    /^        - name: dashboard$/ { found=1; next }
+    /^        - |^      [^ ]|^---/ { found=0 }
+    found { print }
+  ' <<<"$1")
+  [[ "$dashboard" == *'          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]'* ]] || { echo "Missing dashboard security settings" >&2; exit 1; }
+}
 reject() {
   local reason=$1
   shift
@@ -19,6 +31,7 @@ reject() {
 }
 
 manifest=$(render)
+expect_dashboard_security "$manifest"
 expect "kind: ClusterRoleBinding"
 expect "kind: ClusterRole"
 absent OPSCART_AI_
@@ -58,6 +71,7 @@ kubeconfig:
   existingSecret: remote-access
 YAML
 )
+expect_dashboard_security "$manifest"
 absent 'kind: ClusterRole'
 absent OPSCART_AI_API_KEY
 absent conflicting
