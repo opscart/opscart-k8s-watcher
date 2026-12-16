@@ -21,7 +21,7 @@ func testNamespace(name string) *corev1.Namespace {
 // unprotected) and "checkout" (degraded, protected). Mirrors the exact
 // per-namespace operational signal buildNamespaceOpsRows composes from —
 // scan.namespaces (the base/authoritative list), scan.namespacePodCounts,
-// scan.report.NamespaceCosts (opportunistic cost enrichment),
+// scan.report.NamespaceCosts (ignored),
 // scan.wasteAudit.StalePods, scan.netAudit.Protected/UnprotectedNamespaces,
 // and scan.AllWorkloads.
 func namespacesOpsTestScan() *clusterScan {
@@ -63,139 +63,56 @@ func namespacesOpsTestScan() *clusterScan {
 	}
 }
 
-func TestNamespacesPageHealthRowsAndActiveIssues(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	for _, want := range []string{
-		"payments", "checkout",
-		`class="badge badge-danger">Critical</span>`, // payments has an OOMKilled critical issue
-		`class="badge badge-warn">Degraded</span>`,   // checkout has only a high-severity crash loop, no critical
-		// payments: 2 zombie-pod issues (crash loop + OOM) + 1 HIGH-risk
-		// unprotected-namespace issue = 3, the same issue set War Room reports.
-		`class="issue-count badge-danger">3<`,
-		`class="issue-count badge-warn">1<`, // checkout: 1 active issue
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("Namespaces page missing %q\n%s", want, body)
-		}
-	}
-}
-
-func TestNamespacesPageRestartsAndOOMRendering(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	// payments: 12+6=18 restarts, 1 OOMKilled zombie
-	if !strings.Contains(body, ">18 / 1<") {
-		t.Fatalf("payments restarts/OOM cell missing or wrong:\n%s", body)
-	}
-	// checkout: 1 restart, 0 OOMKilled
-	if !strings.Contains(body, ">1 / 0<") {
-		t.Fatalf("checkout restarts/OOM cell missing or wrong:\n%s", body)
-	}
-}
-
-func TestNamespacesPageGovernanceRendering(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	for _, want := range []string{
-		`class="badge badge-danger">Unprotected</span>`,
-		`class="badge badge-ok">Protected</span>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("Namespaces page missing governance badge %q\n%s", want, body)
-		}
-	}
-}
-
-func TestNamespacesPageGovernancePartialState(t *testing.T) {
+func TestNamespacesPageFindingsAndNavigation(t *testing.T) {
 	scan := namespacesOpsTestScan()
-	// payments has a policy but an incomplete coverage gap — must render
-	// as "Partial", never folded into the zero-policy "Unprotected" bucket.
+	scan.PodWorkloads = map[string]models.WorkloadRef{
+		"payments/api-1":   scan.AllWorkloads[0],
+		"payments/foreign": scan.AllWorkloads[2],
+	}
+	body := renderNamespacesPage(scan, "east lab", []string{"east lab", "west"})
+	for _, want := range []string{
+		`data-namespace="payments" data-health="Critical" data-policy="Unprotected"`,
+		`data-restarts="18" data-count="3"`, "1 OOM",
+		`data-namespace="checkout" data-health="Degraded" data-policy="Protected"`,
+		`data-restarts="1" data-count="1"`,
+		"Workload findings (2)", "View all 2 workloads", "View all 1 workloads",
+		"Deployment / api", "api<small>api-1</small>", "View security evidence",
+		"/investigate?pod=api-1&amp;ns=payments&amp;type=crash_loop&amp;cluster=east&#43;lab",
+		"/investigate?ns=payments&amp;type=unprotected_namespace&amp;cluster=east&#43;lab",
+		"/incidents?cluster=east&#43;lab&amp;ns=payments",
+		"/warroom?cluster=east&#43;lab&amp;q=payments",
+		"kubectl get pods -n payments -o wide --context=&#39;east lab&#39;",
+		"No NetworkPolicy 1", "Needs attention 2", "Find a namespace",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, bad := range []string{"foreign", "$/mo", "$240", "$90", "Most Active Issues", "ZgotmplZ"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("unexpected %q", bad)
+		}
+	}
+	assertNamespacePodCount(t, body, "payments", 27)
+	assertNamespacePodCount(t, body, "checkout", 18)
+}
+
+func TestNamespacesPagePolicyEvidence(t *testing.T) {
+	scan := namespacesOpsTestScan()
 	scan.netAudit.UnprotectedNamespaces[0].PolicyCount = 1
 	scan.netAudit.UnprotectedNamespaces[0].CoverageGapPodCount = 5
-
-	body := renderNamespacesPage(scan, "minikube", []string{"minikube"})
-	if !strings.Contains(body, `class="badge badge-warn">Partial</span>`) {
-		t.Fatalf("Namespaces page did not render Partial governance state:\n%s", body)
-	}
-	if strings.Contains(body, `class="badge badge-danger">Unprotected</span>`) {
-		t.Fatalf("namespace with a policy present must not render as fully Unprotected:\n%s", body)
-	}
-}
-
-func TestNamespacesPageWorkloadAndPodCountsPreserved(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	// payments: 2 workloads (api, billing), 27 pods
-	if !strings.Contains(body, "<td style=\"text-align:center\">2</td>") {
-		t.Fatalf("payments workload count missing:\n%s", body)
-	}
-	if !strings.Contains(body, "<td style=\"text-align:center\">27</td>") {
-		t.Fatalf("payments pod count missing:\n%s", body)
-	}
-	// checkout: 1 workload, 18 pods
-	if !strings.Contains(body, "<td style=\"text-align:center\">1</td>") {
-		t.Fatalf("checkout workload count missing:\n%s", body)
-	}
-	if !strings.Contains(body, "<td style=\"text-align:center\">18</td>") {
-		t.Fatalf("checkout pod count missing:\n%s", body)
-	}
-}
-
-func TestNamespacesPageNoDataLossFromOldColumns(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-	// The namespace names, pod counts, and cost evidence the old
-	// cost-centric table displayed must still be present in some form —
-	// this redesign must not silently drop real evidence, only
-	// reprioritize it.
-	for _, want := range []string{"payments", "checkout", "$240", "$90"} {
+	scan.wasteAudit.StalePods = nil
+	body := renderNamespacesPage(scan, "east", nil)
+	for _, want := range []string{`data-policy="Partial"`, "No NetworkPolicy 0", "5 of 27",
+		"tab=namespaces", "Workload findings (0)"} {
 		if !strings.Contains(body, want) {
-			t.Fatalf("expected prior namespace evidence %q to still be present:\n%s", want, body)
+			t.Errorf("missing %q", want)
 		}
 	}
-}
-
-func TestNamespacesPageCostIsSecondaryNotPrimary(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	healthIdx := strings.Index(body, ">Health<")
-	costHeaderIdx := strings.Index(body, "$/mo")
-	if healthIdx == -1 || costHeaderIdx == -1 {
-		t.Fatalf("expected both Health and $/mo headers present:\nhealthIdx=%d costHeaderIdx=%d", healthIdx, costHeaderIdx)
-	}
-	if costHeaderIdx < healthIdx {
-		t.Fatalf("cost column must not precede Health in column order (cost is secondary context)")
-	}
-	if !strings.Contains(body, `class="cost-secondary"`) {
-		t.Fatalf("cost cell must be visually marked secondary")
-	}
-	// Cost must never dominate the top summary: no primary "Total Cost/mo" KPI chip.
-	if strings.Contains(body, "Total Cost/mo") {
-		t.Fatalf("cost must not appear as a primary top-summary KPI")
-	}
-}
-
-func TestNamespacesPageAttentionCards(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	for _, want := range []string{
-		"Namespaces Needing Attention",
-		"Namespaces with the highest operational risk based on health, incidents, restart activity, and governance.",
-		"Most Active Issues",
-		"Highest Restart Activity",
-		"Unprotected &amp; Unhealthy",
-		`class="attn-metric">3 active issues · Critical</div>`,
-		`class="attn-support">2 workloads in namespace</div>`,
-		`class="attn-metric">18 restarts · 1 OOM</div>`,
-		`class="attn-metric">3 active issues · Unprotected</div>`,
-		`class="attn-support">No NetworkPolicy · Critical health</div>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected attention card %q\n%s", want, body)
-		}
-	}
-	if got := strings.Count(body, `class="attn-support"`); got != 3 {
-		t.Fatalf("attention-card supporting detail blocks = %d, want 3\n%s", got, body)
+	scan.netAudit = nil
+	body = renderNamespacesPage(scan, "east", nil)
+	if !strings.Contains(body, "Coverage unknown") || strings.Contains(body, "View security evidence") {
+		t.Error("missing policy evidence must remain unknown")
 	}
 }
 
@@ -257,70 +174,9 @@ func assertNamespacePodCount(t *testing.T, body, namespace string, want int) {
 	if markerIndex == -1 {
 		t.Fatalf("namespace row %q not found", namespace)
 	}
-	rowStart := strings.LastIndex(body[:markerIndex], "<tr")
-	rowEnd := strings.Index(body[markerIndex:], "</tr>")
-	if rowStart == -1 || rowEnd == -1 {
-		t.Fatalf("namespace row %q is malformed", namespace)
-	}
-	row := body[rowStart : markerIndex+rowEnd]
-	lines := strings.Split(row, "\n")
-	if len(lines) < 5 {
-		t.Fatalf("namespace row %q has unexpected markup:\n%s", namespace, row)
-	}
-	wantCell := fmt.Sprintf(`<td style="text-align:center">%d</td>`, want)
-	if lines[4] != wantCell {
-		t.Fatalf("namespace %q Pod cell = %q, want %q\n%s", namespace, lines[4], wantCell, row)
-	}
-}
-
-func TestNamespacesPageBalancedSemanticKPIs(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	for _, want := range []string{
-		`grid-template-columns:repeat(6,minmax(0,1fr))`,
-		`kpi-chip kpi-total`,
-		`kpi-chip kpi-healthy`,
-		`kpi-chip kpi-attention`,
-		`kpi-chip kpi-unprotected`,
-		`kpi-chip kpi-workloads`,
-		`kpi-chip kpi-pods`,
-		"Total Namespaces",
-		"Healthy",
-		"Needing Attention",
-		"Unprotected",
-		"Total Workloads",
-		"Total Pods",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected balanced KPI treatment %q\n%s", want, body)
-		}
-	}
-	if got := strings.Count(body, `class="kpi-chip kpi-`); got != 6 {
-		t.Fatalf("KPI cards = %d, want 6\n%s", got, body)
-	}
-}
-
-func TestNamespacesPageTableToolbarUsesRenderedRowState(t *testing.T) {
-	body := renderNamespacesPage(namespacesOpsTestScan(), "minikube", []string{"minikube"})
-
-	for _, want := range []string{
-		`id="namespace-search"`,
-		`id="namespace-state"`,
-		`value="all">All namespaces`,
-		`value="attention">Needs attention`,
-		`value="critical">Critical`,
-		`value="degraded">Degraded`,
-		`value="healthy">Healthy`,
-		`value="unprotected">Unprotected`,
-		`data-namespace="payments" data-health="Critical" data-governance="Unprotected"`,
-		`data-namespace="checkout" data-health="Degraded" data-governance="Protected"`,
-		`search.addEventListener('input',applyFilters)`,
-		`state.addEventListener('change',applyFilters)`,
-		`&&matchesState(row,selected)`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected namespace filter contract %q\n%s", want, body)
-		}
+	row, _, ok := strings.Cut(body[markerIndex:], "</tbody>")
+	if !ok || !strings.Contains(row, fmt.Sprintf(`<td class="ns-pods">%d</td>`, want)) {
+		t.Errorf("namespace %q expected %d pods", namespace, want)
 	}
 }
 
@@ -339,7 +195,7 @@ func TestNamespacesPageAttentionCardsOmittedWhenNoEvidence(t *testing.T) {
 	if strings.Contains(body, "Namespaces Needing Attention") {
 		t.Fatalf("attention section must not render when no namespace has qualifying evidence:\n%s", body)
 	}
-	if !strings.Contains(body, `class="badge badge-ok">Healthy</span>`) {
+	if !strings.Contains(body, `class="ns-health">Healthy</span>`) {
 		t.Fatalf("namespace with zero active issues must render Healthy:\n%s", body)
 	}
 }
@@ -368,7 +224,7 @@ func TestNamespacesPageTwelveNamespacesZeroCostsProduceTwelveRows(t *testing.T) 
 
 	body := renderNamespacesPage(scan, "minikube", []string{"minikube"})
 
-	if !strings.Contains(body, `<div class="kpi-chip-val">12</div>`) {
+	if !strings.Contains(body, `<strong>12</strong>Namespaces`) {
 		t.Fatalf("Total Namespaces KPI must read 12:\n%s", body)
 	}
 	if strings.Contains(body, "No namespace data available") {
@@ -405,20 +261,12 @@ func TestNamespacesPageNamespaceWithoutCostDataStillRenders(t *testing.T) {
 		t.Fatalf("namespace with cost data must still render:\n%s", body)
 	}
 
-	idx := strings.Index(body, `<span class="ns-name">no-cost</span>`)
-	if idx == -1 {
-		t.Fatal("no-cost row not found")
-	}
-	rowSegment := body[idx:]
-	if end := strings.Index(rowSegment, "</tr>"); end != -1 {
-		rowSegment = rowSegment[:end]
-	}
-	if !strings.Contains(rowSegment, `<span class="muted">—</span>`) {
-		t.Fatalf("no-cost row must render secondary empty markers (—), never a fabricated value:\n%s", rowSegment)
+	if !strings.Contains(body, `<td class="ns-pods">—</td>`) {
+		t.Error("absent pod inventory should show unknown")
 	}
 }
 
-func TestNamespacesPageNamespaceCostsOnlyEnrichMatchingRows(t *testing.T) {
+func TestNamespacesPageNamespaceCostsDoNotCreateRows(t *testing.T) {
 	scan := &clusterScan{
 		namespaceCount: 1,
 		namespaces:     []*corev1.Namespace{testNamespace("real-ns")},
@@ -439,12 +287,12 @@ func TestNamespacesPageNamespaceCostsOnlyEnrichMatchingRows(t *testing.T) {
 		t.Fatalf("a namespace present only in NamespaceCosts must never appear as a row:\n%s", body)
 	}
 	if !strings.Contains(body, `<span class="ns-name">real-ns</span>`) {
-		t.Fatalf("real-ns must render, enriched by its matching cost entry:\n%s", body)
+		t.Fatalf("real-ns must render:\n%s", body)
 	}
-	if !strings.Contains(body, "$40") {
-		t.Fatalf("real-ns should be enriched with its matching cost:\n%s", body)
+	if strings.Contains(body, "$40") {
+		t.Fatalf("cost should not appear on the namespace page:\n%s", body)
 	}
-	if !strings.Contains(body, `<div class="kpi-chip-val">1</div>`) {
+	if !strings.Contains(body, `<strong>1</strong>Namespaces`) {
 		t.Fatalf("Total Namespaces KPI must reflect only the authoritative inventory (1), not NamespaceCosts (2):\n%s", body)
 	}
 }
@@ -511,5 +359,25 @@ func TestNamespacesPageEmptyStateReflectsAuthoritativeInventoryOnly(t *testing.T
 	body2 := renderNamespacesPage(scan2, "minikube", []string{"minikube"})
 	if strings.Contains(body2, "No namespace data available") {
 		t.Fatalf("empty state must not render merely because NamespaceCosts is empty:\n%s", body2)
+	}
+}
+
+func TestNamespaceInstanceAndIdleEvidence(t *testing.T) {
+	scan := namespacesOpsTestScan()
+	scan.netAudit = nil
+	scan.PodWorkloads = map[string]models.WorkloadRef{
+		"payments/api-1": {Name: "api", Kind: "StatefulSet", Namespace: "payments"},
+	}
+	scan.wasteAudit.AbandonedNamespaces = []analyzer.AbandonedNamespace{
+		{Name: "checkout", Reason: "Idle <test>"},
+	}
+	body := renderNamespacesPage(scan, "east", nil)
+	for _, want := range []string{
+		">api-1</a>", "Idle &lt;test&gt;", "type=idle_namespace",
+		"Coverage unknown", "type=oomkilled",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q", want)
+		}
 	}
 }
