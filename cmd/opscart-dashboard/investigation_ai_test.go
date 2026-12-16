@@ -130,10 +130,10 @@ func TestInvestigationMissingTabStillOpensEvidence(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		rec := httptest.NewRecorder()
 		srv.handleInvestigationPage(rec, req)
-		// bogusClusterCtx makes kubeClientFor fail deterministically — reaching
-		// that failure proves the Evidence (pod-lookup) path ran.
-		if rec.Code != http.StatusBadGateway {
-			t.Fatalf("tab=%q: expected the Evidence pod-lookup path, got %d: %s", tab, rec.Code, rec.Body.String())
+		// bogusClusterCtx makes kubeClientFor fail deterministically — the
+		// retained-information page proves the Evidence (pod-lookup) path ran.
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-live-unavailable="true"`) {
+			t.Fatalf("tab=%q: expected the Evidence pod-lookup path, got %d: %.300s", tab, rec.Code, rec.Body.String())
 		}
 	}
 }

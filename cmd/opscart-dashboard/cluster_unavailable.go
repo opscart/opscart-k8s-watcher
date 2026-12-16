@@ -144,7 +144,11 @@ func (b *bufferedResponse) flush(notice string) {
 		status = http.StatusOK
 	}
 	body := b.body.Bytes()
-	if status == http.StatusOK && strings.HasPrefix(b.Header().Get("Content-Type"), "text/html") {
+	// A page that already explains its own unavailable data (the retained
+	// investigation view) carries that context itself; a second banner would
+	// only repeat it.
+	if status == http.StatusOK && strings.HasPrefix(b.Header().Get("Content-Type"), "text/html") &&
+		!bytes.Contains(body, []byte(`data-live-unavailable="true"`)) {
 		if loc := mainOpenTag.FindIndex(body); loc != nil {
 			body = append(append(append([]byte(nil), body[:loc[1]]...), notice...), body[loc[1]:]...)
 		}

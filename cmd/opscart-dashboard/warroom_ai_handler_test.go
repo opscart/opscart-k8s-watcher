@@ -97,7 +97,9 @@ func testWarRoomAIResponse() *aianalysis.AnalysisResponse {
 func newWarRoomAITestServer(clusters []string, scans map[string]*clusterScan, db warRoomAITestStore, provider aianalysis.AIProvider) *server {
 	states := make(map[string]*dashboardState, len(scans))
 	for cluster, scan := range scans {
-		states[cluster] = &dashboardState{ctx: cluster, scan: scan, db: db}
+		// A Reporting cluster: AI calls are refused while a cluster is not
+		// reporting (ai_availability.go), which these fixtures are not about.
+		states[cluster] = &dashboardState{ctx: cluster, scan: scan, db: db, observation: scanObservation{CompletedAt: time.Now()}}
 	}
 	srv := &server{
 		clusterList: clusters, states: states, db: db,

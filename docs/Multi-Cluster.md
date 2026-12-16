@@ -130,3 +130,31 @@ remains in the dashboard log. A cluster recovers automatically after a
 transient connectivity, authentication or authorization failure, with no
 restart. Incidents are never resolved from evidence gathered while a cluster is
 degraded.
+
+## Investigations during an outage
+
+An incident stays investigable while its cluster is unreachable. When live
+Kubernetes reads fail, the investigation page shows the retained incident
+record (classification, workload, first detected, last observed, timeline and
+recorded restarts) with a notice that live pod details, events and container
+logs are unavailable, the cluster's availability and the last successful scan
+time. Only an actual Kubernetes NotFound is reported as "pod not found"; other
+failures are labelled Authentication failed, Permission denied, Connection
+failed, Request timed out or Credential provider failure. Live reads are
+bounded and follow the browser request's cancellation. No log content is
+stored.
+
+New AI analysis is refused while a cluster is not Reporting. An analysis
+generated earlier remains visible, marked historical.
+
+## Critical counts
+
+| Label | Definition |
+|---|---|
+| Live critical findings (sidebar badge, War Room, Cluster Overview, Fleet) | Critical findings in the cluster's latest scan: one per affected pod, plus node conditions currently observed as critical. |
+| Open critical incidents (Incidents registry) | Persisted incident records not yet resolved: one per workload and classification, including records whose finding has disappeared but is still within the 3-minute resolution delay, and records retained while a cluster is degraded. |
+
+The two legitimately differ. For example, three crash-looping replicas of one
+workload are three live findings and one incident; a workload that moves from
+probe failure to crash loop leaves both records open until the earlier
+classification has been absent for the resolution delay.

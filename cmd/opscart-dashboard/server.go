@@ -995,9 +995,12 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		nsCount = scan.namespaceCount
 
 		wrIssues = collectWarRoomIssuesWithStore(scan, 0, db, activeCtx)
+		// The KPI is the live critical-findings count shared with the sidebar
+		// badge and War Room banner. The featured list below may still show
+		// retained open node incidents.
+		criticalCount = countCriticalIssues(scan)
 		for _, w := range wrIssues {
 			if w.Severity == "critical" {
-				criticalCount++
 				if len(featuredIssues) < 4 {
 					featuredIssues = append(featuredIssues, w)
 				}

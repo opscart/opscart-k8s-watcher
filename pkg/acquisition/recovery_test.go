@@ -270,3 +270,59 @@ func TestFailureReportsHighestPriorityCategoryOnly(t *testing.T) {
 		t.Fatalf("Failure() = %q, want the root-most category", got)
 	}
 }
+
+// While a kind is failing, the cluster can change. When the LIST recovers, the
+// relist delivers those changes as ordinary events, possibly after recovery is
+// first noticed. At no point may a trustworthy snapshot be missing an object
+// that never stopped existing — that gap is what would resolve an incident
+// that is still open — and the changes made during the outage must arrive.
+func TestRecoveryWithPendingRelistUpdatesNeverPublishesIncompleteTrust(t *testing.T) {
+	existing := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-0", Namespace: "apps"}}
+	client := fake.NewSimpleClientset(existing)
+	kind := newFlakyKind(client, "pods")
+	rt, ctx := startSynced(t, client)
+
+	var trustedWithoutExisting atomic.Bool
+	stop := make(chan struct{})
+	var sampler sync.WaitGroup
+	sampler.Add(1)
+	go func() {
+		defer sampler.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if snap := rt.ClusterState().Latest(); snap != nil && snap.Trustworthy() {
+				found := false
+				for _, pod := range snap.Resources().Pods {
+					found = found || pod.Name == "web-0"
+				}
+				if !found {
+					trustedWithoutExisting.Store(true)
+				}
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	kind.failList(errUnauthorized)
+	kind.closeWatch()
+	waitFor(t, 10*time.Second, func() bool { return isDegraded(rt, clusterstate.ResourcePods) })
+	// The cluster changes during the outage: a new pod appears.
+	if _, err := client.CoreV1().Pods("apps").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: "apps"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	kind.failList(nil)
+
+	waitFor(t, 20*time.Second, func() bool {
+		snap := rt.ClusterState().Latest()
+		return snap != nil && snap.Trustworthy() && len(snap.Resources().Pods) == 2
+	})
+	close(stop)
+	sampler.Wait()
+	if trustedWithoutExisting.Load() {
+		t.Fatal("a trustworthy snapshot was published without a pod that never stopped existing")
+	}
+}

@@ -171,7 +171,7 @@
     <div class="ov-kicker-sub">Start with the top issue, or open the War Room for the full ranked analysis.</div>
   </div>
   <div class="ov-kpis">
-    <div class="ov-kpi ov-kpi-critical"><div class="ov-kpi-n bad">{{.CriticalCount}}</div><div class="ov-kpi-l">Critical</div></div>
+    <div class="ov-kpi ov-kpi-critical"><div class="ov-kpi-n bad">{{.CriticalCount}}</div><div class="ov-kpi-l" title="Critical findings in the latest scan">Live critical</div></div>
     {{if .Scoreboard}}
     <div class="ov-kpi ov-kpi-resolved"><div class="ov-kpi-n good">{{.Scoreboard.Resolved}}</div><div class="ov-kpi-l">Resolved</div></div>
     <div class="ov-kpi ov-kpi-accelerating"><div class="ov-kpi-n{{if gt .Scoreboard.Accelerating 0}} bad{{end}}">{{.Scoreboard.Accelerating}}</div><div class="ov-kpi-l">Accelerating</div></div>

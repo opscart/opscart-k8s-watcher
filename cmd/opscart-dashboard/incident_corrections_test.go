@@ -21,7 +21,7 @@ func TestIncidentSummaryCountsMixedSeverities(t *testing.T) {
 		Total: 1, Page: 1, PerPage: 50, TotalPages: 1,
 	})
 	body := rec.Body.String()
-	for _, want := range []string{"17</b> active critical", "1</b> active high", "2</b> active medium", "2</b> resolved"} {
+	for _, want := range []string{"17</b> open critical", "1</b> open high", "2</b> open medium", "2</b> resolved"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("summary missing %q", want)
 		}

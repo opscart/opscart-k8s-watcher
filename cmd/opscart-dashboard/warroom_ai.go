@@ -112,6 +112,9 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		writeWarRoomAIError(w, http.StatusBadRequest, "unknown cluster")
 		return
 	}
+	if !srv.requireReportingClusterForAI(w, cluster) {
+		return
+	}
 	regenerate, ok := warRoomAIRegenerate(r.URL.Query())
 	if !ok {
 		writeWarRoomAIError(w, http.StatusBadRequest, "invalid request")

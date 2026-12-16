@@ -17,6 +17,7 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -122,7 +123,7 @@ type investigationPageData struct {
 	Restarts      int32
 	AgeDays       int
 	StateReason   string // CrashLoopBackOff, ImagePullBackOff...
-	NotFound      bool   // pod deleted since scan
+	NotFound      bool   // Kubernetes answered NotFound: the pod no longer exists
 	FirstDetected string
 
 	// Namespace-scoped findings (unprotected_namespace, idle_namespace) — no pod involved
@@ -167,6 +168,24 @@ type investigationPageData struct {
 	Secrets            []string
 	PVCs               []string
 	OperationalSummary string
+
+	// Live reads can fail while the incident record stays readable; see
+	// investigation_live.go. LiveUnavailable marks the retained-information
+	// view, PartialUnavailable lists live sections that could not be read on
+	// an otherwise live page.
+	LiveUnavailable       bool
+	LiveUnavailableReason string
+	// ClusterNotReporting is set only when the cluster's acquisition itself is
+	// not Reporting. A failed live read for one pod does not change that.
+	ClusterNotReporting bool
+	AvailabilityState   string
+	AvailabilityReason  string
+	LastScanLabel       string
+	LastObserved        string
+	HasIncidentRecord   bool
+	RecordedSeverity    string
+	RecordedRestarts    int32
+	PartialUnavailable  []string
 
 	ScannedAtMs int64
 	BackURL     string
@@ -417,13 +436,16 @@ func resolveOwner(clientset kubernetes.Interface, pod *corev1.Pod) (kind, name s
 }
 
 // podEvents returns the last n events for a specific pod, newest first.
-func podEvents(clientset kubernetes.Interface, namespace, podName string, n int) []investigationEvent {
-	evList, err := clientset.CoreV1().Events(namespace).List(context.TODO(), metav1.ListOptions{
+// podEvents returns the pod's most recent events. A failed read is returned
+// as an error, not as an empty list: "no events" and "events could not be
+// read" are different facts.
+func podEvents(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, n int) ([]investigationEvent, error) {
+	evList, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: fmt.Sprintf("involvedObject.name=%s,involvedObject.kind=Pod", podName),
 	})
 	if err != nil {
 		log.Printf("investigation: listing events for %s/%s: %v", namespace, podName, err)
-		return nil
+		return nil, err
 	}
 
 	events := evList.Items
@@ -448,7 +470,7 @@ func podEvents(clientset kubernetes.Interface, namespace, podName string, n int)
 			Count:   e.Count,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func humanAge(d time.Duration) string {
@@ -995,41 +1017,40 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	}
 	// Live cluster data — fresh client, not scan cache. The local recorder is
 	// unique to this HTML request, so concurrent API traffic cannot enter it.
+	// Every live read shares one bounded context derived from the request.
 	investigationCounters := newAPICounters()
 	investigationStarted := time.Now()
 	defer srv.completeInvestigation(namespace, podName, investigationStarted, investigationCounters)
+	liveCtx, cancelLive := context.WithTimeout(r.Context(), investigationLiveTimeout)
+	defer cancelLive()
 	clientset, err := srv.kubeClientFor(ctx, investigationCounters)
 	if err != nil {
 		log.Printf("investigation: kube client: %v", err)
-		http.Error(w, "cluster connection failed", http.StatusBadGateway)
+		srv.renderRetainedInvestigation(w, ctx, data, podName, issueType, liveClientFailureLabel(err))
 		return
 	}
-	pod, err := clientset.CoreV1().Pods(namespace).Get(context.TODO(), podName, metav1.GetOptions{})
+	pod, err := clientset.CoreV1().Pods(namespace).Get(liveCtx, podName, metav1.GetOptions{})
 	if err != nil {
-		// Pod may have been deleted/recreated since the scan
+		if r.Context().Err() != nil {
+			return // the browser went away; nothing to render
+		}
+		if !apierrors.IsNotFound(err) {
+			// Not "the pod is gone": the read itself failed, so say why and
+			// fall back to retained information.
+			log.Printf("investigation: getting pod %s/%s: %v", namespace, podName, err)
+			srv.renderRetainedInvestigation(w, ctx, data, podName, issueType, liveFailureLabel(err))
+			return
+		}
+		// Kubernetes confirmed the pod does not exist (deleted or recreated
+		// since the scan).
 		data.NotFound = true
 		data.Hints = []investigationHint{
 			{Confidence: "high", Title: "Pod no longer exists", Reason: "This pod may have been deleted or recreated with a new name since the last scan."},
 			{Confidence: "high", Title: "Check current pods in namespace", Reason: "A replacement pod likely exists with a different suffix.", Command: fmt.Sprintf("kubectl get pods -n %s", namespace)},
 			{Confidence: "medium", Title: "Check recent events", Reason: "Events may show why the pod was terminated.", Command: fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace)},
 		}
-		if err != nil {
-			// Pod may have been deleted/recreated since the scan
-			data.NotFound = true
-			data.Hints = []investigationHint{
-				{Confidence: "high", Title: "Pod no longer exists", Reason: "This pod may have been deleted or recreated with a new name since the last scan."},
-				{Confidence: "high", Title: "Check current pods in namespace", Reason: "A replacement pod likely exists with a different suffix.", Command: fmt.Sprintf("kubectl get pods -n %s", namespace)},
-				{Confidence: "medium", Title: "Check recent events", Reason: "Events may show why the pod was terminated.", Command: fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace)},
-			}
-			for i := range data.Hints {
-				data.Hints[i].Step = i + 1
-			}
-			data.Commands = []string{
-				fmt.Sprintf("kubectl get pods -n %s", namespace),
-				fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace),
-			}
-			renderInvestigation(w, data)
-			return
+		for i := range data.Hints {
+			data.Hints[i].Step = i + 1
 		}
 		data.Commands = []string{
 			fmt.Sprintf("kubectl get pods -n %s", namespace),
@@ -1101,14 +1122,19 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		data.TrackingLabel = "Pod scoped"
 	}
 	data.DescribeCommand = fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace)
-	data.Events = podEvents(clientset, namespace, podName, 10)
+	var eventsErr error
+	data.Events, eventsErr = podEvents(liveCtx, clientset, namespace, podName, 10)
+	if eventsErr != nil {
+		data.PartialUnavailable = append(data.PartialUnavailable, "Kubernetes events ("+liveFailureLabel(eventsErr)+")")
+	}
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
 	data.Hints = investigationHints(issueType, probeTarget, data.Restarts, pod, namespace)
 
 	// Blast radius
-	namespacePods, err := clientset.CoreV1().Pods(namespace).List(context.TODO(), metav1.ListOptions{})
+	namespacePods, err := clientset.CoreV1().Pods(namespace).List(liveCtx, metav1.ListOptions{})
 	if err != nil {
 		namespacePods = &corev1.PodList{}
+		data.PartialUnavailable = append(data.PartialUnavailable, "Blast radius ("+liveFailureLabel(err)+")")
 	}
 	podSnapshotAvailable := err == nil
 	data.BlastSiblings, data.BlastHealthy, data.BlastTotal = blastRadiusSiblings(namespacePods.Items, ownerResolver, data.OwnerKind, data.OwnerName)
@@ -1123,7 +1149,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	if !podSnapshotAvailable {
 		// Preserve the legacy partial-result behavior: the sibling lookup could
 		// fail while the later namespace-health lookup still succeeded.
-		if fallbackPods, fallbackErr := clientset.CoreV1().Pods(namespace).List(context.TODO(), metav1.ListOptions{}); fallbackErr == nil {
+		if fallbackPods, fallbackErr := clientset.CoreV1().Pods(namespace).List(liveCtx, metav1.ListOptions{}); fallbackErr == nil {
 			namespacePods = fallbackPods
 		}
 	}

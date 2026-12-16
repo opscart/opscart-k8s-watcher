@@ -40,6 +40,9 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 		writeWarRoomAIError(w, http.StatusBadRequest, "unknown cluster")
 		return
 	}
+	if !srv.requireReportingClusterForAI(w, cluster) {
+		return
+	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/x-www-form-urlencoded" {
 		writeWarRoomAIError(w, http.StatusUnsupportedMediaType, "use application/x-www-form-urlencoded")

@@ -170,7 +170,64 @@
   </div>
   {{end}}
 
+  {{else if .LiveUnavailable}}
+
+  <div class="inv-notice" role="alert" data-live-unavailable="true">
+    <div class="inv-notice-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </div>
+    <div class="inv-notice-text">
+      <strong>Live cluster data unavailable.</strong>
+      OpsCart could not read this pod's live details just now ({{.LiveUnavailableReason}}), so its Kubernetes events and container logs are unavailable too.
+      Retained incident information is shown below.
+      {{if .LastScanLabel}}Last successful scan: {{.LastScanLabel}}.{{else}}No successful scan is recorded for this cluster.{{end}}
+      {{if .ClusterNotReporting}}Cluster status: {{.AvailabilityState}}{{if .AvailabilityReason}} · {{.AvailabilityReason}}{{end}}.{{end}}
+    </div>
+  </div>
+
+  {{if .OperationalSummary}}
+  <div class="inv-briefing">
+    <div class="inv-summary-label">Retained information</div>
+    <div class="inv-summary-text">{{.OperationalSummary}}</div>
+  </div>
+  {{end}}
+
+  <div class="inv-scope-grid">
+    <section class="inv-scope-card">
+      <div class="inv-scope-title">Retained incident record</div>
+      <div class="inv-scope-row"><span class="inv-scope-key">Workload</span><span class="inv-scope-value">{{.WorkloadLabel}}</span></div>
+      <div class="inv-scope-row"><span class="inv-scope-key">Namespace</span><span class="inv-scope-value">{{.Namespace}}</span></div>
+      <div class="inv-scope-row"><span class="inv-scope-key">Classification</span><span class="inv-scope-value">{{issueTypeLabel .IssueType}}</span></div>
+      {{if .RecordedSeverity}}<div class="inv-scope-row"><span class="inv-scope-key">Last recorded severity</span><span class="inv-scope-value">{{.RecordedSeverity}}</span></div>{{end}}
+      {{if .HasIncidentRecord}}
+      <div class="inv-scope-row"><span class="inv-scope-key">Incident status</span><span class="inv-scope-value" style="text-transform:capitalize">{{.IncidentStatus}}</span></div>
+      <div class="inv-scope-row"><span class="inv-scope-key">First detected</span><span class="inv-scope-value">{{.FirstDetected}}</span></div>
+      <div class="inv-scope-row"><span class="inv-scope-key">Last observed</span><span class="inv-scope-value">{{.LastObserved}}</span></div>
+      {{if .RecordedRestarts}}<div class="inv-scope-row"><span class="inv-scope-key">Restarts recorded</span><span class="inv-scope-value">{{.RecordedRestarts}}</span></div>{{end}}
+      {{else}}
+      <div class="inv-scope-row"><span class="inv-scope-key">Incident history</span><span class="inv-scope-value">No retained history for this incident</span></div>
+      {{end}}
+    </section>
+  </div>
+
+  {{template "inv-timeline" .}}
+
+  {{if .Commands}}
+  <div class="inv-section">
+    <div class="inv-section-hdr"><h2>Investigation Commands</h2></div>
+    <div class="inv-cmds">
+      {{range .Commands}}
+      <div class="inv-cmd"><code>{{.}}</code><button class="wr-copy-btn" onclick="navigator.clipboard.writeText('{{.}}')">Copy</button></div>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+
   {{else}}
+
+  {{if .PartialUnavailable}}
+  <div class="inv-notice" role="alert"><div class="inv-notice-text"><strong>Some live details could not be retrieved:</strong>{{range .PartialUnavailable}} {{.}};{{end}} they are omitted rather than shown as empty.</div></div>
+  {{end}}
 
   {{if .OperationalSummary}}
   <div class="inv-briefing">
@@ -364,36 +421,7 @@ spec:
   </div>
   {{end}}
 
-  {{if .Timeline}}
-<div class="inv-section">
-  <div class="inv-section-hdr">
-    <h2>Incident Timeline</h2>
-  </div>
-  <div style="position:relative;padding-left:1.5rem">
-    {{/* vertical line */}}
-    <div style="position:absolute;left:5px;top:8px;bottom:8px;width:2px;background:var(--border)"></div>
-    {{range .Timeline}}
-    <div style="position:relative;padding:0.5rem 0 0.5rem 1rem">
-      {{/* dot */}}
-      <div style="position:absolute;left:-1.45rem;top:0.9rem;width:12px;height:12px;border-radius:50%;
-        border:2px solid var(--surface);
-        background:{{if eq .EventType "DETECTED"}}#f87171{{else if eq .EventType "RESOLVED"}}#4ade80{{else if eq .EventType "REOPENED"}}#fbbf24{{else}}#94a3b8{{end}}"></div>
-      <div style="display:flex;align-items:baseline;gap:0.75rem;flex-wrap:wrap">
-        <span style="font-size:0.72rem;color:var(--text-muted);font-variant-numeric:tabular-nums;min-width:120px">
-          {{.OccurredAt.Format "Jan 2 15:04"}}
-        </span>
-        <span style="font-size:0.85rem;color:var(--text);font-weight:{{if eq .EventType "UPDATED"}}400{{else}}600{{end}}">
-          {{if $.NodeScoped}}{{.EventType}}{{if .Message}} — {{.Message}}{{end}}{{else}}{{.Message}}{{end}}
-        </span>
-        {{if and .RestartCount (eq .EventReason "RestartMilestone")}}
-        <span style="font-size:0.72rem;color:var(--text-muted)">({{.RestartCount}} at time of event)</span>
-        {{end}}
-      </div>
-    </div>
-    {{end}}
-  </div>
-</div>
-{{end}}
+  {{template "inv-timeline" .}}
 
   {{if or .NamespaceScoped .NodeScoped}}
   {{$commands := unrepresentedCommands .Commands .Hints}}
@@ -633,6 +661,7 @@ spec:
 <script>
 (function(){
   var TS={{.ScannedAtMs}},el=document.getElementById('inv-age');
+  if(!TS){if(el)el.textContent='no successful scan';return;}
   function upd(){
     var s=Math.floor((Date.now()-TS)/1000);
     var t=s<5?'just now':s<60?s+'s ago':Math.floor(s/60)+'m ago';
@@ -751,3 +780,35 @@ spec:
 </script>
 </body>
 </html>
+{{define "inv-timeline"}}
+  {{if .Timeline}}
+<div class="inv-section">
+  <div class="inv-section-hdr">
+    <h2>Incident Timeline</h2>
+  </div>
+  <div style="position:relative;padding-left:1.5rem">
+    {{/* vertical line */}}
+    <div style="position:absolute;left:5px;top:8px;bottom:8px;width:2px;background:var(--border)"></div>
+    {{range .Timeline}}
+    <div style="position:relative;padding:0.5rem 0 0.5rem 1rem">
+      {{/* dot */}}
+      <div style="position:absolute;left:-1.45rem;top:0.9rem;width:12px;height:12px;border-radius:50%;
+        border:2px solid var(--surface);
+        background:{{if eq .EventType "DETECTED"}}#f87171{{else if eq .EventType "RESOLVED"}}#4ade80{{else if eq .EventType "REOPENED"}}#fbbf24{{else}}#94a3b8{{end}}"></div>
+      <div style="display:flex;align-items:baseline;gap:0.75rem;flex-wrap:wrap">
+        <span style="font-size:0.72rem;color:var(--text-muted);font-variant-numeric:tabular-nums;min-width:120px">
+          {{.OccurredAt.Format "Jan 2 15:04"}}
+        </span>
+        <span style="font-size:0.85rem;color:var(--text);font-weight:{{if eq .EventType "UPDATED"}}400{{else}}600{{end}}">
+          {{if $.NodeScoped}}{{.EventType}}{{if .Message}} — {{.Message}}{{end}}{{else}}{{.Message}}{{end}}
+        </span>
+        {{if and .RestartCount (eq .EventReason "RestartMilestone")}}
+        <span style="font-size:0.72rem;color:var(--text-muted)">({{.RestartCount}} at time of event)</span>
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+  </div>
+</div>
+{{end}}
+{{end}}

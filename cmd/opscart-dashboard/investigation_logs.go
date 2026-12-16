@@ -171,7 +171,7 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 	clientset, err := srv.kubeClientFor(ctxName, nil)
 	if err != nil {
 		log.Printf("investigation logs: kube client: %v", err)
-		writeInvestigationLogError(w, http.StatusBadGateway, "cluster connection failed")
+		writeInvestigationLogError(w, http.StatusBadGateway, "cluster connection failed: "+strings.ToLower(liveClientFailureLabel(err)))
 		return investigationLogRead{}, false
 	}
 	requestCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -187,7 +187,7 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 			return investigationLogRead{}, false
 		}
 		log.Printf("investigation logs: getting pod %s/%s: %v", namespace, podName, err)
-		writeInvestigationLogError(w, http.StatusBadGateway, "pod lookup failed")
+		writeInvestigationLogError(w, http.StatusBadGateway, "pod lookup failed: "+strings.ToLower(liveFailureLabel(err)))
 		return investigationLogRead{}, false
 	}
 
@@ -222,7 +222,7 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 			return investigationLogRead{}, false
 		}
 		log.Printf("investigation logs: reading %s/%s container %s: %v", namespace, podName, containerName, err)
-		writeInvestigationLogError(w, http.StatusBadGateway, "logs could not be read")
+		writeInvestigationLogError(w, http.StatusBadGateway, "logs could not be read: "+strings.ToLower(liveFailureLabel(err)))
 		return investigationLogRead{}, false
 	}
 

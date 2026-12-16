@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
 	"github.com/opscart/opscart-k8s-watcher/pkg/kube/clientconfig"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -26,6 +28,7 @@ import (
 type tlsKubeAPI struct {
 	*httptest.Server
 	status atomic.Int32 // 0 = serve normally, else the rejection status
+	hang   atomic.Bool  // accept requests but never answer them
 	mu     sync.Mutex
 	tokens map[string]bool
 }
@@ -38,6 +41,10 @@ func newTLSKubeAPI(t *testing.T) *tlsKubeAPI {
 		api.tokens[r.Header.Get("Authorization")] = true
 		api.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if api.hang.Load() {
+			<-r.Context().Done()
+			return
+		}
 		switch code := int(api.status.Load()); code {
 		case http.StatusUnauthorized:
 			w.WriteHeader(code)
@@ -189,5 +196,72 @@ func TestRemoteCredentialRotatesWithoutRebuildingClient(t *testing.T) {
 	}
 	if got := clientBuilds.Load(); got != 1 {
 		t.Fatalf("client constructed %d times, want 1", got)
+	}
+}
+
+// Local simulation of a pod whose workload identity is not (yet) injected: the
+// remote cluster is Unavailable with a sanitized credential category while the
+// other cluster keeps serving, and it joins automatically — through the
+// background retry, no restart — once the identity appears.
+func TestWorkloadIdentityInitializationFailureIsIsolatedAndRetried(t *testing.T) {
+	for _, name := range []string{"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_FEDERATED_TOKEN_FILE"} {
+		t.Setenv(name, "restored-by-cleanup")
+		os.Unsetenv(name) // not injected, as on a pod the webhook did not mutate
+	}
+	api := newTLSKubeAPI(t) // supplies the CA and URL only; no request is ever sent without a token
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := clientconfig.Parse([]byte("clusters:\n  - name: remote\n    server: " + api.URL + "\n    caFile: " + ca + "\n    auth:\n      type: azure-workload-identity\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared sharedAKSCredential
+	remote := configuredClients(map[string]clientconfig.Spec{"remote": cfg.Clusters[0]}, shared.get)
+
+	// The factory's failure is classified, retryable and leaks nothing.
+	_, buildErr := remote("remote", nil)
+	if buildErr == nil || !errors.Is(buildErr, clientconfig.ErrCredentialUnavailable) {
+		t.Fatalf("factory error = %v, want a credential-unavailable failure", buildErr)
+	}
+	if got := classifyClientError(buildErr); got != acquisition.FailureCredential {
+		t.Fatalf("classification = %q, want credential", got)
+	}
+	if strings.Contains(buildErr.Error(), api.URL) {
+		t.Errorf("error exposes the endpoint: %v", buildErr)
+	}
+
+	srv := newServer([]string{"local", "remote"}, nil, 0, false)
+	srv.clientRetry = clientRetry{initial: time.Millisecond, max: 5 * time.Millisecond, wait: (&retryClock{}).wait}
+	srv.kubeClientFor = func(name string, c *apiCounters) (kubernetes.Interface, error) {
+		if name == "remote" {
+			return remote(name, c)
+		}
+		return fake.NewSimpleClientset(), nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { stopStartup(t, cancel, srv) })
+	if err := srv.startClusters(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	untilTrue(t, 20*time.Second, "local to report while remote lacks an identity", hasScan(srv, "local"))
+	if av := availabilityOf(srv, "remote"); av.State != availUnavailable || av.Reason != "Credential unavailable" {
+		t.Fatalf("remote availability = %+v, want Unavailable / Credential unavailable", av)
+	}
+	if srv.getState("remote").acquisitionRuntime() != nil {
+		t.Fatal("a runtime must not exist before a client could be built")
+	}
+
+	// The identity is injected (synthetic values, no token file yet).
+	os.Setenv("AZURE_CLIENT_ID", "00000000-0000-4000-8000-000000000002")
+	os.Setenv("AZURE_TENANT_ID", "00000000-0000-4000-8000-000000000001")
+	os.Setenv("AZURE_FEDERATED_TOKEN_FILE", filepath.Join(t.TempDir(), "assertion"))
+	untilTrue(t, 20*time.Second, "the retry to build the remote client", func() bool {
+		return srv.getState("remote").acquisitionRuntime() != nil
+	})
+	if av := availabilityOf(srv, "local"); av.State != availReporting {
+		t.Fatalf("local availability = %+v, want it unaffected", av)
 	}
 }
