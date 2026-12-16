@@ -1,0 +1,42 @@
+{{define "nd-pods"}}
+<section class="nd-allpods-body" aria-label="All pods on {{.Node.Name}}">
+  <h3>All pods on {{.Node.Name}}</h3>
+  {{if .Unlisted}}<p class="nd-note">Pod placement detail is unavailable for this scan ({{.Total}} pods reported).</p>{{else}}
+  <form class="nd-podsearch" method="get" action="/infrastructure/node-pods" role="search">
+    <input type="hidden" name="node" value="{{.Node.Name}}">{{if .Node.Cluster}}<input type="hidden" name="cluster" value="{{.Node.Cluster}}">{{end}}
+    <input type="search" name="q" value="{{.Search}}" placeholder="Search pods, namespaces, workloads" aria-label="Search pods on this node">
+    <button type="submit">Search</button>
+    {{if .Search}}<a href="{{.ClearHref}}">Clear search</a>{{end}}
+  </form>
+  {{if .Pods}}
+  <table class="nd-podtable" aria-label="Pods on {{.Node.Name}}">
+    <thead><tr><th scope="col">Namespace</th><th scope="col">Workload</th><th scope="col">Status</th><th scope="col">Restarts</th><th scope="col">Action</th></tr></thead>
+    <tbody>{{range .Pods}}{{template "nd-pod-row" .}}{{end}}</tbody>
+  </table>
+  {{else}}<p class="nd-note">{{if .Search}}No pods match “{{.Search}}”.{{else}}No scheduled Running or Pending pods on this node.{{end}}</p>{{end}}
+  <div class="nd-pager"><span role="status">Showing {{.From}}–{{.To}} of {{.Matching}} pod{{if ne .Matching 1}}s{{end}}{{if .Search}} (of {{.Total}}){{end}}</span>
+    <nav aria-label="Pod pages">{{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev">Previous</a>{{end}}<span>Page {{.Page}} of {{.Pages}}</span>{{if .NextHref}}<a href="{{.NextHref}}" rel="next">Next</a>{{end}}</nav></div>
+  {{end}}
+</section>
+{{end}}
+
+{{define "node_pods.html"}}{{if .Fragment}}{{template "nd-pods" .}}{{else}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Pods on {{.Node.Name}} — {{.Node.ClusterLabel}}</title>
+{{template "base" .}}
+<link rel="stylesheet" href="/static/dashboard.css">
+<link rel="stylesheet" href="/static/nodes.css">
+</head>
+<body>
+<div class="layout">
+{{.Sidebar}}
+<main class="main oc-ui nd">
+  <header class="oc-head nd-head"><div><h1>Pods on {{.Node.Name}}</h1><p class="nd-sub">{{.Node.ClusterLabel}} · <a href="{{.NodesHref}}">Back to Nodes</a></p></div></header>
+  <div class="oc-panel nd-card">{{template "nd-pods" .}}</div>
+</main>
+</div>
+</body>
+</html>{{end}}{{end}}

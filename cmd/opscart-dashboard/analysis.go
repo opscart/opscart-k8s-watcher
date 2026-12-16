@@ -62,6 +62,7 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 	// so a node's reported pod count is never inconsistent with its
 	// reported CPU/memory requested evidence.
 	scan.nodePodCounts = countPodsByNode(resources.Pods)
+	scan.nodePods = buildNodePods(resources.Pods)
 	scan.namespacePodCounts = countPodsByNamespace(resources.Pods)
 	podState, podStateKnown := snapshot.ResourceState(clusterstate.ResourcePods)
 	eventState, eventStateKnown := snapshot.ResourceState(clusterstate.ResourcePodWarningEvents)

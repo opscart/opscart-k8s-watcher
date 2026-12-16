@@ -126,6 +126,11 @@ type server struct {
 	// OPSCART_AZURE_BILLING_CONFIG is unset, meaning billing stays disabled
 	// for every cluster, the documented default. Read-only after startup.
 	billingConfig *billing.Config
+
+	// kubectlContexts maps a cluster alias to the kubeconfig context kubectl
+	// should target. An alias missing here has no known context (Nodes page
+	// kubectl command, nodes_kubectl.go).
+	kubectlContexts map[string]string
 }
 
 func newServer(clusterList []string, db store.Store, retentionDays int, dbPersistent bool) *server {
@@ -146,6 +151,8 @@ func newServer(clusterList []string, db store.Store, retentionDays int, dbPersis
 		// before (or absent) AI configuration applies its own validated
 		// value via configureAITimeout — see that method's doc comment.
 		aiTimeout: aianalysis.DefaultTimeout,
+
+		kubectlContexts: legacyKubectlContexts(clusterList),
 		kubeClientFor: func(ctx string, localCounters *apiCounters) (kubernetes.Interface, error) {
 			return kubeClientWithCounters(ctx, localCounters)
 		},
@@ -328,6 +335,8 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/api/investigation/ai/refine", srv.handleAIRefine)
 	mux.HandleFunc("/warroom", srv.handleWarRoomPage)
 	mux.HandleFunc("/infrastructure", srv.handleInfrastructurePage)
+	mux.HandleFunc("/infrastructure/node-pods", srv.handleNodePods)
+	mux.HandleFunc("/infrastructure/node-incidents", srv.handleNodeIncidents)
 	mux.HandleFunc("/namespaces", srv.handleNamespacesPage)
 	mux.HandleFunc("/optimizations", srv.handleOptimizationsPage)
 	mux.HandleFunc("/node-optimization", srv.handleNodeOptimizationPage)
@@ -768,7 +777,10 @@ func sidebarBasePath(activePage string) string {
 
 // buildSidebar returns a complete <aside>…</aside> sidebar, shared by all sub-pages.
 func buildSidebar(activePage, activeCtx, clusterName string, clusterList []string, criticalCount int) string {
+	return renderSidebar(sidebarDataFor(activePage, activeCtx, clusterName, clusterList, criticalCount))
+}
 
+func sidebarDataFor(activePage, activeCtx, clusterName string, clusterList []string, criticalCount int) sidebarData {
 	q := ""
 	if activeCtx != "" {
 		q = "?cluster=" + url.QueryEscape(activeCtx)
@@ -805,7 +817,10 @@ func buildSidebar(activePage, activeCtx, clusterName string, clusterList []strin
 		Clusters:        clusters,
 		CriticalCount:   criticalCount,
 	}
+	return data
+}
 
+func renderSidebar(data sidebarData) string {
 	var buf strings.Builder
 	if err := getSidebarTmpl().Execute(&buf, data); err != nil {
 		log.Printf("sidebar template: %v", err)

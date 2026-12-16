@@ -1,0 +1,29 @@
+{{define "node_incidents.html"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Incidents for {{.Node.Name}} — {{.Node.ClusterLabel}}</title>
+{{template "base" .}}
+<link rel="stylesheet" href="/static/dashboard.css">
+<link rel="stylesheet" href="/static/nodes.css">
+</head>
+<body>
+<div class="layout">
+{{.Sidebar}}
+<main class="main oc-ui nd">
+  <header class="oc-head nd-head"><div><h1>Incidents for {{.Node.Name}}</h1><p class="nd-sub">{{.Node.ClusterLabel}} · <a href="{{.NodesHref}}">Back to Nodes</a></p></div></header>
+  <p class="oc-panel nd-note" role="note">Shows node-condition incidents recorded for this node, and incidents from pods that are on this node in the latest scan. OpsCart does not record historical pod placement, so incidents from pods that have since moved to or from this node are not attributed here.</p>
+  <div class="oc-panel nd-panel">
+    {{if .Failed}}<p class="nd-empty-row">Incident history is unavailable, so related incidents cannot be listed.</p>
+    {{else if .Incidents}}
+    <div class="nd-scroll"><table aria-label="Related incidents">
+      <thead><tr><th scope="col">Severity</th><th scope="col">Resource</th><th scope="col">Type</th><th scope="col">Association</th><th scope="col">Status</th><th scope="col">Last seen</th><th scope="col">Action</th></tr></thead>
+      <tbody>{{range .Incidents}}<tr><td>{{.Severity}}</td><td>{{if .Namespace}}{{.Namespace}}/{{end}}{{.Resource}}</td><td>{{.IssueType}}</td><td>{{.Scope}}</td><td>{{.Status}}</td><td>{{.LastSeen.UTC.Format "2006-01-02 15:04 UTC"}}</td><td><a href="{{.URL}}">Investigate <span aria-hidden="true">→</span></a></td></tr>{{end}}</tbody>
+    </table></div>
+    {{else}}<p class="nd-empty-row">No recorded incidents are associated with this node.</p>{{end}}
+  </div>
+</main>
+</div>
+</body>
+</html>{{end}}

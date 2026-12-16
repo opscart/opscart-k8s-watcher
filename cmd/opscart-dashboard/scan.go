@@ -129,6 +129,12 @@ type clusterScan struct {
 	// from this same snapshot's Pods.
 	nodePodCounts map[string]int
 
+	// nodePods is the compact per-node pod projection (buildNodePods,
+	// nodes_projection.go) from the same snapshot and with the same
+	// membership rule as nodePodCounts. It is nil for a scan built without
+	// it, which the Nodes page reports as unavailable rather than empty.
+	nodePods map[string][]nodePod
+
 	// namespacePodCounts maps Namespace name -> Pod count for this pass,
 	// computed once in buildClusterScan from this same snapshot's Pods.
 	namespacePodCounts map[string]int

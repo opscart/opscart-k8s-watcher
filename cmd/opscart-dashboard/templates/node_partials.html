@@ -1,0 +1,35 @@
+{{define "nd-ico"}}<svg class="nd-ico tone-{{.}}" viewBox="0 0 24 24" aria-hidden="true">{{if eq . "good"}}<circle cx="12" cy="12" r="9.5"/><path d="m7.5 12.3 3 3 6-6.6"/>{{else if eq . "bad"}}<circle cx="12" cy="12" r="9.5"/><path d="m8.8 8.8 6.4 6.4m0-6.4-6.4 6.4"/>{{else if eq . "warn"}}<circle cx="12" cy="12" r="9.5"/><path d="M12 7v6m0 3.4v.1"/>{{else}}<circle cx="12" cy="12" r="9.5"/><path d="M8 12h8"/>{{end}}</svg>{{end}}
+
+{{define "nd-bounded"}}{{if .Long}}<details class="nd-more"><summary>{{.Short}}…<span class="nd-sr"> (show full value)</span></summary><span>{{.Full}}</span></details>{{else}}{{.Short}}{{end}}{{end}}
+
+{{define "nd-bar"}}<div class="nd-share tone-{{.Tone}}" title="{{.Label}}">
+  {{if .Known}}<div class="nd-bar" role="progressbar" aria-label="{{.Label}}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{printf "%.0f" .BarPct}}" aria-valuetext="{{.Label}}"><i style="width:{{printf "%.1f" .BarPct}}%"></i></div><b>{{.PctText}}</b>{{else}}<span class="nd-unknown" title="{{.Exact}}">Unknown</span>{{end}}
+  <span class="nd-sr">{{.Label}}</span>
+</div>{{end}}
+
+{{define "nd-pod-row"}}<tr class="nd-pod">
+  <td data-label="Namespace">{{.Namespace}}</td>
+  <td data-label="Workload"><div><span class="nd-wl">{{.Workload}}</span><small>{{.Sub}}</small></div></td>
+  <td data-label="Status"><div><span class="nd-status tone-{{.Tone}}">{{template "nd-ico" .Tone}}{{.Status}}</span>{{if .Detail}}<small>{{.Detail}}</small>{{end}}</div></td>
+  <td data-label="Restarts" class="nd-num">{{.RestartText}}</td>
+  <td data-label="Action">
+    {{if .HasFinding}}
+    <a href="{{.Primary.URL}}" aria-label="Investigate {{.Pod}}: {{.Primary.Label}}">Investigate <span aria-hidden="true">→</span></a>
+    {{if .HasMore}}<details class="nd-podmore"><summary>+{{.MoreCount}} more finding{{if gt .MoreCount 1}}s{{end}}</summary>
+      <ul>{{range .More}}<li><span>{{.Label}}</span> <a href="{{.URL}}">Investigate <span aria-hidden="true">→</span></a></li>{{end}}</ul></details>{{end}}
+    {{else}}
+    <details class="nd-podview"><summary aria-label="View pod {{.Pod}}">View pod <span aria-hidden="true">→</span></summary>
+      <dl>
+        <div><dt>Pod</dt><dd>{{.Pod}}</dd></div>
+        <div><dt>Namespace</dt><dd>{{.Namespace}}</dd></div>
+        <div><dt>Workload</dt><dd>{{.Owner}}</dd></div>
+        <div><dt>Phase</dt><dd>{{.Phase}}</dd></div>
+        <div><dt>Containers</dt><dd>{{.Ready}}</dd></div>
+        <div><dt>Restarts</dt><dd>{{.RestartText}}</dd></div>
+        {{if .Reason}}<div><dt>Reason</dt><dd>{{.Reason}}</dd></div>{{end}}
+      </dl>
+      <p class="nd-note">Snapshot from the latest scan. No finding is reported for this pod.</p>
+    </details>
+    {{end}}
+  </td>
+</tr>{{end}}

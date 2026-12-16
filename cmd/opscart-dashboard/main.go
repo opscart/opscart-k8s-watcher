@@ -147,6 +147,11 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 	srv := newServer(cl, db, retentionDays, dbPersistent)
 	if factory != nil {
 		srv.kubeClientFor = factory
+		contexts, err := dashboardKubectlContexts(cmd, cl)
+		if err != nil {
+			return err
+		}
+		srv.kubectlContexts = contexts
 	}
 	srv.aiProvider = aiProvider
 	srv.incidentEvidenceEnabled = aiConfig.IncidentEvidence
