@@ -53,7 +53,7 @@ func TestIncidentTrendApplicabilityRendering(t *testing.T) {
 
 func TestWarRoomCanonicalFilterQuery(t *testing.T) {
 	got, changed := canonicalWarRoomQuery(map[string][]string{
-		"cluster": {"real-context"}, "q": {""}, "severity": {""}, "type": {""}, "limit": {"12"},
+		"cluster": {"real-context"}, "q": {""}, "severity": {""}, "type": {""}, "limit": {"9"},
 	})
 	if !changed || got.Encode() != "cluster=real-context" {
 		t.Fatalf("canonical query = %q, changed=%v", got.Encode(), changed)

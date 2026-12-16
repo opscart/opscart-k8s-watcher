@@ -75,8 +75,7 @@ type warRoomPageData struct {
 	ActiveCtx          string
 	StatusDesc         string
 	DashURL            string
-	Critical           []warRoomIssue
-	Warnings           []warRoomIssue
+	Queue              roomQueue
 	ScannedAtMs        int64
 	Sidebar            template.HTML
 	TotalIssues        int
@@ -408,7 +407,7 @@ func renderWarRoomPageWithAI(scan *clusterScan, activeCtx string, clusterList []
 	for i := range allIssues {
 		allIssues[i].AIConfigured = aiConfigured
 	}
-	stats := warRoomStatsFor(allIssues)
+	stats := warRoomStatsFor(allIssues, activeCtx)
 	// The critical figure is the live definition shared with the sidebar badge,
 	// Cluster Overview and Fleet (countCriticalIssues): findings in this scan.
 	// Retained open node incidents stay in the list below but are not counted
@@ -419,25 +418,12 @@ func renderWarRoomPageWithAI(scan *clusterScan, activeCtx string, clusterList []
 	issueType := strings.TrimSpace(query.Get("type"))
 	limit := parseWarRoomLimit(query.Get("limit"))
 	filtered := filterWarRoomIssues(allIssues, qText, severity, issueType)
-	var incidents, warnings []warRoomIssue
-	for _, issue := range filtered {
-		if isNamespaceFinding(issue) {
-			warnings = append(warnings, issue)
-		} else {
-			incidents = append(incidents, issue)
-		}
-	}
-	if len(incidents) > limit {
-		incidents = incidents[:limit]
-	}
-	for i := range incidents {
-		incidents[i].Rank = i + 1
-	}
+	queue := queueFor(scan, allIssues, filtered, query, withWarRoomQuery("/warroom", activeCtx, qText, severity, issueType, limit), limit)
 
-	scannedAt := time.Now()
+	var scannedAtMs int64
 	clusterName := displayName(activeCtx)
 	if scan != nil && scan.report != nil {
-		scannedAt = scan.report.Timestamp
+		scannedAtMs = scan.report.Timestamp.UnixMilli()
 		clusterName = scan.report.ClusterName
 	}
 
@@ -445,11 +431,14 @@ func renderWarRoomPageWithAI(scan *clusterScan, activeCtx string, clusterList []
 	if activeCtx != "" {
 		clusterQ = "?cluster=" + url.QueryEscape(activeCtx)
 	}
-	filterActive := qText != "" || severity != "" || issueType != "" || limit != 12
+	filterActive := qText != "" || severity != "" || issueType != "" || limit != 9
 	classifications := uniqueClassifications(allIssues)
-	status := fmt.Sprintf("Showing %d prioritized incident%s", len(incidents), plural(len(incidents)))
-	if len(warnings) > 0 {
-		status += fmt.Sprintf(" · %d namespace finding%s", len(warnings), plural(len(warnings)))
+	status := fmt.Sprintf("Showing %d prioritized incident%s", len(queue.Rows), plural(len(queue.Rows)))
+	if queue.Tab == "namespaces" {
+		status = fmt.Sprintf("Showing %d namespace finding%s", len(queue.Rows), plural(len(queue.Rows)))
+	}
+	if queue.Tab == "nodes" {
+		status = fmt.Sprintf("Showing %d node finding%s", len(queue.Rows), plural(len(queue.Rows)))
 	}
 	briefing := buildWarRoomBriefing(stats)
 
@@ -458,9 +447,8 @@ func renderWarRoomPageWithAI(scan *clusterScan, activeCtx string, clusterList []
 		ActiveCtx:     activeCtx,
 		StatusDesc:    fmt.Sprintf("%d issue(s) detected", len(allIssues)),
 		DashURL:       "/" + clusterQ,
-		Critical:      incidents,
-		Warnings:      warnings,
-		ScannedAtMs:   scannedAt.UnixMilli(),
+		Queue:         queue,
+		ScannedAtMs:   scannedAtMs,
 		Sidebar:       template.HTML(buildSidebar("warroom", activeCtx, clusterName, clusterList, countCriticalIssues(scan))),
 		TotalIssues:   len(allIssues),
 		IncidentsHref: withWarRoomQuery("/incidents", activeCtx, qText, severity, issueType, limit),
@@ -541,7 +529,7 @@ func canonicalWarRoomQuery(query url.Values) (url.Values, bool) {
 	}
 	if values, exists := canonical["limit"]; exists {
 		raw := firstValue(values)
-		if raw == "12" || (raw != "25" && raw != "50") {
+		if raw == "9" || (raw != "12" && raw != "25" && raw != "50") {
 			canonical.Del("limit")
 			changed = true
 		}
@@ -558,12 +546,14 @@ func firstValue(values []string) string {
 
 func parseWarRoomLimit(raw string) int {
 	switch raw {
+	case "12":
+		return 12
 	case "25":
 		return 25
 	case "50":
 		return 50
 	default:
-		return 12
+		return 9
 	}
 }
 
@@ -703,7 +693,7 @@ func uniqueClassifications(issues []warRoomIssue) []warRoomFilterOption {
 	return options
 }
 
-func warRoomStatsFor(issues []warRoomIssue) warRoomStats {
+func warRoomStatsFor(issues []warRoomIssue, activeCtx string) warRoomStats {
 	stats := warRoomStats{}
 	workloads := map[string]bool{}
 	for _, issue := range issues {
@@ -712,7 +702,7 @@ func warRoomStatsFor(issues []warRoomIssue) warRoomStats {
 			if !stats.hasOldest || incidentAgeDays > stats.oldest {
 				stats.oldest, stats.hasOldest = incidentAgeDays, true
 				stats.oldestLabel = topIssueResourceLabel(issue.Resource, issue.Namespace, issue.Type)
-				stats.oldestHref = warRoomIssueURL(issue, "")
+				stats.oldestHref = warRoomIssueURL(issue, activeCtx)
 			}
 		}
 		if isNamespaceFinding(issue) {
@@ -851,7 +841,11 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 		sb.WriteString(fmt.Sprintf(`<span class="rank-badge">#%d</span>`, issue.Rank))
 	}
 	sb.WriteString(fmt.Sprintf(`<span class="badge %s">%s</span></div>`, sc, template.HTMLEscapeString(bl)))
-	sb.WriteString(fmt.Sprintf(`<div class="wr-name" title="%s">%s</div>`, template.HTMLEscapeString(identity), template.HTMLEscapeString(identity)))
+	sb.WriteString(fmt.Sprintf(`<div class="wr-name" title="%s">%s</div>`, template.HTMLEscapeString(identity), template.HTMLEscapeString(issue.QueueTitle())))
+	if issue.WorkloadKind != "" && !issue.IsNode && !isNamespaceFinding(issue) {
+		sb.WriteString(`<div class="wr-kind">` + template.HTMLEscapeString(issue.WorkloadKind) + ` · ` + template.HTMLEscapeString(issue.Namespace) + `</div>`)
+	}
+
 	if issue.IsNode {
 		if issue.NodePool != "" {
 			sb.WriteString(fmt.Sprintf(`<div class="wr-focus" title="Node pool: %s">Node pool: %s</div>`, template.HTMLEscapeString(issue.NodePool), template.HTMLEscapeString(issue.NodePool)))
@@ -884,11 +878,10 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 	if isNamespaceFinding(issue) && issue.Message != "" {
 		sb.WriteString(fmt.Sprintf(`<div class="wr-reason">%s</div>`, template.HTMLEscapeString(issue.Message)))
 	}
+	if issue.Rank > 0 && !isNamespaceFinding(issue) && !issue.IsNode {
+		sb.WriteString(`<div class="wr-why"><strong>Why this rank?</strong><p>Severity first, then restart count within the same severity. Ties keep scan order.</p></div>`)
+	}
 	sb.WriteString(`<footer class="wr-actions">`)
-	sb.WriteString(`<div class="wr-cmd">`)
-	sb.WriteString(fmt.Sprintf(`<code title="%s">%s</code>`, template.HTMLEscapeString(issue.KubectlCmd), template.HTMLEscapeString(issue.KubectlCmd)))
-	sb.WriteString(`<button class="copy-btn" onclick="var b=this,c=this.previousElementSibling.textContent;navigator.clipboard.writeText(c).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)})">Copy</button>`)
-	sb.WriteString(`</div>`)
 	// Investigate button — links to investigation page
 	if investigationHref := warRoomIssueURL(issue, activeCtx); investigationHref != "/warroom" {
 		label := "Investigate →"
@@ -908,7 +901,14 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 			`<a class="ai-chip" href="%s" title="%s"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" style="vertical-align:-2px"><path d="M12 3 L14.1 9.9 L21 12 L14.1 14.1 L12 21 L9.9 14.1 L3 12 L9.9 9.9 Z"/></svg> %s</a>`,
 			template.HTMLEscapeString(issue.AIHref), title, label))
 	}
-	sb.WriteString(`</footer></article>`)
+	sb.WriteString(`</footer>`)
+	if issue.KubectlCmd != "" {
+		sb.WriteString(`<div class="wr-cmd"><strong>kubectl command</strong><button type="button" class="copy-btn" aria-live="polite">Copy</button><code>` + template.HTMLEscapeString(scopedRoomCommand(issue.KubectlCmd, activeCtx)) + `</code></div>`)
+	}
+	if href := warRoomIssueURL(issue, activeCtx); href != "/warroom" && !issue.IncidentFirstSeen.IsZero() && !issue.IsNode && !isNamespaceFinding(issue) {
+		sb.WriteString(`<a class="timeline-link" href="` + template.HTMLEscapeString(href) + `#incident-timeline">View timeline →</a>`)
+	}
+	sb.WriteString(`</article>`)
 	return sb.String()
 }
 
