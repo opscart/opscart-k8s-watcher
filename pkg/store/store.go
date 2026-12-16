@@ -166,6 +166,10 @@ type IncidentSummary struct {
 // MemoryScoreboard summarizes a cluster's operational memory: how much
 // incident history it has accrued and how it is trending.
 type MemoryScoreboard struct {
+	ActiveOverWeek, RecoveredDay int
+	// Same cluster and predicates as the four counters, capped for the overview.
+	RecurringExamples, LongExamples, RecoveredExamples, AcceleratingExamples []RecentEvent
+
 	TotalSeen             int
 	Resolved              int
 	Reopened              int // count of DISTINCT incidents with >=1 REOPENED event
@@ -178,9 +182,11 @@ type MemoryScoreboard struct {
 
 // RecentEvent is one row of a cluster-wide recent-activity feed.
 type RecentEvent struct {
-	Resource    string
-	EventReason string // "Detected" | "Resolved" | "Reopened" | "RestartMilestone" | "SeverityChanged"
-	OccurredAt  time.Time
+	// GetRecentEvents includes the incident identity for investigation links.
+	Namespace, IssueType, Fingerprint string
+	Resource                          string
+	EventReason                       string // "Detected" | "Resolved" | "Reopened" | "RestartMilestone" | "SeverityChanged"
+	OccurredAt                        time.Time
 }
 
 // RetentionCutoff computes the cutoff time for PruneOlderThan given a

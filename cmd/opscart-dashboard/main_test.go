@@ -553,7 +553,7 @@ func fullyPopulatedOverviewData() overviewPageData {
 
 		TopIssues: []topIssue{
 			{
-				Rank: 1, Title: "3 pods crash-looping", Subtitle: "payments-api, payments-worker, checkout-api",
+				Rank: 1, GroupSize: 3, NamespaceTotal: 2, Title: "3 pods crash-looping", Subtitle: "payments-api, payments-worker, checkout-api",
 				Action: "kubectl logs payments-api -n payments", Severity: "critical", SeverityLbl: "CRITICAL",
 				CountText: "3 pods", URL: "/warroom",
 				Namespace: "payments", Resource: "payments-api-7d8f9c6b5-abc12", IssueType: "crash_loop",
@@ -608,6 +608,7 @@ func fullyPopulatedOverviewData() overviewPageData {
 			{Name: "checkout-worker", Severity: ""},
 		},
 
+		HasPodAudit: true, HasSecurityScore: true, HasWasteAudit: true, HasCapacity: true,
 		NodePoolCount: 3, PodCount: 48, CPUUtilization: 92, MemUtilization: 61, UtilizationStatus: "Critical",
 
 		IncidentScore: 62, IncidentScoreColor: "orange", IncidentScoreLabel: "Needs attention",
@@ -647,31 +648,10 @@ func TestOverviewTemplate_RendersFullyPopulatedData(t *testing.T) {
 	out := buf.String()
 	for _, want := range []string{
 		"prod-eastus",
-		"OpsCart has prioritized what needs your attention.",
-		"Highest priority",
-		"payments-api",
-		"First detected 2d ago · accelerating",
-		"Why #1",
-		"Affected scope",
-		"Recommended next step",
-		"Open in War Room",
-		"Other priority issues",
-		"Recent changes",
-		"Since your last visit",
-		"Longest active",
-		"Most unstable namespace",
-		"Cluster information",
-		"Kubernetes cluster at a glance",
-		"Configured retention:",
-		"Needs attention",
-		"Operational posture · 62/100",
-		"Cluster posture at a glance",
-		"Nodes",
-		"Namespaces",
-		"Security",
-		"Waste &amp; Drift",
-		"Node Optimization",
-		"In development",
+		"Cluster Overview", "Requires attention", "Affected namespaces", "Open War Room",
+		"3 pods in CrashLoopBackOff", "Investigate 3 pods", "2 namespaces affected",
+		"Operational memory", "Recovered in 24h", "Recent activity", "Timeline →",
+		"Cluster snapshot", "Configured retention:", "payments-api", "First detected 2d ago · accelerating", "In development",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered output missing %q", want)
@@ -712,30 +692,19 @@ func TestOverviewTemplate_CompactPostureLinksPreserveCluster(t *testing.T) {
 		t.Fatalf("template execution failed: %v", err)
 	}
 	out := buf.String()
-	for _, tc := range []struct {
-		href   string
-		accent string
-	}{
-		{data.InfraHref, "posture-nodes"},
-		{data.NsHref, "posture-namespaces"},
-		{data.SecurityHref, "posture-security"},
-		{data.WasteHref, "posture-waste"},
-	} {
-		if tc.href == "" {
-			t.Fatalf("fixture has empty posture href")
-		}
-		if !strings.Contains(out, `class="posture-card `+tc.accent+`" href="`+tc.href+`"`) {
-			t.Errorf("overview posture missing link %q with semantic accent class %q", tc.href, tc.accent)
-		}
-		if !strings.Contains(tc.href, "cluster=prod-eastus") {
-			t.Errorf("posture link did not preserve active cluster: %q", tc.href)
+	_, snapshot, ok := strings.Cut(out, `<footer class="ov-snapshot">`)
+	if !ok {
+		t.Fatal("missing cluster snapshot")
+	}
+	for _, href := range []string{data.InfraHref, data.NsHref, data.SecurityHref, data.WasteHref} {
+		if !strings.Contains(href, "cluster=prod-eastus") || !strings.Contains(snapshot, `href="`+href+`"`) {
+			t.Errorf("missing scoped snapshot link %q", href)
 		}
 	}
-	if strings.Contains(out, `class="posture-card posture-cost"`) {
-		t.Errorf("overview rendered disabled Cost posture card")
-	}
-	if !strings.Contains(out, `class="posture-card posture-card-muted posture-optimization node-optimization-card"`) {
-		t.Errorf("expected non-actionable Node Optimization status card")
+	for _, old := range []string{"posture-card", "Other priority issues", "Retained incidents", "/cost-intelligence"} {
+		if strings.Contains(out, old) {
+			t.Errorf("obsolete overview element %s", old)
+		}
 	}
 }
 
@@ -1230,7 +1199,7 @@ func TestEnrichTopIssues(t *testing.T) {
 		{Namespace: "checkout", Resource: "checkout-api-xyz", IssueType: "oom_killed"},    // matching key, but no incident
 	}
 
-	got := enrichTopIssues(issues, stub, "test-cluster")
+	got := enrichTopIssues(issues, stub, "test-cluster", nil)
 
 	if got[0].MemoryLine == "" {
 		t.Fatalf("expected matched row to be enriched, got %+v", got[0])
@@ -1252,11 +1221,11 @@ func TestEnrichTopIssues(t *testing.T) {
 
 func TestEnrichTopIssues_NilDBOrEmptyIssues(t *testing.T) {
 	issues := []topIssue{{Namespace: "payments", Resource: "payments-api", IssueType: "crash_loop"}}
-	if got := enrichTopIssues(issues, nil, "test-cluster"); len(got) != 1 || got[0].MemoryLine != "" {
+	if got := enrichTopIssues(issues, nil, "test-cluster", nil); len(got) != 1 || got[0].MemoryLine != "" {
 		t.Fatalf("expected passthrough with nil db, got %+v", got)
 	}
 	stub := &queryIncidentsStubStore{}
-	if got := enrichTopIssues(nil, stub, "test-cluster"); len(got) != 0 {
+	if got := enrichTopIssues(nil, stub, "test-cluster", nil); len(got) != 0 {
 		t.Fatalf("expected empty passthrough, got %+v", got)
 	}
 }
@@ -1271,10 +1240,10 @@ func TestOverviewTemplate_PriorityStates(t *testing.T) {
 			t.Fatalf("template execution failed: %v", err)
 		}
 		out := buf.String()
-		if !strings.Contains(out, "Highest priority") {
+		if !strings.Contains(out, "Requires attention") {
 			t.Errorf("expected populated priority state")
 		}
-		if !strings.Contains(out, "Open in War Room") {
+		if !strings.Contains(out, "Open War Room") {
 			t.Errorf("expected direct War Room action")
 		}
 	})
@@ -1609,7 +1578,7 @@ func TestBuildTopIssues_MultiPodGroupRoutesToIncidentsRegistry(t *testing.T) {
 // TestBuildTopIssues_AggregateRowsKeepTheirOwnURL proves the fix is scoped
 // to grouped incident rows: the orphaned-PVCs aggregate row has no single
 // Namespace/Resource/IssueType to deep-link to, so it must keep its
-// existing "/optimizations" URL rather than falling back to "/warroom".
+// link to the scoped waste review.
 func TestBuildTopIssues_AggregateRowsKeepTheirOwnURL(t *testing.T) {
 	scan := &clusterScan{
 		wasteAudit: &analyzer.WasteAudit{
@@ -1622,7 +1591,7 @@ func TestBuildTopIssues_AggregateRowsKeepTheirOwnURL(t *testing.T) {
 	if len(issues) == 0 {
 		t.Fatalf("expected at least one topIssue")
 	}
-	if issues[0].URL != "/optimizations" {
+	if issues[0].URL != "/waste?cluster=test-cluster" {
 		t.Errorf("expected aggregated orphaned-PVC row to keep its own URL, got %q", issues[0].URL)
 	}
 	if issues[0].Namespace != "" || issues[0].Resource != "" || issues[0].IssueType != "" {

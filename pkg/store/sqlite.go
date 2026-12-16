@@ -1273,17 +1273,18 @@ func (s *SQLiteStore) QueryIncidents(f IncidentFilter) ([]IncidentSummary, int, 
 
 // countAccelerating counts active incidents whose Trend (computed the same
 // way QueryIncidents derives it) is "accelerating".
-func (s *SQLiteStore) countAccelerating(cluster string) (int, error) {
+func (s *SQLiteStore) countAccelerating(cluster string, examples *[]RecentEvent) (int, error) {
 	rows, err := s.db.Query(
-		`SELECT id, current_restart_count, first_seen FROM incidents
+		`SELECT id, current_restart_count, first_seen, namespace, resource, issue_type, fingerprint FROM incidents
 		 WHERE cluster = ? AND status = 'active'
-		   AND issue_type IN ('crash_loop','CrashLoopBackOff','oomkilled','oom_killed','OOMKilled','CrashLoopBackOff (OOMKilled)','probe_failure','ProbeFailure','CrashLoopBackOff (ProbeFailure)')`,
+		   AND issue_type IN ('crash_loop','CrashLoopBackOff','oomkilled','oom_killed','OOMKilled','CrashLoopBackOff (OOMKilled)','probe_failure','ProbeFailure','CrashLoopBackOff (ProbeFailure)') ORDER BY last_seen DESC, id DESC`,
 		cluster,
 	)
 	if err != nil {
 		return 0, err
 	}
 	type activeRow struct {
+		target       RecentEvent
 		id           int64
 		restartCount int
 		firstSeen    int64
@@ -1291,7 +1292,7 @@ func (s *SQLiteStore) countAccelerating(cluster string) (int, error) {
 	var actives []activeRow
 	for rows.Next() {
 		var r activeRow
-		if err := rows.Scan(&r.id, &r.restartCount, &r.firstSeen); err != nil {
+		if err := rows.Scan(&r.id, &r.restartCount, &r.firstSeen, &r.target.Namespace, &r.target.Resource, &r.target.IssueType, &r.target.Fingerprint); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -1319,6 +1320,9 @@ func (s *SQLiteStore) countAccelerating(cluster string) (int, error) {
 	for _, r := range actives {
 		if deriveTrend(trendInputs[r.id], r.restartCount) == "accelerating" {
 			count++
+			if len(*examples) < 5 {
+				*examples = append(*examples, r.target)
+			}
 		}
 	}
 	return count, nil
@@ -1342,15 +1346,11 @@ func (s *SQLiteStore) GetMemoryScoreboard(cluster string) (*MemoryScoreboard, er
 		return nil, err
 	}
 
-	if err := s.db.QueryRow(
-		`SELECT COUNT(DISTINCT e.incident_id) FROM incident_events e
-		 JOIN incidents i ON i.id = e.incident_id
-		 WHERE i.cluster = ? AND e.event_type = 'REOPENED'`, cluster,
-	).Scan(&sb.Reopened); err != nil {
+	if err := s.memoryWindows(cluster, time.Now(), sb); err != nil {
 		return nil, err
 	}
 
-	accelerating, err := s.countAccelerating(cluster)
+	accelerating, err := s.countAccelerating(cluster, &sb.AcceleratingExamples)
 	if err != nil {
 		return nil, err
 	}
@@ -1395,11 +1395,12 @@ func (s *SQLiteStore) GetMemoryScoreboard(cluster string) (*MemoryScoreboard, er
 // meaningfulEventReasons.
 func (s *SQLiteStore) GetRecentEvents(cluster string, since time.Time, limit int) ([]RecentEvent, error) {
 	rows, err := s.db.Query(
-		`SELECT incidents.resource, incident_events.event_reason, incident_events.occurred_at
+		`SELECT incidents.resource, incidents.namespace, incidents.issue_type, incidents.fingerprint,
+                incident_events.event_reason, incident_events.occurred_at
 		 FROM incident_events
 		 JOIN incidents ON incident_events.incident_id = incidents.id
 		 WHERE incidents.cluster = ? AND incident_events.occurred_at >= ?
-		 ORDER BY incident_events.occurred_at DESC LIMIT ?`,
+		 ORDER BY incident_events.occurred_at DESC, incident_events.id DESC LIMIT ?`,
 		cluster, since.Unix(), limit,
 	)
 	if err != nil {
@@ -1409,17 +1410,15 @@ func (s *SQLiteStore) GetRecentEvents(cluster string, since time.Time, limit int
 
 	var out []RecentEvent
 	for rows.Next() {
-		var resource string
+		var event RecentEvent
 		var eventReason sql.NullString
 		var occurredAt int64
-		if err := rows.Scan(&resource, &eventReason, &occurredAt); err != nil {
+		if err := rows.Scan(&event.Resource, &event.Namespace, &event.IssueType, &event.Fingerprint, &eventReason, &occurredAt); err != nil {
 			return nil, err
 		}
-		out = append(out, RecentEvent{
-			Resource:    resource,
-			EventReason: eventReason.String,
-			OccurredAt:  time.Unix(occurredAt, 0),
-		})
+		event.EventReason = eventReason.String
+		event.OccurredAt = time.Unix(occurredAt, 0)
+		out = append(out, event)
 	}
 	return out, rows.Err()
 }

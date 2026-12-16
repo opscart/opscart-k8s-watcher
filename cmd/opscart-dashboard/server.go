@@ -260,7 +260,7 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 	state := srv.getState(ctx)
 
 	state.mu.RLock()
-	scan := state.scan
+	scan, completed := state.scan, state.observation.CompletedAt
 	state.mu.RUnlock()
 
 	if scan == nil {
@@ -269,12 +269,15 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		state.mu.RLock()
-		scan = state.scan
+		scan, completed = state.scan, state.observation.CompletedAt
 		state.mu.RUnlock()
 	}
 
 	since := readLastViewedCursor(r)
 	data := buildOverviewData(scan, ctx, srv.clusterList, srv.db, since)
+	if !completed.IsZero() {
+		data.ScannedAtMS = completed.UnixMilli()
+	}
 	if srv.db != nil {
 		if earliest, err := store.GetEarliestRetainedObservation(srv.db, ctx); err == nil && !earliest.IsZero() {
 			data.EarliestRetainedObservation = earliest.Local().Format("2006-01-02 15:04 MST")
@@ -821,19 +824,25 @@ var getSidebarTmpl = sync.OnceValue(func() *template.Template {
 // ── Overview page (executive summary) ─────────────────────────────────────────
 
 type overviewPageData struct {
-	ClusterName  string
-	ActiveCtx    string
-	ClusterList  []costClusterLink
-	DashURL      string
-	InfraURL     string
-	NSsURL       string
-	OptURL       string
-	WrURL        string
-	CostsURL     string
-	ScannedAtMS  int64
-	CostsHref    string
-	VerdictLine1 string
-	VerdictLine2 string
+	Impact          overviewTriage
+	ReviewResources int
+
+	HasPodAudit, HasSecurityScore, HasWasteAudit, HasCapacity bool
+	HasRequests, HasNetworkAudit                              bool
+	ActivityAvailable                                         bool
+	ClusterName                                               string
+	ActiveCtx                                                 string
+	ClusterList                                               []costClusterLink
+	DashURL                                                   string
+	InfraURL                                                  string
+	NSsURL                                                    string
+	OptURL                                                    string
+	WrURL                                                     string
+	CostsURL                                                  string
+	ScannedAtMS                                               int64
+	CostsHref                                                 string
+	VerdictLine1                                              string
+	VerdictLine2                                              string
 
 	// Sidebar aliases (matches sidebar.html template)
 	DashHref        string
@@ -926,16 +935,18 @@ type overviewPageData struct {
 }
 
 type topIssue struct {
-	Rank        int
-	Title       string
-	Subtitle    string
-	Action      string
-	Severity    string // "critical" | "high" | "medium" | "low"
-	SeverityLbl string // "CRITICAL" | "HIGH" | "MEDIUM" | "LOW"
-	CountText   string // "8 pods", "~$40/mo", "14 checks"
-	URL         string
-	ButtonLabel string // "Fix now →" | "View all N →" | "View →" (aggregated rows)
-	GroupSize   int    // number of underlying pods/incidents this row represents; 0 for aggregated rows
+	NamespaceTotal, Recurring int
+	RankReason                string
+	Rank                      int
+	Title                     string
+	Subtitle                  string
+	Action                    string
+	Severity                  string // "critical" | "high" | "medium" | "low"
+	SeverityLbl               string // "CRITICAL" | "HIGH" | "MEDIUM" | "LOW"
+	CountText                 string // "8 pods", "~$40/mo", "14 checks"
+	URL                       string
+	ButtonLabel               string // "Fix now →" | "View all N →" | "View →" (aggregated rows)
+	GroupSize                 int    // number of underlying pods/incidents this row represents; 0 for aggregated rows
 
 	// Matching key for cross-referencing this row against the incident
 	// registry (db.QueryIncidents) in enrichTopIssues. Empty for rows with
@@ -979,7 +990,8 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 	var costCoverage string
 	var podCount, nsCount, nodePoolCount int
 	var cpuUtil, memUtil int
-	var wasteCount, securityScore, secFailed int
+	var hasRequests bool
+	var wasteCount, reviewResources, securityScore, secFailed int
 	var wrIssues []warRoomIssue
 	var featuredIssues []warRoomIssue
 	var criticalCount int
@@ -1032,8 +1044,8 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 				usedCPU += p.CPURequested
 				totalMem += p.TotalMemoryCapacity
 				usedMem += p.MemoryRequested
-				podCount += p.NodeCount // fallback; real pod count below
 			}
+			hasRequests = totalCPU > 0 && totalMem > 0
 			if totalCPU > 0 {
 				cpuUtil = int((usedCPU / totalCPU) * 100)
 			}
@@ -1058,7 +1070,8 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		}
 
 		if scan.wasteAudit != nil {
-			wasteCount = analyzer.BuildWastePresentation(scan.wasteAudit).Counts.Findings
+			counts := analyzer.BuildWastePresentation(scan.wasteAudit).Counts
+			wasteCount, reviewResources = counts.Findings, counts.DistinctResources
 		}
 	}
 	// NodeOptimizationAvailable reflects whether the scan actually produced
@@ -1096,10 +1109,12 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 	_ = secFailed // reserved for future use
 
 	topIssues := buildTopIssues(scan, wrIssues, activeCtx)
+	annotateQueue(topIssues, wrIssues, nil)
 
 	var trend *store.OverviewTrend
 	var scoreboard *store.MemoryScoreboard
 	var recentEvents []changeLine
+	var activityAvailable bool
 	var changesSinceLastView []changeLine
 	if db != nil {
 		if t, err := db.GetOverviewTrend(activeCtx); err == nil {
@@ -1109,12 +1124,13 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 			scoreboard = sb
 		}
 		if events, err := db.GetRecentEvents(activeCtx, time.Now().Add(-recentEventsWindow), recentEventsLimit); err == nil {
+			activityAvailable = true
 			recentEvents = formatChangeLines(events)
 		}
 		if changes, err := db.GetChangesSince(activeCtx, since, overviewRecentEventsLimit); err == nil {
 			changesSinceLastView = formatChangeLines(changes)
 		}
-		topIssues = enrichTopIssues(topIssues, db, activeCtx)
+		topIssues = enrichTopIssues(topIssues, db, activeCtx, wrIssues)
 	}
 	// Same topIssues slice Top 5 and the fix-one-thing banner render — one
 	// source of truth for "the worst issue" (see buildOverviewVerdict).
@@ -1156,6 +1172,10 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		}
 	}
 
+	var scannedAt int64
+	if scan != nil && scan.report != nil && !scan.report.Timestamp.IsZero() {
+		scannedAt = scan.report.Timestamp.UnixMilli()
+	}
 	return overviewPageData{
 		ClusterName:                          clusterName,
 		ActiveCtx:                            activeCtx,
@@ -1166,7 +1186,16 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		OptURL:                               "/optimizations" + q,
 		WrURL:                                "/warroom" + q,
 		CostsURL:                             "/costs" + q,
-		ScannedAtMS:                          time.Now().UnixMilli(),
+		ScannedAtMS:                          scannedAt,
+		Impact:                               overviewImpact(scan, wrIssues),
+		ReviewResources:                      reviewResources,
+		HasRequests:                          hasRequests,
+		HasNetworkAudit:                      scan != nil && scan.netAudit != nil,
+		HasPodAudit:                          scan != nil && scan.secAudit != nil,
+		HasSecurityScore:                     scan != nil && scan.cisResult != nil,
+		HasWasteAudit:                        scan != nil && scan.wasteAudit != nil,
+		HasCapacity:                          nodePoolCount > 0,
+		ActivityAvailable:                    activityAvailable,
 		CriticalCount:                        criticalCount,
 		SavingsPotential:                     savings,
 		SecurityScore:                        securityScore,
@@ -1392,21 +1421,31 @@ func humanizeIssueType(issueType string) string {
 // Recent Events feeds: a short human phrase plus the EventReason driving
 // its colored dot (reusing the exact Detected/Resolved/Reopened/
 // RestartMilestone/SeverityChanged categories and casing the CSS already
-// defines for .change-dot — see overview.html).
+// defines for .change-dot — see overview.css).
 type changeLine struct {
+	event       store.RecentEvent
 	Phrase      string
 	EventReason string
 	OccurredAt  time.Time
 }
 
-// formatChangeLine turns a raw store.RecentEvent — which carries only
-// Resource/EventReason/OccurredAt, nothing else — into a short readable
-// phrase. Some illustrative designs for this feed show extra detail (a
-// restart-rate percentage, an incident's total active duration, a trend
-// judgment); none of that is available on RecentEvent without an extra
-// per-event query, which would be an N+1 pattern this function
-// deliberately avoids — so those clauses are omitted rather than
-// fabricated.
+func (line changeLine) ContextLabel() string {
+	label := issueTypeLabel(line.event.IssueType)
+	if line.event.Namespace == "" || isNodeIncidentFingerprint(line.event.Fingerprint) {
+		return label
+	}
+	return line.event.Namespace + " · " + label
+}
+
+// InvestigationLink uses the same node, namespace and workload targets as War Room.
+func (line changeLine) InvestigationLink(cluster string) string {
+	e := line.event
+	return warRoomIssueURL(warRoomIssue{
+		Namespace: e.Namespace, Type: e.IssueType, Resource: e.Resource,
+		IsNode: isNodeIncidentFingerprint(e.Fingerprint),
+	}, cluster)
+}
+
 func formatChangeLine(e store.RecentEvent) changeLine {
 	var phrase string
 	switch e.EventReason {
@@ -1428,7 +1467,7 @@ func formatChangeLine(e store.RecentEvent) changeLine {
 	default:
 		phrase = e.Resource
 	}
-	return changeLine{Phrase: phrase, EventReason: e.EventReason, OccurredAt: e.OccurredAt}
+	return changeLine{event: e, Phrase: phrase, EventReason: e.EventReason, OccurredAt: e.OccurredAt}
 }
 
 // formatChangeLines maps formatChangeLine over a whole feed.
@@ -1452,7 +1491,8 @@ func formatChangeLines(events []store.RecentEvent) []changeLine {
 	}
 
 	for _, e := range events {
-		if e.EventReason == "RestartMilestone" && e.Resource == lastResource && lastReason == "RestartMilestone" {
+		if e.EventReason == "RestartMilestone" && e.Resource == lastResource && lastReason == "RestartMilestone" &&
+			e.Fingerprint == out[len(out)-1].event.Fingerprint {
 			milestoneRun++
 			continue // skip — folded into the row already emitted
 		}
@@ -1645,6 +1685,10 @@ func investigateURL(namespace, resource, issueType, activeCtx string) string {
 
 func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string) []topIssue {
 	var issues []topIssue
+	scope := ""
+	if activeCtx != "" {
+		scope = "?cluster=" + url.QueryEscape(activeCtx)
+	}
 
 	// Group war room issues by Severity + Type
 	type groupKey struct {
@@ -1677,6 +1721,12 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 			break
 		}
 		grp := groups[k]
+		distinct := map[string]bool{}
+		for _, w := range grp {
+			if w.Namespace != "" {
+				distinct[w.Namespace] = true
+			}
+		}
 		count := len(grp)
 		sevLbl := strings.ToUpper(k.severity)
 
@@ -1700,19 +1750,20 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 		}
 
 		issues = append(issues, topIssue{
-			Title:       title,
-			Subtitle:    subtitle,
-			Action:      action,
-			Severity:    k.severity,
-			SeverityLbl: sevLbl,
-			CountText:   countText,
-			URL:         issueURL,
-			ButtonLabel: buttonLabel,
-			GroupSize:   count,
-			Namespace:   grp[0].Namespace,
-			Resource:    grp[0].Resource,
-			IssueType:   k.issueTyp,
-			IsNode:      grp[0].IsNode,
+			Title:          title,
+			Subtitle:       subtitle,
+			Action:         action,
+			Severity:       k.severity,
+			SeverityLbl:    sevLbl,
+			CountText:      countText,
+			URL:            issueURL,
+			ButtonLabel:    buttonLabel,
+			GroupSize:      count,
+			NamespaceTotal: len(distinct),
+			Namespace:      grp[0].Namespace,
+			Resource:       grp[0].Resource,
+			IssueType:      k.issueTyp,
+			IsNode:         grp[0].IsNode,
 		})
 		if grp[0].IsNode && !grp[0].IncidentFirstSeen.IsZero() {
 			issues[len(issues)-1].FirstDetectedLabel = humanAge(time.Since(grp[0].IncidentFirstSeen)) + " ago"
@@ -1731,7 +1782,7 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 				Severity:    "medium",
 				SeverityLbl: "MEDIUM",
 				CountText:   cost,
-				URL:         "/optimizations",
+				URL:         "/waste" + scope,
 				GroupSize:   len(wa.OrphanedPVCs),
 				ButtonLabel: fmt.Sprintf("View all %d →", len(wa.OrphanedPVCs)),
 			})
@@ -1746,7 +1797,7 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 			Severity:    "medium",
 			SeverityLbl: "MEDIUM",
 			CountText:   fmt.Sprintf("%d/%d failed", scan.cisResult.FailedChecks, scan.cisResult.TotalChecks),
-			URL:         "/warroom",
+			URL:         "/security" + scope,
 			ButtonLabel: "View →",
 		})
 	}
@@ -1760,7 +1811,7 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 			Severity:    "low",
 			SeverityLbl: "LOW",
 			CountText:   fmt.Sprintf("%d workload%s", count, pluralS(count)),
-			URL:         "/optimizations",
+			URL:         "/waste" + scope,
 			ButtonLabel: "View →",
 		})
 	}
@@ -1884,11 +1935,11 @@ var postureOnlyIssueTypes = map[string]bool{
 // MemoryLine for rows with a match. Rows with no matching key (the
 // aggregated orphaned-PVCs/security-score/zero-replica rows) or no
 // corresponding active incident are left at their zero values.
-func enrichTopIssues(issues []topIssue, db store.Store, cluster string) []topIssue {
+func enrichTopIssues(issues []topIssue, db store.Store, cluster string, findings []warRoomIssue) []topIssue {
 	if db == nil || len(issues) == 0 {
 		return issues
 	}
-	items, _, err := db.QueryIncidents(store.IncidentFilter{
+	items, total, err := db.QueryIncidents(store.IncidentFilter{
 		Cluster: cluster,
 		Status:  "active",
 		PerPage: 200,
@@ -1897,6 +1948,9 @@ func enrichTopIssues(issues []topIssue, db store.Store, cluster string) []topIss
 		return issues
 	}
 
+	if len(findings) > 0 && total <= len(items) {
+		annotateQueue(issues, findings, items)
+	}
 	type matchKey struct{ namespace, resource, issueType string }
 	byKey := make(map[matchKey]store.IncidentSummary, len(items))
 	for _, it := range items {

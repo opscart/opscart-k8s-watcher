@@ -2017,6 +2017,9 @@ func TestGetMemoryScoreboard(t *testing.T) {
 		t.Fatalf("GetMemoryScoreboard: %v", err)
 	}
 
+	if sb.ActiveOverWeek != 1 || sb.RecoveredDay != 3 || len(sb.LongExamples) != 1 || sb.LongExamples[0].Resource != "svc-a1" || len(sb.RecoveredExamples) != 3 || len(sb.RecurringExamples) != 1 || len(sb.AcceleratingExamples) != 1 {
+		t.Fatalf("wrong incident windows: %+v", sb)
+	}
 	if sb.TotalSeen != 5 {
 		t.Fatalf("expected TotalSeen=5, got %d", sb.TotalSeen)
 	}
@@ -2074,6 +2077,9 @@ func TestGetRecentEvents(t *testing.T) {
 	}
 	if len(events) != 2 {
 		t.Fatalf("expected limit=2 to return 2 events, got %d: %+v", len(events), events)
+	}
+	if events[0].Namespace != incA.Namespace || events[0].IssueType != incA.IssueType || events[0].Fingerprint != incA.Fingerprint {
+		t.Fatalf("missing recent incident target: %+v", events[0])
 	}
 	if events[0].Resource != "svc-a" || events[0].EventReason != "SeverityChanged" {
 		t.Fatalf("expected newest event (svc-a/SeverityChanged) first, got %+v", events[0])
