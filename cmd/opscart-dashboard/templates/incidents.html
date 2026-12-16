@@ -125,7 +125,7 @@
   <!-- War Room callout -->
   <div class="inc-wr-banner">
     <span>Need immediate triage? <a class="inc-wr-link" href="{{.WrHref}}">War Room shows the top incidents ranked by severity and restart count →</a></span>
-    {{if .CriticalCount}}<span style="color:#f87171;font-weight:600">{{.CriticalCount}} critical active</span>{{end}}
+    {{if .CriticalCount}}<span style="color:#f87171;font-weight:600">{{.CriticalCount}} live critical finding{{if ne .CriticalCount 1}}s{{end}} now</span>{{end}}
   </div>
 
   <!-- Filter form -->
@@ -175,11 +175,11 @@
   </form>
 
   <!-- Summary strip -->
-  <div class="inc-summary">
-    {{if .ActiveCritical}}<span class="inc-sum-crit"><b>{{.ActiveCritical}}</b> active critical</span>{{end}}
-    {{if .ActiveHigh}}<span class="inc-sum-reo"><b>{{.ActiveHigh}}</b> active high</span>{{end}}
-    {{if .ActiveMedium}}<span><b>{{.ActiveMedium}}</b> active medium</span>{{end}}
-    {{if .ActiveLow}}<span><b>{{.ActiveLow}}</b> active low</span>{{end}}
+  <div class="inc-summary" title="Open incidents are persisted records that have not resolved yet: one per workload and classification, including those within the resolution delay. Live findings are what the latest scan observes, per pod.">
+    {{if .ActiveCritical}}<span class="inc-sum-crit"><b>{{.ActiveCritical}}</b> open critical</span>{{end}}
+    {{if .ActiveHigh}}<span class="inc-sum-reo"><b>{{.ActiveHigh}}</b> open high</span>{{end}}
+    {{if .ActiveMedium}}<span><b>{{.ActiveMedium}}</b> open medium</span>{{end}}
+    {{if .ActiveLow}}<span><b>{{.ActiveLow}}</b> open low</span>{{end}}
     {{if .ResolvedCount}}<span class="inc-sum-res"><b>{{.ResolvedCount}}</b> resolved</span>{{end}}
     <span class="inc-total"><b style="color:var(--text)">{{.Total}}</b> incidents in memory{{if or .Filter.Text .Filter.Namespace .Filter.IssueType .Filter.Severity .Filter.Status}} matching filters{{end}}</span>
   </div>

@@ -138,7 +138,7 @@ func (srv *server) handleInfrastructurePage(w http.ResponseWriter, r *http.Reque
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -856,7 +856,7 @@ func (srv *server) handleNamespacesPage(w http.ResponseWriter, r *http.Request) 
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -1371,7 +1371,7 @@ func (srv *server) handleOptimizationsPage(w http.ResponseWriter, r *http.Reques
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -1731,7 +1731,7 @@ func (srv *server) handleSecurityPage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -1745,9 +1745,6 @@ func (srv *server) handleSecurityPage(w http.ResponseWriter, r *http.Request) {
 	if len(srv.clusterList) > 1 {
 		for _, c := range srv.clusterList {
 			label := displayName(c)
-			if len(label) > 22 {
-				label = label[:21] + "…"
-			}
 			clusters = append(clusters, sidebarCluster{
 				Href:     "/security?" + url.Values{"cluster": {c}}.Encode(),
 				Label:    label,
@@ -2051,7 +2048,7 @@ func (srv *server) handleWastePage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), 500)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -2065,9 +2062,6 @@ func (srv *server) handleWastePage(w http.ResponseWriter, r *http.Request) {
 	if len(srv.clusterList) > 1 {
 		for _, c := range srv.clusterList {
 			label := displayName(c)
-			if len(label) > 22 {
-				label = label[:21] + "…"
-			}
 			clusters = append(clusters, sidebarCluster{
 				Href:     "/waste?" + url.Values{"cluster": {c}}.Encode(),
 				Label:    label,
@@ -2568,9 +2562,6 @@ func buildCostPageData(scan *clusterScan, activeCtx string, clusterList []string
 
 	for _, ctx := range clusterList {
 		label := displayName(ctx)
-		if len(label) > 22 {
-			label = label[:21] + "…"
-		}
 		data.ClusterList = append(data.ClusterList, costClusterLink{
 			Ctx:      ctx,
 			Label:    label,

@@ -115,11 +115,12 @@ func TestHandleInvestigationPage_PodScopedTypesStillAttemptPodLookup(t *testing.
 			rec := httptest.NewRecorder()
 			srv.handleInvestigationPage(rec, req)
 
-			// A nonexistent kube context means kubeClient() fails — proving this
-			// issue type took the pod-lookup path rather than the namespace-scoped
-			// shortcut, which never reaches kubeClient() at all.
-			if rec.Code != http.StatusBadGateway {
-				t.Fatalf("expected 502 (pod-scoped path attempts kubeClient), got %d: %s", rec.Code, rec.Body.String())
+			// A nonexistent kube context means the client cannot be built —
+			// proving this issue type took the pod-lookup path rather than the
+			// namespace-scoped shortcut. The page still opens, showing only
+			// retained information (investigation_live.go).
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-live-unavailable="true"`) {
+				t.Fatalf("expected the retained-information page (pod-scoped path attempts a client), got %d: %.300s", rec.Code, rec.Body.String())
 			}
 		})
 	}

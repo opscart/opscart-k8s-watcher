@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<meta http-equiv="refresh" content="20">
+<title>{{.ClusterName}} {{.State}} — OpsCart</title>
+{{template "base" .}}
+</head>
+<body>
+<div class="layout">
+{{template "sidebar.html" .}}
+<main class="main">
+<div class="cluster-unavailable">
+  <h1>{{.ClusterName}}</h1>
+  <p class="cluster-state" data-availability="{{.State}}"><strong>{{.State}}</strong>{{if .Reason}} · {{.Reason}}{{end}}</p>
+  {{if eq .State "Connecting"}}<p>OpsCart is still connecting to this cluster and has not completed a scan yet.</p>
+  {{else}}<p>OpsCart cannot currently collect data from this cluster, and no earlier scan is available to show.</p>{{end}}
+  <p>Other clusters are not affected. OpsCart keeps retrying automatically and this page refreshes itself.</p>
+  {{if .FleetHref}}<p><a href="{{.FleetHref}}">← Back to fleet overview</a></p>{{end}}
+</div>
+</main>
+</div>
+</body>
+</html>

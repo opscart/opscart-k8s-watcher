@@ -7,10 +7,12 @@
   </div>
 </div>
 
+{{if .Clusters}}<button class="nav-collapse" aria-label="Collapse navigation" aria-expanded="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+<a class="nav-item fleet-nav{{if eq .ActivePage "fleet"}} active{{end}}" aria-label="Fleet overview" href="/fleet"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="8" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/></svg></span> Fleet overview</a>{{end}}
 <div class="nav-section">
   <div class="nav-label">Operations</div>
   <a class="nav-item{{if eq .ActivePage "dashboard"}} active{{end}}" href="{{.DashHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span> Overview</a>
-  <a class="nav-item{{if eq .ActivePage "warroom"}} active{{end}}" href="{{.WrHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span> War Room{{if .CriticalCount}} <span class="nav-badge nav-badge-critical">{{.CriticalCount}}</span>{{end}}</a>
+  <a class="nav-item{{if eq .ActivePage "warroom"}} active{{end}}" href="{{.WrHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span> War Room{{if .CriticalCount}} <span class="nav-badge nav-badge-critical" title="{{.CriticalCount}} live critical finding{{if ne .CriticalCount 1}}s{{end}}">{{.CriticalCount}}</span>{{end}}</a>
   <a class="nav-item{{if eq .ActivePage "incidents"}} active{{end}}" href="{{.IncidentsHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg></span> Incidents</a>
   <a class="nav-item{{if eq .ActivePage "infrastructure"}} active{{end}}" href="{{.InfraHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r=".7" fill="currentColor"/><circle cx="7" cy="17" r=".7" fill="currentColor"/></svg></span> Nodes</a>
   <a class="nav-item{{if eq .ActivePage "namespaces"}} active{{end}}" href="{{.NsHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.73z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/></svg></span> Namespaces</a>
@@ -34,20 +36,16 @@
     <a class="nav-item{{if eq .ActivePage "settings"}} active{{end}}" href="{{.SettingsHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.1A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.1A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.1.36.3.7.6 1 .3.3.7.5 1.1.4h.1v4h-.1a1.7 1.7 0 0 0-1.7.6z"/></svg></span> Settings</a>
   </div>
 
-  <div class="nav-divider"></div>
-  <div class="cluster-selector">
-    <div class="cluster-selector-label">Current Cluster</div>
-    <div class="cluster-selector-value">{{.ClusterName}}</div>
-    {{if .Clusters}}
-    <div class="cluster-selector-label">Switch cluster</div>
-    <div class="cluster-list">
-      {{range .Clusters}}
-        {{if not .IsActive}}
-        <a class="cluster-list-item" href="{{.Href}}">{{.Label}}</a>
-        {{end}}
-      {{end}}
-    </div>
-    {{end}}
-  </div>
+  {{if not .Clusters}}<div class="cluster-selector"><div class="cluster-selector-label">Current cluster</div><div class="cluster-selector-value">{{.ClusterName}}</div></div>{{end}}
 </div>
 </aside>
+{{if .Clusters}}
+<header class="fleetbar">
+  <details class="fleet-picker"><summary title="{{if eq .ActivePage "fleet"}}All clusters{{else}}{{.ClusterName}}{{end}}"><svg class="picker-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg><span class="picker-label">{{if eq .ActivePage "fleet"}}All clusters{{else}}{{.ClusterName}}{{end}}</span><svg class="picker-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+    <nav aria-label="Switch cluster"><a class="picker-all" href="/fleet" {{if eq .ActivePage "fleet"}}aria-current="true"{{end}}>All clusters</a>
+    {{range .Clusters}}<a href="{{.Href}}" title="{{.Label}}" {{if .IsActive}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>
+  </details>
+  <form action="/fleet" role="search"><svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input type="search" name="q" aria-label="Search clusters or workloads" placeholder="Search clusters or workloads"><kbd aria-hidden="true">Ctrl K</kbd></form>
+</header>
+<script src="/static/fleet.js" defer></script>
+{{end}}

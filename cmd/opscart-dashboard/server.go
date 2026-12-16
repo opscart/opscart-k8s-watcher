@@ -25,8 +25,6 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	"golang.org/x/sync/singleflight"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 //go:embed templates
@@ -97,6 +95,7 @@ type server struct {
 	incidentEvidenceEnabled bool
 	logsEnabled             bool
 	kubeClientFor           kubeClientFactory
+	clientRetry             clientRetry
 	podLogReader            podLogReaderFunc
 	investigationMu         sync.RWMutex
 	latestInvestigation     investigationObservation
@@ -253,6 +252,10 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if srv.isFleetRequest(r) {
+		srv.handleFleet(w, r)
+		return
+	}
 	ctx := srv.activeCtx(r)
 	state := srv.getState(ctx)
 
@@ -262,7 +265,7 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -310,6 +313,7 @@ func (srv *server) newMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", srv.handleOverviewPage)
 	mux.Handle("/static/", http.FileServer(http.FS(staticFS)))
+	mux.HandleFunc("/fleet", srv.handleFleet)
 	mux.HandleFunc("/refresh", srv.handleRefresh)
 	mux.HandleFunc("/api/report", srv.handleReportJSON)
 	mux.HandleFunc("/api/overview", srv.handleOverview)
@@ -340,7 +344,7 @@ func (srv *server) newMux() http.Handler {
 	// route is served through the authenticated sub-mux.
 	top := http.NewServeMux()
 	top.HandleFunc("/healthz", srv.handleHealth)
-	top.Handle("/", basicAuthMiddleware(srv.auth, mux))
+	top.Handle("/", basicAuthMiddleware(srv.auth, srv.requireConfiguredCluster(srv.withStaleNotice(mux))))
 	return top
 }
 
@@ -377,7 +381,7 @@ func (srv *server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	if page == "" {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -457,7 +461,7 @@ func (srv *server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	ctx := srv.activeCtx(r)
 	state := srv.getState(ctx)
 	if err := state.refresh(srv.clusterList); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		srv.writeUnavailable(w, r, ctx)
 		return
 	}
 	state.mu.RLock()
@@ -480,7 +484,7 @@ func (srv *server) handleReportJSON(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -773,9 +777,6 @@ func buildSidebar(activePage, activeCtx, clusterName string, clusterList []strin
 	if len(clusterList) > 1 {
 		for _, ctx := range clusterList {
 			label := displayName(ctx)
-			if len(label) > 22 {
-				label = label[:21] + "…"
-			}
 			clusters = append(clusters, sidebarCluster{
 				Href:     basePath + "?" + url.Values{"cluster": {ctx}}.Encode(),
 				Label:    label,
@@ -961,9 +962,6 @@ func convertToSidebarClusters(clusterList []string, activeCtx, basePath string) 
 	var out []sidebarCluster
 	for _, ctx := range clusterList {
 		label := displayName(ctx)
-		if len(label) > 22 {
-			label = label[:21] + "…"
-		}
 		out = append(out, sidebarCluster{
 			Href:     basePath + "?" + url.Values{"cluster": {ctx}}.Encode(),
 			Label:    label,
@@ -997,9 +995,12 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		nsCount = scan.namespaceCount
 
 		wrIssues = collectWarRoomIssuesWithStore(scan, 0, db, activeCtx)
+		// The KPI is the live critical-findings count shared with the sidebar
+		// badge and War Room banner. The featured list below may still show
+		// retained open node incidents.
+		criticalCount = countCriticalIssues(scan)
 		for _, w := range wrIssues {
 			if w.Severity == "critical" {
-				criticalCount++
 				if len(featuredIssues) < 4 {
 					featuredIssues = append(featuredIssues, w)
 				}
@@ -1147,9 +1148,6 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 	if len(clusterList) > 1 {
 		for _, ctx := range clusterList {
 			label := displayName(ctx)
-			if len(label) > 22 {
-				label = label[:21] + "…"
-			}
 			clusters = append(clusters, costClusterLink{
 				Href:     "/?" + url.Values{"cluster": {ctx}}.Encode(),
 				Label:    label,
@@ -2187,42 +2185,4 @@ func pricingCoverageWarnings(warnings []string, matched, total int) []string {
 
 func kubeClient(ctx string) (*kubernetes.Clientset, error) {
 	return kubeClientWithCounters(ctx, nil)
-}
-
-func kubeClientWithCounters(ctx string, scanCounters *apiCounters) (*kubernetes.Clientset, error) {
-	// In-cluster deployments have no context name and typically no
-	// kubeconfig file at all — authenticate via the mounted ServiceAccount
-	// instead of trying to resolve a named context.
-	if ctx == "" {
-		if cfg, err := rest.InClusterConfig(); err == nil {
-			cfg.QPS = 50
-			cfg.Burst = 100
-			wrapKubernetesTransport(cfg, scanCounters)
-			return kubernetes.NewForConfig(cfg)
-		}
-	}
-
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	configOverrides := &clientcmd.ConfigOverrides{CurrentContext: ctx}
-	kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
-	cfg, err := kubeConfig.ClientConfig()
-	if err != nil {
-		return nil, fmt.Errorf("loading kubeconfig for %q: %w", displayName(ctx), err)
-	}
-	// Default client-go limits (QPS 5, Burst 10) cause multi-second scans and
-	// skipped sub-scans ("context deadline exceeded") on large clusters.
-	cfg.QPS = 50
-	cfg.Burst = 100
-	wrapKubernetesTransport(cfg, scanCounters)
-	return kubernetes.NewForConfig(cfg)
-}
-
-func wrapKubernetesTransport(cfg *rest.Config, localCounters *apiCounters) {
-	previous := cfg.WrapTransport
-	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		if previous != nil {
-			rt = previous(rt)
-		}
-		return &measuringTransport{base: rt, cumulative: processAPICounters, local: localCounters}
-	}
 }

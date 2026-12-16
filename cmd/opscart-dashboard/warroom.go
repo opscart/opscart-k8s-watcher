@@ -108,8 +108,11 @@ type warRoomFilterOption struct {
 
 type warRoomStats struct {
 	activeCritical, affectedWorkloads, oldest, highestRestarts, namespaceFindings int
-	hasOldest, hasHighestRestarts                                                 bool
-	oldestLabel, oldestHref                                                       string
+	// retainedCriticalNodes counts critical node incidents that are still open
+	// but whose condition is no longer observed in the current scan.
+	retainedCriticalNodes         int
+	hasOldest, hasHighestRestarts bool
+	oldestLabel, oldestHref       string
 }
 
 func collectWarRoomIssues(scan *clusterScan, limit int) []warRoomIssue {
@@ -365,7 +368,7 @@ func (srv *server) handleWarRoomPage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -406,6 +409,11 @@ func renderWarRoomPageWithAI(scan *clusterScan, activeCtx string, clusterList []
 		allIssues[i].AIConfigured = aiConfigured
 	}
 	stats := warRoomStatsFor(allIssues)
+	// The critical figure is the live definition shared with the sidebar badge,
+	// Cluster Overview and Fleet (countCriticalIssues): findings in this scan.
+	// Retained open node incidents stay in the list below but are not counted
+	// here, so the banner and badge agree for the same snapshot.
+	stats.activeCritical = countCriticalIssues(scan)
 	qText := strings.TrimSpace(query.Get("q"))
 	severity := strings.ToLower(strings.TrimSpace(query.Get("severity")))
 	issueType := strings.TrimSpace(query.Get("type"))
@@ -712,7 +720,11 @@ func warRoomStatsFor(issues []warRoomIssue) warRoomStats {
 			continue
 		}
 		if issue.Severity == "critical" {
-			stats.activeCritical++
+			if issue.IsNode && !issue.HasPlacement {
+				stats.retainedCriticalNodes++
+			} else {
+				stats.activeCritical++
+			}
 		}
 		if !issue.IsNode && issue.WorkloadName != "" {
 			workloads[issue.Namespace+"\x00"+issue.WorkloadKind+"\x00"+issue.WorkloadName] = true
@@ -726,8 +738,12 @@ func warRoomStatsFor(issues []warRoomIssue) warRoomStats {
 }
 
 func buildWarRoomBriefing(stats warRoomStats) string {
-	briefing := fmt.Sprintf("%d critical incident%s require attention across %d active workload%s.",
+	briefing := fmt.Sprintf("%d live critical finding%s across %d active workload%s.",
 		stats.activeCritical, plural(stats.activeCritical), stats.affectedWorkloads, plural(stats.affectedWorkloads))
+	if stats.retainedCriticalNodes > 0 {
+		briefing += fmt.Sprintf(" %d more critical node incident%s remain open pending resolution.",
+			stats.retainedCriticalNodes, plural(stats.retainedCriticalNodes))
+	}
 	var facts []string
 	if stats.hasOldest {
 		facts = append(facts, fmt.Sprintf("the oldest active incident is %d day%s old", stats.oldest, plural(stats.oldest)))

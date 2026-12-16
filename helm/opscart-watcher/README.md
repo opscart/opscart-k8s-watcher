@@ -268,6 +268,8 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
+| `clustersConfig.existingConfigMap` | empty | Mount an existing cluster configuration and CA bundle. See [declarative cluster authentication](../../docs/Multi-Cluster.md#declarative-cluster-authentication). |
+| `clustersConfig.workloadIdentity` | `false` | Request Azure workload identity injection for cluster access independently of AI. |
 | `kubeconfig.existingSecret` | empty | Existing Secret holding dashboard kubeconfigs. See [multi-cluster setup](../../docs/Multi-Cluster.md). |
 | `kubeconfig.keys` | `[config]` | Secret keys to mount as kubeconfig files, in merge order. |
 | `image.repository` | `ghcr.io/opscart/opscart-dashboard` | Image repository |

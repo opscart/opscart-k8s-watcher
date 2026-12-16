@@ -45,6 +45,7 @@ func (r *Runtime) registerResourceInformers() {
 // Lister already holds the authoritative current set.
 func (r *Runtime) trackResource(kind clusterstate.ResourceKind, informer cache.SharedIndexInformer, sync func()) {
 	r.synced = append(r.synced, informer.HasSynced)
+	r.syncs[kind] = sync
 	_, _ = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    func(any) { sync() },
 		UpdateFunc: func(any, any) { sync() },
@@ -98,9 +99,9 @@ func (r *Runtime) syncResource(kind clusterstate.ResourceKind, informer cache.Sh
 		ObservedAt:      time.Now(),
 		ResourceVersion: informer.LastSyncResourceVersion(),
 	})
-	// A successful sync is direct positive evidence this kind's LIST/WATCH
-	// is working — see health.go.
-	r.markRecovered(kind)
+	// An event is deliberately not recovery evidence: it may be backlog
+	// from before a failed LIST. Recovery comes only from watchEstablished
+	// (health.go).
 	r.state.Publish()
 }
 

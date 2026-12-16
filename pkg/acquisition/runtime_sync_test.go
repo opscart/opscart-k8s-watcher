@@ -122,7 +122,7 @@ func TestWaitForSyncPublishesWhenHealthTransitionsWithNoFurtherEvent(t *testing.
 		synced: []cache.InformerSynced{
 			func() bool { return true },
 		},
-		degradedKinds: make(map[clusterstate.ResourceKind]struct{}),
+		degradedKinds: make(map[clusterstate.ResourceKind]Failure),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

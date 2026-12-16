@@ -242,6 +242,7 @@ func (srv *server) buildInvestigationAIPageData(scan *clusterScan, cluster, sele
 	}
 
 	data = srv.resolveInvestigationAIState(data, scan, cluster, selector, from)
+	data = srv.markAIPageHistorical(data, cluster)
 	if data.EvidenceTabHref == "" {
 		data.EvidenceTabHref = data.BackURL
 	}

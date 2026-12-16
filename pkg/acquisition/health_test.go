@@ -117,6 +117,11 @@ func TestRealListFailureInvokesWatchErrorHandler(t *testing.T) {
 	}
 }
 
+// TestRuntimeRecoversOnceFailingListStartsSucceeding covers recovery from a
+// failure during initial synchronization. RESYNCING takes precedence over
+// DEGRADED until every informer syncs, so the failure is detected through
+// the recorded per-kind mark rather than the aggregate state — waiting on
+// !Trustworthy() would already be true before any LIST had failed.
 func TestRuntimeRecoversOnceFailingListStartsSucceeding(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	var fail atomic.Bool
@@ -133,9 +138,10 @@ func TestRuntimeRecoversOnceFailingListStartsSucceeding(t *testing.T) {
 	defer cancel()
 	rt.Start(ctx)
 
-	waitFor(t, 2*time.Second, func() bool {
-		return !rt.ClusterState().Publish().Trustworthy()
-	})
+	waitFor(t, 5*time.Second, func() bool { return isDegraded(rt, clusterstate.ResourceNetworkPolicies) })
+	if got := rt.ClusterState().Publish().Acquisition(); got != clusterstate.AcquisitionResyncing {
+		t.Fatalf("Acquisition() = %s during failed initial sync, want RESYNCING", got)
+	}
 
 	fail.Store(false)
 
@@ -144,7 +150,14 @@ func TestRuntimeRecoversOnceFailingListStartsSucceeding(t *testing.T) {
 	if !rt.WaitForSync(syncCtx) {
 		t.Fatal("WaitForSync never succeeded once the NetworkPolicies LIST started succeeding")
 	}
-	if got := rt.ClusterState().Publish().Acquisition(); got != clusterstate.AcquisitionHealthy {
-		t.Fatalf("Acquisition() = %s once all kinds recovered, want HEALTHY", got)
-	}
+	waitFor(t, 10*time.Second, func() bool {
+		return rt.ClusterState().Publish().Acquisition() == clusterstate.AcquisitionHealthy
+	})
+}
+
+func isDegraded(rt *Runtime, kind clusterstate.ResourceKind) bool {
+	rt.healthMu.Lock()
+	defer rt.healthMu.Unlock()
+	_, degraded := rt.degradedKinds[kind]
+	return degraded
 }

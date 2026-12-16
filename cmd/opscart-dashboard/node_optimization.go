@@ -34,7 +34,7 @@ func (srv *server) handleNodeOptimizationPage(w http.ResponseWriter, r *http.Req
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()

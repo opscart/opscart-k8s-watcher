@@ -52,6 +52,7 @@ All data routes accept ?cluster=<context> to target a specific cluster.`,
 
 	rootCmd.Flags().StringVarP(&port, "port", "p", "8080", "Port to listen on")
 	rootCmd.Flags().StringVarP(&cluster, "cluster", "c", "", "Kubernetes context to scan (default: current context)")
+	rootCmd.Flags().String("clusters-config", "", "Path to the declarative cluster configuration")
 	rootCmd.Flags().StringVar(&clustersFlag, "clusters", "", "Comma-separated Kubernetes contexts for the sidebar selector")
 	rootCmd.Flags().StringVar(&region, "region", "", "Region override for pricing by the effective cloud provider (auto-detected from node labels if empty)")
 	rootCmd.Flags().StringVar(&pricingSource, "pricing-source", pricingSourceDefault(), "Pricing source: auto, embedded, or aws-api")
@@ -91,7 +92,7 @@ func parseClusterList() []string {
 
 // ── runDashboard ──────────────────────────────────────────────────────────────
 
-func runDashboard(_ *cobra.Command, _ []string) error {
+func runDashboard(cmd *cobra.Command, _ []string) error {
 	signalCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 
@@ -109,7 +110,10 @@ func runDashboard(_ *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("AI configuration: %w", err)
 	}
-	cl := parseClusterList()
+	cl, factory, err := dashboardClusters(cmd)
+	if err != nil {
+		return err
+	}
 	dbPath := os.Getenv("OPSCART_DB_PATH")
 	if dbPath == "" {
 		dbPath = "./opscart.db"
@@ -141,6 +145,9 @@ func runDashboard(_ *cobra.Command, _ []string) error {
 		}
 	}()
 	srv := newServer(cl, db, retentionDays, dbPersistent)
+	if factory != nil {
+		srv.kubeClientFor = factory
+	}
 	srv.aiProvider = aiProvider
 	srv.incidentEvidenceEnabled = aiConfig.IncidentEvidence
 	if aiProvider != nil {
@@ -155,24 +162,9 @@ func runDashboard(_ *cobra.Command, _ []string) error {
 		srv.backgroundWG.Wait()
 	}()
 
-	// docs/08 Phase 3/4A/5 startup sequence: start every configured
-	// cluster's informer-backed acquisition runtime, wait for their initial
-	// sync (refresh below reads ClusterSnapshot directly rather than
-	// calling Kubernetes, so it needs that sync first), run the first
-	// analysis pass for the primary cluster synchronously and fatally
-	// (matching every pre-Phase-5 startup contract: a cluster that cannot
-	// produce data at all is a startup failure, not a silent empty
-	// dashboard), and only then start every cluster's Coordinator — see
-	// startAnalysisCoordinators' doc comment for why that ordering matters.
-	srv.startAcquisitionRuntimes(backgroundCtx)
-	srv.waitForAcquisitionSync(backgroundCtx, cl)
-
-	log.Printf("Scanning cluster %q ...", displayName(cl[0]))
-	if err := srv.getState(cl[0]).refresh(cl); err != nil {
-		return fmt.Errorf("initial scan: %w", err)
+	if err := srv.startClusters(backgroundCtx); err != nil {
+		return err
 	}
-
-	srv.startAnalysisCoordinators(backgroundCtx)
 
 	addr := ":" + port
 	var httpHandlers sync.WaitGroup
