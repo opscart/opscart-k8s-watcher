@@ -24,9 +24,12 @@ type workloadMatch struct{ Label, Href, Cluster string }
 
 type fleetPage struct {
 	sidebarData
-	Rows             []fleetRow
-	Matches          []workloadMatch
-	Query, Updated   string
+	Rows           []fleetRow
+	Matches        []workloadMatch
+	Query, Updated string
+	// AsOf is the Unix time the trend window ends at, so the browser labels
+	// each hourly bucket with the same bounds FleetHistory used.
+	AsOf             int64
 	Total, Reporting int
 	Counts           map[string]int
 	Statuses         []string
@@ -49,7 +52,7 @@ func (srv *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		sidebarData: sidebarData{ActivePage: "fleet", Clusters: convertToSidebarClusters(srv.clusterList, "\x00", "/"),
 			DashHref: "/" + q, WrHref: "/warroom" + q, IncidentsHref: "/incidents" + q, InfraHref: "/infrastructure" + q, NsHref: "/namespaces" + q,
 			OptHref: "/node-optimization" + q, WasteHref: "/waste" + q, SecurityHref: "/security" + q, DiagnosticsHref: "/settings/diagnostics" + q, SettingsHref: "/settings" + q},
-		Query: strings.TrimSpace(r.URL.Query().Get("q")), Total: len(srv.clusterList), Counts: map[string]int{}, Statuses: []string{"Critical", "Warning", "Healthy", "Stale"},
+		AsOf: now.Unix(), Query: strings.TrimSpace(r.URL.Query().Get("q")), Total: len(srv.clusterList), Counts: map[string]int{}, Statuses: []string{"Critical", "Warning", "Healthy", "Stale"},
 	}
 	var latest time.Time
 	for _, ctx := range srv.clusterList {
