@@ -18,7 +18,7 @@ func TestFleetLandingAndScopedSearch(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.handleFleet(w, httptest.NewRequest("GET", path, nil))
 		html := w.Body.String()
-		if w.Code != 200 || !strings.Contains(html, "2 clusters · 1 reporting · 1 stale") {
+		if w.Code != 200 || !strings.Contains(html, "2 clusters · 1 reporting · 0 stale · 1 connecting") {
 			t.Fatalf("fleet status %d: %.180s", w.Code, html)
 		}
 		if !strings.Contains(html, `<strong class="zero">0</strong>`) || strings.Contains(html, "<strong>0</strong>") {

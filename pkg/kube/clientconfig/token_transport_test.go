@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -325,4 +326,55 @@ func TestTokenTransportExposesWrappedTransport(t *testing.T) {
 	if !ok || w.WrappedRoundTripper() == nil {
 		t.Fatal("transport must expose WrappedRoundTripper for client-go")
 	}
+}
+
+func TestTokenTransportBoundsStalledCredentialAcquisition(t *testing.T) {
+	srv := newAPIRecorder(t)
+	stalled := &fakeSource{fn: func(ctx context.Context, _ int64) (string, error) {
+		<-ctx.Done() // a token endpoint that never answers
+		return "", ctx.Err()
+	}}
+	tr := newTokenTransport(srv.Client().Transport, httpsOrigin(mustServer(t, srv.URL)), stalled)
+	tr.timeout = 30 * time.Millisecond
+	c := &http.Client{Transport: tr}
+
+	start := time.Now()
+	_, err := get(t, c, context.Background(), srv.URL)
+
+	if !errors.Is(err, ErrCredentialUnavailable) {
+		t.Fatalf("err = %v, want ErrCredentialUnavailable after the bound", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("stalled acquisition was not bounded")
+	}
+	if len(srv.received()) != 0 {
+		t.Error("request must not be sent without a credential")
+	}
+}
+
+func TestTokenTransportKeepsShorterCallerDeadline(t *testing.T) {
+	srv := newAPIRecorder(t)
+	stalled := &fakeSource{fn: func(ctx context.Context, _ int64) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}}
+	tr := newTokenTransport(srv.Client().Transport, httpsOrigin(mustServer(t, srv.URL)), stalled)
+	tr.timeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	_, err := get(t, &http.Client{Transport: tr}, ctx, srv.URL)
+
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrCredentialUnavailable) {
+		t.Fatalf("err = %v, want the caller's own DeadlineExceeded", err)
+	}
+}
+
+func mustServer(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := parseServer(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

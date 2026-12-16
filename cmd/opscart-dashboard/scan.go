@@ -166,12 +166,12 @@ type dashboardState struct {
 	observation   scanObservation
 
 	// acquisition is this cluster's informer-backed acquisition runtime
-	// (docs/08 Phase 3/4A). It is set once during dashboard startup (see
-	// acquisition_runtime.go) before any concurrent reader could observe
-	// it, and never reassigned afterward, so — like ctx/db/retentionDays
-	// above — reading it needs no lock. It is nil if that cluster's
-	// Kubernetes client could not be constructed at startup, in which case
-	// refresh below can never produce a scan for this cluster.
+	// (docs/08 Phase 3/4A). With several clusters it can be set after the
+	// HTTP server is already serving (a cluster whose client could not be
+	// built is retried in the background — cluster_supervisor.go), so it is
+	// guarded by mu: read it through acquisitionRuntime and set it through
+	// setRuntime. It is nil until the client is built, in which case refresh
+	// below cannot produce a scan for this cluster yet.
 	//
 	// Since docs/08 Phase 4E, refresh below reads this runtime's
 	// ClusterState directly (via runAnalysisPass, acquisition_runtime.go)
@@ -182,9 +182,8 @@ type dashboardState struct {
 	// also clock-triggered — see NewCoordinator's clockInterval), driving
 	// every analyzer through the one analysis path (acquisition_runtime.go's
 	// runAnalysisPass) off acquisition's ClusterState instead of a direct
-	// Kubernetes call. Set once at startup alongside acquisition, before any
-	// concurrent reader could observe it, and never reassigned afterward —
-	// same no-lock convention as acquisition above.
+	// Kubernetes call. Set together with acquisition, under mu, and started
+	// at most once (coordinatorStarted, launchCoordinator).
 	coordinator *clusterstate.Coordinator
 
 	// costAnalyzer is this cluster's persistent Cost/pricing runtime (docs/08
@@ -219,6 +218,14 @@ type dashboardState struct {
 	// cadence scan_history/incident writes). Its zero value means "never
 	// persisted yet," so the first pass for a cluster always persists.
 	lastPersistedAt time.Time
+
+	// startedAt, initFailure, coordinatorStarted: cluster initialization
+	// can complete after the HTTP server is already serving, so these and
+	// acquisition/coordinator above are guarded by mu — see
+	// cluster_availability.go and cluster_supervisor.go.
+	startedAt          time.Time
+	initFailure        acquisition.Failure
+	coordinatorStarted bool
 }
 
 func (s *dashboardState) refresh(clusterList []string) error {
@@ -236,10 +243,11 @@ func (s *dashboardState) refresh(clusterList []string) error {
 	// for initial sync before the first call, so this only actually
 	// triggers for a cluster whose acquisition never started or is still
 	// recovering.
-	if s.acquisition == nil {
+	rt := s.acquisitionRuntime()
+	if rt == nil {
 		return fmt.Errorf("acquisition unavailable for %s", displayName(s.ctx))
 	}
-	snapshot := s.acquisition.ClusterState().Latest()
+	snapshot := rt.ClusterState().Latest()
 	if snapshot == nil || !snapshot.Trustworthy() {
 		return fmt.Errorf("cluster state not yet trustworthy for %s", displayName(s.ctx))
 	}

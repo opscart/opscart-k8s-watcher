@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ func (c *sharedAKSCredential) get() (clientconfig.TokenSource, error) {
 	if c.source == nil {
 		source, err := azureauth.New()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %v", clientconfig.ErrCredentialUnavailable, err)
 		}
 		c.source = source
 	}

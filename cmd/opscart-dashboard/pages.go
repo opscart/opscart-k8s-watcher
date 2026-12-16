@@ -138,7 +138,7 @@ func (srv *server) handleInfrastructurePage(w http.ResponseWriter, r *http.Reque
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -856,7 +856,7 @@ func (srv *server) handleNamespacesPage(w http.ResponseWriter, r *http.Request) 
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -1371,7 +1371,7 @@ func (srv *server) handleOptimizationsPage(w http.ResponseWriter, r *http.Reques
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -1731,7 +1731,7 @@ func (srv *server) handleSecurityPage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -2048,7 +2048,7 @@ func (srv *server) handleWastePage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), 500)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()

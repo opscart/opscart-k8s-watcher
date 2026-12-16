@@ -365,7 +365,7 @@ func (srv *server) handleWarRoomPage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()

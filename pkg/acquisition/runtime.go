@@ -80,10 +80,14 @@ type Runtime struct {
 
 	synced []cache.InformerSynced
 
+	// syncs holds each kind's closure that copies its informer cache into
+	// ClusterState. Populated during construction and read-only afterward.
+	syncs map[clusterstate.ResourceKind]func()
+
 	// healthMu guards degradedKinds — see health.go for the acquisition
 	// health model this supports.
 	healthMu      sync.Mutex
-	degradedKinds map[clusterstate.ResourceKind]struct{}
+	degradedKinds map[clusterstate.ResourceKind]Failure
 
 	cancel context.CancelFunc
 }
@@ -96,10 +100,14 @@ func NewRuntime(clusterID string, client kubernetes.Interface) *Runtime {
 	r := &Runtime{
 		clusterID:     clusterID,
 		state:         clusterstate.NewClusterState(clusterID),
-		factory:       informers.NewSharedInformerFactory(client, defaultResync),
-		eventFactory:  informers.NewFilteredSharedInformerFactory(client, defaultResync, "", tweakToPodWarningEvents),
-		degradedKinds: make(map[clusterstate.ResourceKind]struct{}),
+		degradedKinds: make(map[clusterstate.ResourceKind]Failure),
+		syncs:         make(map[clusterstate.ResourceKind]func()),
 	}
+	// Both factories read through the evidence client so a successful WATCH
+	// can mark a degraded kind recovered — see watch_evidence.go.
+	observed := watchEvidenceClient{Interface: client, seen: r.watchEstablished}
+	r.factory = informers.NewSharedInformerFactory(observed, defaultResync)
+	r.eventFactory = informers.NewFilteredSharedInformerFactory(observed, defaultResync, "", tweakToPodWarningEvents)
 	r.registerResourceInformers()
 	return r
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 
@@ -20,72 +21,119 @@ import (
 // startup indefinitely against an unreachable or very large cluster.
 const acquisitionSyncTimeout = 60 * time.Second
 
+// startClusters runs the docs/08 Phase 3/4A/5 startup sequence. Every
+// cluster's informer-backed acquisition runtime starts first; a cluster
+// whose client cannot be built is retried in the background when several
+// are configured.
+//
+// A single-cluster deployment keeps its fail-fast contract: wait for the
+// initial sync, then run the first analysis pass synchronously and fatally
+// (a cluster that cannot produce data at all is a startup failure, not a
+// silent empty dashboard), and only then start the Coordinator — see
+// startAnalysisCoordinators' doc comment.
+//
+// With several clusters, none is special: the caller serves at once and each
+// cluster appears (Connecting, then Reporting) as it syncs, so one
+// unreachable or misauthenticated cluster — including the first — can
+// neither stop the process nor delay the others. Each cluster's own
+// Coordinator produces its first analysis pass.
+func (srv *server) startClusters(ctx context.Context) error {
+	srv.startAcquisitionRuntimes(ctx)
+	if len(srv.clusterList) == 1 {
+		srv.waitForAcquisitionSync(ctx, srv.clusterList)
+
+		primary := srv.clusterList[0]
+		log.Printf("Scanning cluster %q ...", displayName(primary))
+		if err := srv.getState(primary).refresh(srv.clusterList); err != nil {
+			return fmt.Errorf("initial scan: %w", err)
+		}
+	} else {
+		log.Printf("Starting with %d clusters; each initializes independently", len(srv.clusterList))
+	}
+	srv.startAnalysisCoordinators(ctx)
+	return nil
+}
+
 // startAcquisitionRuntimes constructs and starts one informer-backed
 // acquisition runtime per configured cluster, and constructs (but does not
 // yet run) each cluster's Coordinator (docs/08 Phase 3/4A/5).
 //
-// Coordinators are deliberately not started here: main.go's startup
-// sequence calls this, then waitForAcquisitionSync, then runs the first
-// analysis pass for clusterList[0] synchronously (runDashboard), and only
-// then calls startAnalysisCoordinators. That ordering means the bootstrap
-// pass can never race a Coordinator goroutine computing the exact same
-// first analysis concurrently — see startAnalysisCoordinators' doc comment.
+// Coordinators are deliberately not started here — see
+// startAnalysisCoordinators for when they are.
+//
+// With more than one cluster, a cluster whose client cannot be built does
+// not block or fail startup: it is retried independently in the background
+// (cluster_supervisor.go) while the others proceed.
 func (srv *server) startAcquisitionRuntimes(ctx context.Context) {
 	for _, clusterCtx := range srv.clusterList {
-		srv.startAcquisition(ctx, clusterCtx)
+		if err := srv.startAcquisition(ctx, clusterCtx); err != nil && len(srv.clusterList) > 1 {
+			// A single-cluster deployment keeps its fail-fast startup:
+			// main.go exits when the only cluster cannot produce data. With
+			// several clusters one failure must not stop the others, so it
+			// is retried independently in the background.
+			srv.retryAcquisition(ctx, clusterCtx, err)
+		}
 	}
 }
 
-// startAcquisition creates and starts one cluster's acquisition runtime and
-// constructs its Coordinator (not started — see startAcquisitionRuntimes).
-// It is best-effort: a cluster whose Kubernetes client cannot be
-// constructed is logged and skipped, so one broken cluster's configuration
-// cannot block startup for the others. That cluster's refresh (scan.go) can
-// then never produce a scan (no ClusterSnapshot will ever exist for it) —
-// the same fate a permanently unreachable cluster already had before Phase
-// 4E, just detected earlier.
+// startAcquisition makes one attempt to create and start a cluster's
+// acquisition runtime and construct its Coordinator (not started — see
+// startAcquisitionRuntimes). Client construction is local and does no
+// network I/O, so this returns promptly. On failure the cluster is left
+// without a runtime, the sanitized failure category is recorded for the
+// availability view, and the error is returned for the caller to retry or
+// treat as fatal.
 //
 // Start already owns the sync lifecycle asynchronously (pkg/acquisition):
 // it marks RESYNCING, starts the informer factories, and updates
 // acquisition state itself once caches sync. This function does not poll
 // or wait for that outcome — see waitForAcquisitionSync.
-func (srv *server) startAcquisition(ctx context.Context, clusterCtx string) {
+func (srv *server) startAcquisition(ctx context.Context, clusterCtx string) error {
+	state := srv.getState(clusterCtx)
+	if state.acquisitionRuntime() != nil {
+		return nil // already running: never create a second informer set
+	}
+	state.markStarted(time.Now())
 	client, err := srv.kubeClientFor(clusterCtx, nil)
 	if err != nil {
-		log.Printf("[%s] acquisition: kubernetes client unavailable, skipping: %v", displayName(clusterCtx), err)
-		return
+		state.recordInitFailure(classifyClientError(err))
+		if len(srv.clusterList) <= 1 {
+			log.Printf("[%s] acquisition: kubernetes client unavailable, skipping: %v", displayName(clusterCtx), err)
+		}
+		return err
 	}
 
 	rt := acquisition.NewRuntime(clusterCtx, client)
 	rt.Start(ctx)
-	state := srv.getState(clusterCtx)
-	state.acquisition = rt
 	// docs/08 Phase 5: clockInterval (dashboardScanInterval) makes this
 	// Coordinator also fire runAnalysisPass on a wall-clock cadence, not
 	// only on ClusterState publications — required for rules that can
 	// change meaning purely from elapsed time on an otherwise-unchanged
 	// snapshot (Waste age gates, Cost pricing TTL; see analysis.go and
 	// each *_runtime.go buildX function's doc comment).
-	state.coordinator = clusterstate.NewCoordinator(rt.ClusterState(), func(snapshot *clusterstate.ClusterSnapshot) {
+	coordinator := clusterstate.NewCoordinator(rt.ClusterState(), func(snapshot *clusterstate.ClusterSnapshot) {
 		runAnalysisPass(state, snapshot, srv.clusterList)
 	}, dashboardScanInterval)
+	state.setRuntime(rt, coordinator)
 	log.Printf("[%s] acquisition runtime started", displayName(clusterCtx))
+	return nil
 }
 
-// startAnalysisCoordinators starts every configured cluster's Coordinator
+// startAnalysisCoordinators starts every initialized cluster's Coordinator
 // goroutine (docs/08 Phase 5) — the sole recurring analysis trigger source
 // from this point on, driving every analyzer through runAnalysisPass for
 // both event-coalesced and clock-triggered generations.
 //
-// Called by main.go only after clusterList[0]'s first *clusterScan has
-// already been produced by a synchronous bootstrap call (runDashboard,
-// main.go). Starting Coordinators any earlier would let a Coordinator
-// goroutine's own event-triggered pass (informer initial sync is itself a
-// burst of Add events) run concurrently with that bootstrap call for the
-// same cluster — harmless by construction (publishScan's generation guard
-// and state.mu make concurrent passes safe, never corrupt), but wasteful
-// and needlessly nondeterministic. This ordering avoids it entirely rather
-// than relying on that safety net.
+// Single-cluster startup calls it only after the primary cluster's first
+// *clusterScan has been produced by a synchronous bootstrap call
+// (runDashboard, main.go). Starting a Coordinator any earlier would let its
+// own event-triggered pass (informer initial sync is itself a burst of Add
+// events) run concurrently with that bootstrap call for the same cluster —
+// harmless by construction (publishScan's generation guard and state.mu
+// make concurrent passes safe, never corrupt), but wasteful and needlessly
+// nondeterministic. Multi-cluster startup has no bootstrap pass, so it
+// calls this immediately; clusters that initialize later start their own
+// Coordinator through launchCoordinator, which starts each exactly once.
 //
 // Each Coordinator's Run is tracked by srv.backgroundWG so shutdown
 // (runDashboard, main.go) waits for any in-flight analysis/persistence
@@ -93,15 +141,7 @@ func (srv *server) startAcquisition(ctx context.Context, clusterCtx string) {
 // write — before the store is closed.
 func (srv *server) startAnalysisCoordinators(ctx context.Context) {
 	for _, clusterCtx := range srv.clusterList {
-		state := srv.getState(clusterCtx)
-		if state.coordinator == nil {
-			continue // this cluster's acquisition never started — see startAcquisition
-		}
-		srv.backgroundWG.Add(1)
-		go func(coordinator *clusterstate.Coordinator) {
-			defer srv.backgroundWG.Done()
-			coordinator.Run(ctx)
-		}(state.coordinator)
+		srv.launchCoordinator(ctx, srv.getState(clusterCtx))
 	}
 }
 
@@ -123,12 +163,12 @@ func (srv *server) startAnalysisCoordinators(ctx context.Context) {
 // itself already documents for the rest of the cluster list.
 func (srv *server) waitForAcquisitionSync(ctx context.Context, clusterList []string) {
 	for _, clusterCtx := range clusterList {
-		state := srv.getState(clusterCtx)
-		if state.acquisition == nil {
+		rt := srv.getState(clusterCtx).acquisitionRuntime()
+		if rt == nil {
 			continue
 		}
 		syncCtx, cancel := context.WithTimeout(ctx, acquisitionSyncTimeout)
-		synced := state.acquisition.WaitForSync(syncCtx)
+		synced := rt.WaitForSync(syncCtx)
 		cancel()
 		if !synced {
 			log.Printf("[%s] acquisition: initial sync did not complete within %s, continuing in background", displayName(clusterCtx), acquisitionSyncTimeout)

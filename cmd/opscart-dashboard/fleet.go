@@ -15,9 +15,12 @@ import (
 
 type fleetRow struct {
 	Name, Href, Status, LastScan string
-	Critical, High               int
-	Reporting                    bool
-	History                      [24]*int
+	// Reason is a sanitized availability category shown for clusters that
+	// are not reporting; it never carries a raw error.
+	Reason         string
+	Critical, High int
+	Reporting      bool
+	History        [24]*int
 }
 
 type workloadMatch struct{ Label, Href, Cluster string }
@@ -63,7 +66,7 @@ func (srv *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		if scan != nil && at.IsZero() && scan.report != nil {
 			at = scan.report.Timestamp
 		}
-		row := fleetSummary(ctx, scan, at, now)
+		row := withAvailability(fleetSummary(ctx, scan, at, now), state.availability(now), now)
 		if at.After(latest) {
 			latest = at
 		}
@@ -86,6 +89,11 @@ func (srv *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		}
 		page.Rows = append(page.Rows, row)
 	}
+	for _, extra := range []string{availConnecting, availUnavailable} {
+		if page.Counts[extra] > 0 {
+			page.Statuses = append(page.Statuses, extra)
+		}
+	}
 	if !latest.IsZero() {
 		page.Updated = latest.UTC().Format("15:04:05 UTC")
 	}
@@ -99,6 +107,23 @@ func (srv *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 	w.Write(buf.Bytes())
 }
 
+// withAvailability makes availability authoritative over severity: only a
+// Reporting cluster carries incident counts and a Critical/Warning/Healthy
+// status. Every other cluster shows its availability instead, so a cluster
+// OpsCart cannot observe never reads as healthy or as having zero findings.
+func withAvailability(row fleetRow, av clusterAvailability, now time.Time) fleetRow {
+	if av.State == availReporting {
+		return row
+	}
+	row.Reporting, row.Status, row.Reason = false, av.State, av.Reason
+	row.Critical, row.High = 0, 0
+	row.LastScan = "—"
+	if !av.LastScan.IsZero() {
+		row.LastScan = fmt.Sprintf("%s ago", max(now.Sub(av.LastScan).Round(time.Second), 0))
+	}
+	return row
+}
+
 func fleetSummary(ctx string, scan *clusterScan, at, now time.Time) fleetRow {
 	row := fleetRow{Name: displayName(ctx), Href: "/?cluster=" + url.QueryEscape(ctx), Status: "Stale", LastScan: "—"}
 	if scan == nil || at.IsZero() {
@@ -106,7 +131,7 @@ func fleetSummary(ctx string, scan *clusterScan, at, now time.Time) fleetRow {
 	}
 	age := now.Sub(at)
 	row.LastScan = fmt.Sprintf("%s ago", max(age.Round(time.Second), 0))
-	if age > 3*dashboardScanInterval {
+	if age > staleAfter {
 		return row
 	}
 	row.Reporting = true

@@ -100,3 +100,33 @@ For mixed configurations, `kubeconfig.existingSecret` can still provide
 credentials for entries with `auth.type: kubeconfig`. Store only configuration
 and public CA certificates in the ConfigMap. Restart the dashboard after
 changing cluster entries or a CA because it loads these at startup.
+
+## Cluster availability and failure isolation
+
+With more than one cluster configured, no cluster is special at startup. The
+dashboard begins serving immediately and each cluster initializes on its own:
+an unreachable or misauthenticated cluster, including the first one listed,
+never stops the process or delays the others. A cluster whose client cannot be
+built (for example while a workload identity token is not yet available) is
+retried in the background with bounded, jittered exponential backoff and joins
+automatically once it succeeds. A single-cluster deployment keeps its
+fail-fast startup.
+
+Fleet Overview and each cluster page report availability separately from
+incident severity:
+
+| State | Meaning |
+|---|---|
+| Connecting | Initializing; no scan completed yet. |
+| Reporting | A recent scan is available; severity (Critical, Warning, Healthy) applies. |
+| Stale | Earlier data exists but the cluster is not currently reporting. Pages show a notice with the last successful scan time; API responses add `X-OpsCart-Data-Status: stale`. |
+| Unavailable | No scan has succeeded and the cause is known or synchronization did not complete. |
+
+Only Reporting clusters show incident counts. Reasons are limited to sanitized
+categories: Credential unavailable, Authentication failed, Permission denied,
+Cluster unreachable, Client configuration error, and Synchronization
+incomplete. Raw errors, endpoints and tokens are never displayed; detail
+remains in the dashboard log. A cluster recovers automatically after a
+transient connectivity, authentication or authorization failure, with no
+restart. Incidents are never resolved from evidence gathered while a cluster is
+degraded.

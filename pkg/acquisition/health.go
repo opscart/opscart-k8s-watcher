@@ -26,38 +26,67 @@ import (
 // wait.BackoffUntil in Reflector.Run — nothing here waits, retries, or
 // re-lists.
 func (r *Runtime) watchErrorHandler(kind clusterstate.ResourceKind) cache.WatchErrorHandler {
-	return func(_ *cache.Reflector, _ error) {
-		r.markDegraded(kind)
+	return func(_ *cache.Reflector, err error) {
+		r.markFailure(kind, ClassifyFailure(err))
 	}
 }
 
 // markDegraded records that kind's most recent LIST attempt failed and
 // recomputes the cluster's aggregate acquisition state. Unlike a resource
-// update, a health transition is significant on its own — recomputeHealth
-// publishes immediately when it actually changes the aggregate state,
-// rather than waiting for the next resource event.
+// update, a health transition is significant on its own — it publishes
+// immediately when it actually changes the aggregate state, rather than
+// waiting for the next resource event.
 func (r *Runtime) markDegraded(kind clusterstate.ResourceKind) {
-	r.healthMu.Lock()
-	r.degradedKinds[kind] = struct{}{}
-	r.healthMu.Unlock()
-	r.recomputeHealth()
+	r.markFailure(kind, FailureUnknown)
 }
 
-// markRecovered records direct, positive evidence that kind's informer
-// just delivered data successfully — its LIST/WATCH is working. It runs on
-// every successful sync (see syncResource), not only ones following a
-// known failure: clearing an absent key is a harmless no-op, and tying
-// recovery to the same single path keeps the model simple. syncResource
-// always publishes the resulting generation itself regardless, so this
-// call's own recomputeHealth-triggered publish (if the health transition
-// happened to be the one that flips the aggregate state) is at most
-// redundant here, never load-bearing — see WaitForSync for the path where
-// it is.
+// markFailure is markDegraded with the sanitized failure category.
+func (r *Runtime) markFailure(kind clusterstate.ResourceKind, failure Failure) {
+	r.healthMu.Lock()
+	r.degradedKinds[kind] = failure
+	changed := r.recomputeLocked()
+	r.healthMu.Unlock()
+	if changed {
+		r.state.Publish()
+	}
+}
+
+// markRecovered clears kind's degraded mark and recomputes aggregate state.
+// Callers must hold positive evidence of recovery: see watchEstablished.
 func (r *Runtime) markRecovered(kind clusterstate.ResourceKind) {
 	r.healthMu.Lock()
 	delete(r.degradedKinds, kind)
+	changed := r.recomputeLocked()
 	r.healthMu.Unlock()
-	r.recomputeHealth()
+	if changed {
+		r.state.Publish()
+	}
+}
+
+// watchEstablished is called when the API server accepted a WATCH for kind
+// (see watch_evidence.go). client-go LISTs, applies the result to the
+// informer store and only then WATCHes, so this is positive evidence that
+// kind's latest LIST succeeded — even when it returned nothing new, which
+// delivers no event-handler callback.
+//
+// For a degraded kind it first copies the informer cache into ClusterState,
+// so recovered data is in place before trustworthy state is published, and
+// only then clears the mark. Relist deltas the informer has not finished
+// applying publish through the normal handlers afterward; until then the
+// snapshot holds the pre-failure cache, which can only delay a resolution,
+// never cause one. A kind that is not degraded is left alone, so routine
+// watch renewals cost one map lookup.
+func (r *Runtime) watchEstablished(kind clusterstate.ResourceKind) {
+	r.healthMu.Lock()
+	_, degraded := r.degradedKinds[kind]
+	r.healthMu.Unlock()
+	if !degraded {
+		return
+	}
+	if sync := r.syncs[kind]; sync != nil {
+		sync()
+	}
+	r.markRecovered(kind)
 }
 
 // allSynced reports whether every required informer has completed its
@@ -99,21 +128,26 @@ func (r *Runtime) allSynced() bool {
 // so a call that leaves the state unchanged (e.g. a second markDegraded
 // for an already-degraded kind) correctly produces no publish.
 func (r *Runtime) recomputeHealth() {
-	var changed bool
-	switch {
-	case !r.allSynced():
-		changed = r.state.SetAcquisitionState(clusterstate.AcquisitionResyncing)
-	default:
-		r.healthMu.Lock()
-		degraded := len(r.degradedKinds) > 0
-		r.healthMu.Unlock()
-		if degraded {
-			changed = r.state.SetAcquisitionState(clusterstate.AcquisitionDegraded)
-		} else {
-			changed = r.state.SetAcquisitionState(clusterstate.AcquisitionHealthy)
-		}
-	}
+	r.healthMu.Lock()
+	changed := r.recomputeLocked()
+	r.healthMu.Unlock()
 	if changed {
 		r.state.Publish()
+	}
+}
+
+// recomputeLocked derives and records the aggregate state. healthMu must be
+// held: reading degradedKinds and writing the state in one critical section
+// means a concurrent markDegraded/markRecovered pair can never leave a stale
+// aggregate behind. It reports whether the state changed; the caller
+// publishes after releasing the lock.
+func (r *Runtime) recomputeLocked() bool {
+	switch {
+	case !r.allSynced():
+		return r.state.SetAcquisitionState(clusterstate.AcquisitionResyncing)
+	case len(r.degradedKinds) > 0:
+		return r.state.SetAcquisitionState(clusterstate.AcquisitionDegraded)
+	default:
+		return r.state.SetAcquisitionState(clusterstate.AcquisitionHealthy)
 	}
 }

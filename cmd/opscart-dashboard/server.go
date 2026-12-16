@@ -95,6 +95,7 @@ type server struct {
 	incidentEvidenceEnabled bool
 	logsEnabled             bool
 	kubeClientFor           kubeClientFactory
+	clientRetry             clientRetry
 	podLogReader            podLogReaderFunc
 	investigationMu         sync.RWMutex
 	latestInvestigation     investigationObservation
@@ -251,7 +252,7 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if len(srv.clusterList) > 1 && !r.URL.Query().Has("cluster") {
+	if srv.isFleetRequest(r) {
 		srv.handleFleet(w, r)
 		return
 	}
@@ -264,7 +265,7 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -343,7 +344,7 @@ func (srv *server) newMux() http.Handler {
 	// route is served through the authenticated sub-mux.
 	top := http.NewServeMux()
 	top.HandleFunc("/healthz", srv.handleHealth)
-	top.Handle("/", basicAuthMiddleware(srv.auth, srv.requireConfiguredCluster(mux)))
+	top.Handle("/", basicAuthMiddleware(srv.auth, srv.requireConfiguredCluster(srv.withStaleNotice(mux))))
 	return top
 }
 
@@ -380,7 +381,7 @@ func (srv *server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	if page == "" {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, "scan failed: "+err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()
@@ -460,7 +461,7 @@ func (srv *server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	ctx := srv.activeCtx(r)
 	state := srv.getState(ctx)
 	if err := state.refresh(srv.clusterList); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		srv.writeUnavailable(w, r, ctx)
 		return
 	}
 	state.mu.RLock()
@@ -483,7 +484,7 @@ func (srv *server) handleReportJSON(w http.ResponseWriter, r *http.Request) {
 
 	if scan == nil {
 		if err := state.refresh(srv.clusterList); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			srv.writeUnavailable(w, r, ctx)
 			return
 		}
 		state.mu.RLock()

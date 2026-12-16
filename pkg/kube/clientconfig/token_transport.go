@@ -1,12 +1,22 @@
 package clientconfig
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
+
+// tokenTimeout bounds one credential acquisition. Identity SDKs bound dialing
+// and TLS handshakes but not a token endpoint that accepts the connection and
+// never answers, which would otherwise stall the request — and an informer
+// relist behind it — with no error to report. A shorter caller deadline or a
+// cancellation still takes effect first, because the bound is derived from
+// the request's own context.
+const tokenTimeout = 30 * time.Second
 
 var (
 	// ErrInsecureEndpoint is returned for any non-HTTPS endpoint or request.
@@ -53,13 +63,14 @@ func newTokenTransport(base http.RoundTripper, origin string, source TokenSource
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return &tokenTransport{base: base, origin: origin, source: source}
+	return &tokenTransport{base: base, origin: origin, source: source, timeout: tokenTimeout}
 }
 
 type tokenTransport struct {
-	base   http.RoundTripper
-	origin string
-	source TokenSource
+	base    http.RoundTripper
+	origin  string
+	source  TokenSource
+	timeout time.Duration
 }
 
 func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -71,7 +82,9 @@ func (t *tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	ctx := req.Context()
-	token, err := t.source.Token(ctx)
+	tokenCtx, cancel := context.WithTimeout(ctx, t.timeout)
+	token, err := t.source.Token(tokenCtx)
+	cancel()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, failRequest(req, ctxErr)

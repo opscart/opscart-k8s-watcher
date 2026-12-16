@@ -1,0 +1,334 @@
+package acquisition
+
+import (
+	"context"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/kubernetes"
+	appsv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
+	autoscalingv2 "k8s.io/client-go/kubernetes/typed/autoscaling/v2"
+	batchv1 "k8s.io/client-go/kubernetes/typed/batch/v1"
+	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
+	discoveryv1 "k8s.io/client-go/kubernetes/typed/discovery/v1"
+	networkingv1 "k8s.io/client-go/kubernetes/typed/networking/v1"
+)
+
+// This file gives the acquisition runtime positive evidence that a resource
+// kind's informer has recovered from a failed LIST.
+//
+// client-go's reflector always LISTs, applies the result to the informer's
+// store, and only then issues WATCH. A WATCH request that the API server
+// accepts for a kind is therefore proof that kind's most recent LIST
+// succeeded and was applied — including when that LIST returned an empty or
+// unchanged set. Neither of those produces an event-handler callback (the
+// informer treats an unchanged relist as a resync notification, which this
+// runtime deliberately does not request), so event handlers alone cannot
+// observe recovery.
+//
+// The informer factories are built on watchEvidenceClient, which forwards
+// every call to the real client unchanged and only reports a successful
+// WATCH per kind. It performs no Kubernetes calls of its own and does not
+// create resource events.
+
+// watchEvidenceClient wraps client's typed accessors for the six API groups
+// this package watches. All other methods are inherited unchanged.
+type watchEvidenceClient struct {
+	kubernetes.Interface
+	seen func(clusterstate.ResourceKind)
+}
+
+func (c watchEvidenceClient) CoreV1() corev1.CoreV1Interface {
+	return coreEvidence{c.Interface.CoreV1(), c.seen}
+}
+func (c watchEvidenceClient) AppsV1() appsv1.AppsV1Interface {
+	return appsEvidence{c.Interface.AppsV1(), c.seen}
+}
+func (c watchEvidenceClient) NetworkingV1() networkingv1.NetworkingV1Interface {
+	return networkingEvidence{c.Interface.NetworkingV1(), c.seen}
+}
+func (c watchEvidenceClient) BatchV1() batchv1.BatchV1Interface {
+	return batchEvidence{c.Interface.BatchV1(), c.seen}
+}
+func (c watchEvidenceClient) AutoscalingV2() autoscalingv2.AutoscalingV2Interface {
+	return autoscalingEvidence{c.Interface.AutoscalingV2(), c.seen}
+}
+func (c watchEvidenceClient) DiscoveryV1() discoveryv1.DiscoveryV1Interface {
+	return discoveryEvidence{c.Interface.DiscoveryV1(), c.seen}
+}
+
+// evidence reports a successful WATCH for one kind.
+type evidence struct {
+	kind clusterstate.ResourceKind
+	seen func(clusterstate.ResourceKind)
+}
+
+func (e evidence) observe(err error) {
+	if err == nil {
+		e.seen(e.kind)
+	}
+}
+
+type coreEvidence struct {
+	corev1.CoreV1Interface
+	seen func(clusterstate.ResourceKind)
+}
+
+func (c coreEvidence) Nodes() corev1.NodeInterface {
+	return nodeEvidence{c.CoreV1Interface.Nodes(), evidence{clusterstate.ResourceNodes, c.seen}}
+}
+func (c coreEvidence) Pods(ns string) corev1.PodInterface {
+	return podEvidence{c.CoreV1Interface.Pods(ns), evidence{clusterstate.ResourcePods, c.seen}}
+}
+func (c coreEvidence) Namespaces() corev1.NamespaceInterface {
+	return namespaceEvidence{c.CoreV1Interface.Namespaces(), evidence{clusterstate.ResourceNamespaces, c.seen}}
+}
+func (c coreEvidence) PersistentVolumeClaims(ns string) corev1.PersistentVolumeClaimInterface {
+	return pvcEvidence{c.CoreV1Interface.PersistentVolumeClaims(ns), evidence{clusterstate.ResourcePersistentVolumeClaims, c.seen}}
+}
+func (c coreEvidence) PersistentVolumes() corev1.PersistentVolumeInterface {
+	return pvEvidence{c.CoreV1Interface.PersistentVolumes(), evidence{clusterstate.ResourcePersistentVolumes, c.seen}}
+}
+func (c coreEvidence) Services(ns string) corev1.ServiceInterface {
+	return serviceEvidence{c.CoreV1Interface.Services(ns), evidence{clusterstate.ResourceServices, c.seen}}
+}
+func (c coreEvidence) Events(ns string) corev1.EventInterface {
+	return eventEvidence{c.CoreV1Interface.Events(ns), evidence{clusterstate.ResourcePodWarningEvents, c.seen}}
+}
+
+type appsEvidence struct {
+	appsv1.AppsV1Interface
+	seen func(clusterstate.ResourceKind)
+}
+
+func (c appsEvidence) Deployments(ns string) appsv1.DeploymentInterface {
+	return deploymentEvidence{c.AppsV1Interface.Deployments(ns), evidence{clusterstate.ResourceDeployments, c.seen}}
+}
+func (c appsEvidence) StatefulSets(ns string) appsv1.StatefulSetInterface {
+	return statefulSetEvidence{c.AppsV1Interface.StatefulSets(ns), evidence{clusterstate.ResourceStatefulSets, c.seen}}
+}
+func (c appsEvidence) ReplicaSets(ns string) appsv1.ReplicaSetInterface {
+	return replicaSetEvidence{c.AppsV1Interface.ReplicaSets(ns), evidence{clusterstate.ResourceReplicaSets, c.seen}}
+}
+
+type networkingEvidence struct {
+	networkingv1.NetworkingV1Interface
+	seen func(clusterstate.ResourceKind)
+}
+
+func (c networkingEvidence) Ingresses(ns string) networkingv1.IngressInterface {
+	return ingressEvidence{c.NetworkingV1Interface.Ingresses(ns), evidence{clusterstate.ResourceIngresses, c.seen}}
+}
+func (c networkingEvidence) NetworkPolicies(ns string) networkingv1.NetworkPolicyInterface {
+	return networkPolicyEvidence{c.NetworkingV1Interface.NetworkPolicies(ns), evidence{clusterstate.ResourceNetworkPolicies, c.seen}}
+}
+
+type batchEvidence struct {
+	batchv1.BatchV1Interface
+	seen func(clusterstate.ResourceKind)
+}
+
+func (c batchEvidence) Jobs(ns string) batchv1.JobInterface {
+	return jobEvidence{c.BatchV1Interface.Jobs(ns), evidence{clusterstate.ResourceJobs, c.seen}}
+}
+func (c batchEvidence) CronJobs(ns string) batchv1.CronJobInterface {
+	return cronJobEvidence{c.BatchV1Interface.CronJobs(ns), evidence{clusterstate.ResourceCronJobs, c.seen}}
+}
+
+type autoscalingEvidence struct {
+	autoscalingv2.AutoscalingV2Interface
+	seen func(clusterstate.ResourceKind)
+}
+
+func (c autoscalingEvidence) HorizontalPodAutoscalers(ns string) autoscalingv2.HorizontalPodAutoscalerInterface {
+	return hpaEvidence{c.AutoscalingV2Interface.HorizontalPodAutoscalers(ns), evidence{clusterstate.ResourceHorizontalPodAutoscalers, c.seen}}
+}
+
+type discoveryEvidence struct {
+	discoveryv1.DiscoveryV1Interface
+	seen func(clusterstate.ResourceKind)
+}
+
+func (c discoveryEvidence) EndpointSlices(ns string) discoveryv1.EndpointSliceInterface {
+	return endpointSliceEvidence{c.DiscoveryV1Interface.EndpointSlices(ns), evidence{clusterstate.ResourceEndpointSlices, c.seen}}
+}
+
+// One Watch override per kind: the typed interfaces share no common
+// supertype, so each needs its own method. Each only reports success.
+
+type nodeEvidence struct {
+	corev1.NodeInterface
+	ev evidence
+}
+
+func (w nodeEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.NodeInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type podEvidence struct {
+	corev1.PodInterface
+	ev evidence
+}
+
+func (w podEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.PodInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type namespaceEvidence struct {
+	corev1.NamespaceInterface
+	ev evidence
+}
+
+func (w namespaceEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.NamespaceInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type pvcEvidence struct {
+	corev1.PersistentVolumeClaimInterface
+	ev evidence
+}
+
+func (w pvcEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.PersistentVolumeClaimInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type pvEvidence struct {
+	corev1.PersistentVolumeInterface
+	ev evidence
+}
+
+func (w pvEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.PersistentVolumeInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type serviceEvidence struct {
+	corev1.ServiceInterface
+	ev evidence
+}
+
+func (w serviceEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.ServiceInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type eventEvidence struct {
+	corev1.EventInterface
+	ev evidence
+}
+
+func (w eventEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.EventInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type deploymentEvidence struct {
+	appsv1.DeploymentInterface
+	ev evidence
+}
+
+func (w deploymentEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.DeploymentInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type statefulSetEvidence struct {
+	appsv1.StatefulSetInterface
+	ev evidence
+}
+
+func (w statefulSetEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.StatefulSetInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type replicaSetEvidence struct {
+	appsv1.ReplicaSetInterface
+	ev evidence
+}
+
+func (w replicaSetEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.ReplicaSetInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type ingressEvidence struct {
+	networkingv1.IngressInterface
+	ev evidence
+}
+
+func (w ingressEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.IngressInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type networkPolicyEvidence struct {
+	networkingv1.NetworkPolicyInterface
+	ev evidence
+}
+
+func (w networkPolicyEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.NetworkPolicyInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type jobEvidence struct {
+	batchv1.JobInterface
+	ev evidence
+}
+
+func (w jobEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.JobInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type cronJobEvidence struct {
+	batchv1.CronJobInterface
+	ev evidence
+}
+
+func (w cronJobEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.CronJobInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type hpaEvidence struct {
+	autoscalingv2.HorizontalPodAutoscalerInterface
+	ev evidence
+}
+
+func (w hpaEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.HorizontalPodAutoscalerInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type endpointSliceEvidence struct {
+	discoveryv1.EndpointSliceInterface
+	ev evidence
+}
+
+func (w endpointSliceEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.EndpointSliceInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
