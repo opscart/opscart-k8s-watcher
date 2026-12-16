@@ -54,6 +54,7 @@ type nodePodsPage struct {
 	Sidebar         template.HTML
 	Node            nodeRow
 	Fragment        bool
+	StaleNotice     template.HTML
 	Search          string
 	Pods            []podRow
 	Total, Matching int
@@ -73,7 +74,8 @@ func (srv *server) handleNodePods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := r.URL.Query()
-	page := nodePodsPage{Node: node, Fragment: v.Get("fragment") == "1", Search: strings.TrimSpace(v.Get("q")),
+	page := nodePodsPage{Node: node, Fragment: v.Get("fragment") == "1",
+		Search:   strings.TrimSpace(v.Get("q")),
 		Unlisted: !node.PodsListed, Total: node.Pods}
 	var matching []podRow
 	for _, p := range buildPodRows(node, make(findingsCache)) {
@@ -112,7 +114,13 @@ func (srv *server) handleNodePods(w http.ResponseWriter, r *http.Request) {
 		page.NextHref = link(page.Page+1, page.Search)
 	}
 	page.NodesHref = nodesQuery{Cluster: ctx, Tab: nodesTabNodes, Open: node.Name, OpenCluster: ctx}.Href()
-	if !page.Fragment {
+	if page.Fragment {
+		// A fragment has no <main>, so the stale middleware cannot place
+		// its notice; the fragment carries its own on every load.
+		if av := srv.getState(ctx).availability(time.Now()); av.State == availStale {
+			page.StaleNotice = template.HTML(staleNoticeHTML(av, time.Now()))
+		}
+	} else {
 		page.Sidebar = srv.nodesSidebar(nodesQuery{Cluster: ctx, Tab: nodesTabNodes}, displayName(ctx), 0)
 	}
 	renderNodeTemplate(w, nodePodsTmpl(), "node_pods.html", page)
@@ -140,7 +148,76 @@ type nodeIncidentsPage struct {
 	Node      nodeRow
 	Incidents []nodeIncident
 	Failed    bool
+	// Truncated is set when a bounded history read stopped at its limit, so
+	// older incidents may exist that this page did not examine.
+	Truncated bool
 	NodesHref string
+}
+
+// incidentScanLimit bounds the rows read per store query. It is a variable
+// only so tests can exercise truncation without thousands of fixtures.
+var incidentScanLimit = 1000
+
+// queryNodeIncidents reads only what can match this node instead of the
+// cluster's whole retained history: a text query on the node name for node
+// conditions, and one namespace-scoped query per namespace that currently has
+// a pod on the node. Both are newest-first and capped at incidentScanLimit
+// rows, and the result reports when a cap was hit.
+func queryNodeIncidents(db store.Store, node nodeRow, cluster string) ([]nodeIncident, bool, error) {
+	byNs := map[string]bool{}
+	if node.scan != nil {
+		for _, p := range node.scan.nodePods[node.Name] {
+			byNs[p.Namespace] = true
+		}
+	}
+	filters := []store.IncidentFilter{{Cluster: cluster, Text: node.Name}}
+	for ns := range byNs {
+		filters = append(filters, store.IncidentFilter{Cluster: cluster, Namespace: ns})
+	}
+	var rows []store.IncidentSummary
+	truncated := false
+	for _, f := range filters {
+		f.SortBy, f.SortDesc = "last_seen", true
+		items, cut, err := queryIncidentsBounded(db, f, incidentScanLimit)
+		if err != nil {
+			return nil, false, err
+		}
+		rows, truncated = append(rows, items...), truncated || cut
+	}
+	return nodeScopedIncidents(dedupeIncidents(rows), node, cluster), truncated, nil
+}
+
+// queryIncidentsBounded pages through one filter until limit rows are read.
+func queryIncidentsBounded(db store.Store, f store.IncidentFilter,
+	limit int) ([]store.IncidentSummary, bool, error) {
+	f.PerPage, f.Page = min(200, limit), 1
+	var all []store.IncidentSummary
+	for {
+		items, total, err := db.QueryIncidents(f)
+		if err != nil {
+			return nil, false, err
+		}
+		all = append(all, items...)
+		if len(all) >= total || len(items) == 0 {
+			return all, false, nil
+		}
+		if len(all) >= limit {
+			return all, true, nil
+		}
+		f.Page++
+	}
+}
+
+func dedupeIncidents(in []store.IncidentSummary) []store.IncidentSummary {
+	seen := make(map[string]bool, len(in))
+	out := in[:0:0]
+	for _, inc := range in {
+		if k := inc.Fingerprint; !seen[k] {
+			seen[k] = true
+			out = append(out, inc)
+		}
+	}
+	return out
 }
 
 // handleNodeIncidents lists incidents that are really associated with one
@@ -158,11 +235,10 @@ func (srv *server) handleNodeIncidents(w http.ResponseWriter, r *http.Request) {
 	page.Sidebar = srv.nodesSidebar(nodesQuery{Cluster: ctx, Tab: nodesTabNodes}, displayName(ctx), 0)
 	if srv.db == nil {
 		page.Failed = true
-	} else if all, err := queryAllIncidentSummaries(srv.db, store.IncidentFilter{Cluster: ctx,
-		SortBy: "last_seen", SortDesc: true}); err != nil {
+	} else if found, truncated, err := queryNodeIncidents(srv.db, node, ctx); err != nil {
 		page.Failed = true
 	} else {
-		page.Incidents = nodeScopedIncidents(all, node, ctx)
+		page.Incidents, page.Truncated = found, truncated
 	}
 	renderNodeTemplate(w, nodeIncidentsTmpl(), "node_incidents.html", page)
 }
@@ -197,7 +273,8 @@ func incidentNodeURL(inc store.IncidentSummary, cluster string) string {
 }
 
 func incidentPodURL(inc store.IncidentSummary, cluster string) string {
-	v := url.Values{"pod": {inc.Resource}, "ns": {inc.Namespace}, "type": {inc.IssueType}, "from": {"incidents"}}
+	v := url.Values{"pod": {inc.Resource}, "ns": {inc.Namespace}, "type": {inc.IssueType},
+		"from": {"incidents"}}
 	if cluster != "" {
 		v.Set("cluster", cluster)
 	}

@@ -25,7 +25,8 @@ func TestNodeWorkloadsPrioritizeFindingsAndKeepIdentity(t *testing.T) {
 		}
 		last = i
 	}
-	for _, want := range []string{"Showing 3 of 20 pods", "Deployment · token-service-5c6b-q2", "34,409", "17,414", "View pod"} {
+	for _, want := range []string{"Showing 3 of 20 pods", "Deployment · token-service-5c6b-q2",
+		"34,409", "17,414", "View pod"} {
 		if !strings.Contains(chunk, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -107,7 +108,8 @@ func TestNodePodsDrilldownSearchPaginationAndCluster(t *testing.T) {
 		t.Fatalf("fragment (%d): %.200s", code, body)
 	}
 	_, searched := fxGet(t, srv, "/infrastructure/node-pods?cluster=alpha&node=alpha-n02&q=token&fragment=1")
-	if !strings.Contains(searched, "token-service") || strings.Contains(searched, "checkout-api") || !strings.Contains(searched, "(of 20)") {
+	if !strings.Contains(searched, "token-service") || strings.Contains(searched,
+		"checkout-api") || !strings.Contains(searched, "(of 20)") {
 		t.Fatal("search must filter this node's pods")
 	}
 	_, page2 := fxGet(t, srv, "/infrastructure/node-pods?cluster=alpha&node=alpha-n01&page=2&fragment=1")
@@ -115,7 +117,8 @@ func TestNodePodsDrilldownSearchPaginationAndCluster(t *testing.T) {
 		t.Fatalf("pagination wrong: %s", page2)
 	}
 	_, full := fxGet(t, srv, "/infrastructure/node-pods?cluster=beta&node=shared-node")
-	if !strings.Contains(full, "<html") || !strings.Contains(full, "Pods on shared-node") || strings.Contains(full, "alpha-n02") {
+	if !strings.Contains(full, "<html") || !strings.Contains(full,
+		"Pods on shared-node") || strings.Contains(full, "alpha-n02") {
 		t.Fatal("no-JS page must be a complete page for exactly one cluster's node")
 	}
 }
@@ -130,7 +133,8 @@ func TestNodePodsDrilldownResolvesOnlyWithinNamedCluster(t *testing.T) {
 	}
 	_, a := fxGet(t, srv, "/infrastructure/node-pods?cluster=alpha&node=shared-node&fragment=1")
 	_, b := fxGet(t, srv, "/infrastructure/node-pods?cluster=beta&node=shared-node&fragment=1")
-	if strings.Contains(a, "shared-node-agent") || !strings.Contains(a, "No scheduled Running or Pending pods") {
+	if strings.Contains(a, "shared-node-agent") || !strings.Contains(a,
+		"No scheduled Running or Pending pods") {
 		t.Fatal("alpha's shared-node has no pods; beta's pods must not leak into it")
 	}
 	if !strings.Contains(b, "shared-node-agent-00") {
@@ -146,12 +150,17 @@ func TestNodeRelatedIncidentsAreScopedAndLabelled(t *testing.T) {
 	defer db.Close()
 	for cluster, data := range map[string][]store.IncidentData{
 		"alpha": {
-			{Fingerprint: "cluster/Node/alpha-n02/DiskPressure", Resource: "alpha-n02", IssueType: "DiskPressure", Severity: "high"},
-			{Fingerprint: "cluster/Node/alpha-n01/DiskPressure", Resource: "alpha-n01", IssueType: "DiskPressure", Severity: "high"},
-			{Fingerprint: "auth/Deployment/token-service/crash_loop", Namespace: "auth", Resource: "token-service-5c6b-q2", IssueType: "crash_loop", Severity: "critical"},
-			{Fingerprint: "auth/Deployment/other/crash_loop", Namespace: "auth", Resource: "elsewhere-pod", IssueType: "crash_loop", Severity: "critical"},
+			{Fingerprint: "cluster/Node/alpha-n02/DiskPressure", Resource: "alpha-n02",
+				IssueType: "DiskPressure", Severity: "high"},
+			{Fingerprint: "cluster/Node/alpha-n01/DiskPressure", Resource: "alpha-n01",
+				IssueType: "DiskPressure", Severity: "high"},
+			{Fingerprint: "auth/Deployment/token-service/crash_loop", Namespace: "auth",
+				Resource: "token-service-5c6b-q2", IssueType: "crash_loop", Severity: "critical"},
+			{Fingerprint: "auth/Deployment/other/crash_loop", Namespace: "auth",
+				Resource: "elsewhere-pod", IssueType: "crash_loop", Severity: "critical"},
 		},
-		"beta": {{Fingerprint: "cluster/Node/alpha-n02/DiskPressure", Resource: "alpha-n02", IssueType: "DiskPressure", Severity: "high"}},
+		"beta": {{Fingerprint: "cluster/Node/alpha-n02/DiskPressure", Resource: "alpha-n02",
+			IssueType: "DiskPressure", Severity: "high"}},
 	} {
 		if err := db.UpsertIncidents(cluster, "scan", data); err != nil {
 			t.Fatal(err)
@@ -185,7 +194,9 @@ func TestNodeRelatedIncidentsAreScopedAndLabelled(t *testing.T) {
 		t.Fatal("empty state missing")
 	}
 	srv.db = nil
-	if _, failed := fxGet(t, srv, "/infrastructure/node-incidents?cluster=alpha&node=alpha-n02"); !strings.Contains(failed, "Incident history is unavailable") {
+	if _, failed := fxGet(t, srv,
+		"/infrastructure/node-incidents?cluster=alpha&node=alpha-n02"); !strings.Contains(failed,
+		"Incident history is unavailable") {
 		t.Fatal("missing history must be explicit, not an empty list")
 	}
 }
@@ -201,9 +212,12 @@ func TestNodeActionLinkValuesAreURLEncoded(t *testing.T) {
 func TestNodeConditionRevealKeepsNodeHealthEvidenceAndRoute(t *testing.T) {
 	scan := fxAlpha()
 	scan.nodeHealth = []models.NodeConditionFinding{{NodeName: "alpha-n03", ConditionType: "MemoryPressure",
-		CorrelatedWorkloads: []models.CorrelatedWorkload{{Namespace: "a", Kind: "Deployment", Name: "x", PodCount: 3}}}}
-	_, body := fxGet(t, fxServer(map[string]*clusterScan{"alpha": scan}, "alpha"), "/infrastructure?open=alpha-n03")
-	for _, want := range []string{"KubeletHasInsufficientMemory", "memory is low", "Last transition: 2026-08-16 11:00:00 UTC",
+		CorrelatedWorkloads: []models.CorrelatedWorkload{{Namespace: "a", Kind: "Deployment",
+			Name: "x", PodCount: 3}}}}
+	_, body := fxGet(t, fxServer(map[string]*clusterScan{"alpha": scan}, "alpha"),
+		"/infrastructure?open=alpha-n03")
+	for _, want := range []string{"KubeletHasInsufficientMemory", "memory is low",
+		"Last transition: 2026-08-16 11:00:00 UTC",
 		"1 workload group · 3 pods currently placed", "not a claim of causation"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)

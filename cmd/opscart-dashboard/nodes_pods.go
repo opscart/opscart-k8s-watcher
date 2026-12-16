@@ -147,7 +147,8 @@ func newPodFinding(issue warRoomIssue, cluster string) podFinding {
 	if issue.Severity == "critical" {
 		tone = "bad"
 	}
-	return podFinding{Label: label, Tone: tone, Severity: issue.Severity, URL: warRoomIssueURL(issue, cluster)}
+	return podFinding{Label: label, Tone: tone, Severity: issue.Severity,
+		URL: warRoomIssueURL(issue, cluster)}
 }
 
 func readyText(p nodePod) string {

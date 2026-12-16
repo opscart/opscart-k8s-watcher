@@ -14,6 +14,7 @@
 <main class="main oc-ui nd">
   <header class="oc-head nd-head"><div><h1>Incidents for {{.Node.Name}}</h1><p class="nd-sub">{{.Node.ClusterLabel}} · <a href="{{.NodesHref}}">Back to Nodes</a></p></div></header>
   <p class="oc-panel nd-note" role="note">Shows node-condition incidents recorded for this node, and incidents from pods that are on this node in the latest scan. OpsCart does not record historical pod placement, so incidents from pods that have since moved to or from this node are not attributed here.</p>
+  {{if .Truncated}}<p class="oc-panel nd-note" role="note">Only the most recent retained incidents were examined for this node, so older matching incidents may not be listed.</p>{{end}}
   <div class="oc-panel nd-panel">
     {{if .Failed}}<p class="nd-empty-row">Incident history is unavailable, so related incidents cannot be listed.</p>
     {{else if .Incidents}}

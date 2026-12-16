@@ -25,8 +25,9 @@ type fxNodeOpt func(*corev1.Node)
 
 func fxNode(name string, opts ...fxNodeOpt) *corev1.Node {
 	n := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name, CreationTimestamp: metav1.NewTime(fixtureNow.Add(-111 * 24 * time.Hour)),
-			Labels: map[string]string{"kubernetes.io/arch": "amd64"}},
+		ObjectMeta: metav1.ObjectMeta{Name: name,
+			CreationTimestamp: metav1.NewTime(fixtureNow.Add(-111 * 24 * time.Hour)),
+			Labels:            map[string]string{"kubernetes.io/arch": "amd64"}},
 		Status: corev1.NodeStatus{
 			NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.35.1", OSImage: "Example Linux 24.04 LTS",
 				ContainerRuntimeVersion: "containerd://1.7.2"},
@@ -72,7 +73,8 @@ func fxPod(ns, name, node string, phase corev1.PodPhase, restarts int32, ready b
 }
 
 func fxInfo(name, pool, zone string, cpuReq, cpuAlloc, memReq, memAlloc float64) models.NodeInfo {
-	return models.NodeInfo{Name: name, NodePool: pool, Zone: zone, CPURequested: cpuReq, CPUCapacity: cpuAlloc,
+	return models.NodeInfo{Name: name, NodePool: pool, Zone: zone, CPURequested: cpuReq,
+		CPUCapacity:    cpuAlloc,
 		MemGBRequested: memReq, MemGBCapacity: memAlloc}
 }
 
@@ -92,7 +94,8 @@ func fxScan(nodes []*corev1.Node, infos []models.NodeInfo, pods []*corev1.Pod) *
 
 func (s *clusterScan) own(kind, name string, pods ...*corev1.Pod) {
 	for _, p := range pods {
-		s.PodWorkloads[p.Namespace+"/"+p.Name] = models.WorkloadRef{Kind: kind, Name: name, Namespace: p.Namespace}
+		s.PodWorkloads[p.Namespace+"/"+p.Name] = models.WorkloadRef{Kind: kind, Name: name,
+			Namespace: p.Namespace}
 	}
 }
 
@@ -106,7 +109,8 @@ func (s *clusterScan) zombie(p *corev1.Pod, status string) {
 func fxFillers(node string, n int) []*corev1.Pod {
 	var pods []*corev1.Pod
 	for i := 0; i < n; i++ {
-		pods = append(pods, fxPod("platform", fmt.Sprintf("%s-agent-%02d", node, i), node, corev1.PodRunning, 0, true))
+		pods = append(pods, fxPod("platform", fmt.Sprintf("%s-agent-%02d", node, i), node,
+			corev1.PodRunning, 0, true))
 	}
 	return pods
 }
@@ -120,7 +124,8 @@ func fxAlpha() *clusterScan {
 	inventory := fxPod("inventory", "inventory-api-6b8d-z3", "alpha-n02", corev1.PodRunning, 0, true)
 	pods := append(fxFillers("alpha-n01", 22), fxFillers("alpha-n03", 20)...)
 	pods = append(pods, fxFillers("alpha-n02", 17)...)
-	pods = append(pods, checkout, token, inventory, fxPod("jobs", "batch-1", "alpha-n02", corev1.PodSucceeded, 0, false),
+	pods = append(pods, checkout, token, inventory, fxPod("jobs", "batch-1", "alpha-n02",
+		corev1.PodSucceeded, 0, false),
 		fxPod("jobs", "pending-1", "", corev1.PodPending, 0, false))
 	scan := fxScan([]*corev1.Node{
 		fxNode("alpha-n01"),
@@ -128,7 +133,8 @@ func fxAlpha() *clusterScan {
 			n.Labels["topology.kubernetes.io/zone"] = "zone-a"
 			n.Labels["node-role.kubernetes.io/worker"] = ""
 		}),
-		fxNode("alpha-n03", fxCondition(corev1.NodeMemoryPressure, corev1.ConditionTrue, "KubeletHasInsufficientMemory", "memory is low")),
+		fxNode("alpha-n03", fxCondition(corev1.NodeMemoryPressure, corev1.ConditionTrue,
+			"KubeletHasInsufficientMemory", "memory is low")),
 		fxNode("shared-node"),
 	}, []models.NodeInfo{
 		fxInfo("alpha-n01", "default", "zone-a", 1.12, 4, 6.5, 16),
@@ -157,15 +163,22 @@ func fxServer(scans map[string]*clusterScan, order ...string) *server {
 	srv := &server{clusterList: order, states: map[string]*dashboardState{},
 		kubectlContexts: map[string]string{}}
 	for name, scan := range scans {
-		srv.states[name] = &dashboardState{ctx: name, scan: scan, observation: scanObservation{CompletedAt: time.Now()}}
+		srv.states[name] = &dashboardState{ctx: name, scan: scan,
+			observation: scanObservation{CompletedAt: time.Now()}}
 	}
 	return srv
 }
 
+func fxRecord(srv *server, target string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	srv.requireConfiguredCluster(srv.withStaleNotice(fxMux(srv))).ServeHTTP(w,
+		httptest.NewRequest("GET", target, nil))
+	return w
+}
+
 func fxGet(t *testing.T, srv *server, target string) (int, string) {
 	t.Helper()
-	w := httptest.NewRecorder()
-	srv.requireConfiguredCluster(srv.withStaleNotice(fxMux(srv))).ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+	w := fxRecord(srv, target)
 	return w.Code, w.Body.String()
 }
 

@@ -16,10 +16,12 @@ const (
 var (
 	nodeConditionFilters = []struct{ Value, Label string }{
 		{"ready", "Ready"}, {"notready", "Not ready"}, {"unknown", "Readiness unknown"},
-		{"pressure", "Under pressure"}, {"cordoned", "Scheduling disabled"},
+		{"pressure", "Under pressure"}, {"network", "Network unavailable"}, {"cordoned",
+			"Scheduling disabled"},
 	}
 	nodeSortKeys = map[string]bool{
-		"node": true, "cluster": true, "status": true, "cpu": true, "mem": true, "pods": true, "kubelet": true,
+		"node": true, "cluster": true, "status": true, "cpu": true, "mem": true, "pods": true,
+		"kubelet": true,
 	}
 )
 
@@ -153,6 +155,8 @@ func (q nodesQuery) matches(n nodeRow) bool {
 		return n.Status == q.Cond
 	case "pressure":
 		return n.UnderPressure()
+	case "network":
+		return n.NetworkDown
 	case "cordoned":
 		return n.Cordoned
 	}

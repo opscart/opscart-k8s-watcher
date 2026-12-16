@@ -16,7 +16,8 @@ func TestDescribeNodeCommandQuotesAndTargetsContext(t *testing.T) {
 	if cmd.Text != want || cmd.Placeholder || cmd.Note != "" {
 		t.Fatalf("got %q", cmd.Text)
 	}
-	if strings.Contains(cmd.Text, "delete") || strings.Contains(cmd.Text, "drain") || strings.Contains(cmd.Text, "cordon") {
+	if strings.Contains(cmd.Text, "delete") || strings.Contains(cmd.Text,
+		"drain") || strings.Contains(cmd.Text, "cordon") {
 		t.Fatal("command must be read-only")
 	}
 }
@@ -25,7 +26,8 @@ func TestDescribeNodeCommandUnmappedAliasIsPlaceholderNotDefaultContext(t *testi
 	srv := &server{kubectlContexts: map[string]string{}}
 	for _, cluster := range []string{"workload-id-cluster", ""} {
 		cmd := srv.describeNodeCommand(cluster, "n1")
-		if !cmd.Placeholder || !strings.Contains(cmd.Text, "--context "+kubectlContextPlaceholder) || cmd.Note == "" {
+		if !cmd.Placeholder || !strings.Contains(cmd.Text,
+			"--context "+kubectlContextPlaceholder) || cmd.Note == "" {
 			t.Fatalf("cluster %q: %+v", cluster, cmd)
 		}
 	}
@@ -49,7 +51,8 @@ func TestNodesPageRendersCommandWithClusterContextAndPlaceholderNote(t *testing.
 		t.Fatal("alpha node must target alpha's context")
 	}
 	_, body = fxGet(t, srv, "/infrastructure?scope=all&open=beta-n01&open_cluster=beta")
-	if !strings.Contains(body, "--context &lt;kubectl-context&gt;") || !strings.Contains(body, "is not mapped to a kubeconfig context") {
+	if !strings.Contains(body, "--context &lt;kubectl-context&gt;") || !strings.Contains(body,
+		"is not mapped to a kubeconfig context") {
 		t.Fatal("unmapped cluster must show the placeholder and limitation")
 	}
 }

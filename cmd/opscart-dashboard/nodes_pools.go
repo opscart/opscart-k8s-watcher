@@ -15,6 +15,8 @@ type poolRow struct {
 	Pods                        int
 	CPU, Mem                    resourceShare
 	Zones, Kubelet              string
+	VMSize, Capacity, Mode      string
+	Autoscaling                 string
 	NodesHref                   string
 }
 
@@ -23,17 +25,24 @@ func buildPoolRows(rows []nodeRow, q nodesQuery) []poolRow {
 	byKey := make(map[key]*poolRow)
 	zones := make(map[key]map[string]bool)
 	kubelets := make(map[key]map[string]bool)
+	attrs := make(map[key][3]map[string]bool)
+	members := make(map[key][]nodeRow)
 	var order []key
 	for _, n := range rows {
 		k := key{n.Cluster, n.Pool}
 		p := byKey[k]
 		if p == nil {
-			p = &poolRow{Cluster: n.Cluster, ClusterLabel: n.ClusterLabel, Name: n.Pool,
-				CPU: cpuShare(0, 0, false), Mem: memShare(0, 0, false)}
+			p = &poolRow{Cluster: n.Cluster, ClusterLabel: n.ClusterLabel, Name: n.Pool, CPU: n.CPU,
+				Mem: n.Mem}
 			byKey[k], zones[k], kubelets[k] = p, map[string]bool{}, map[string]bool{}
+			attrs[k] = [3]map[string]bool{{}, {}, {}}
 			order = append(order, k)
 		}
 		p.Nodes++
+		members[k] = append(members[k], n)
+		for i, v := range []string{n.VMSize, n.Capacity, n.PoolMode} {
+			attrs[k][i][v] = true
+		}
 		p.Pods += n.Pods
 		switch n.Status {
 		case nodeStatusReady:
@@ -46,7 +55,9 @@ func buildPoolRows(rows []nodeRow, q nodesQuery) []poolRow {
 		if n.UnderPressure() {
 			p.UnderPressure++
 		}
-		p.CPU, p.Mem = p.CPU.add(n.CPU), p.Mem.add(n.Mem)
+		if p.Nodes > 1 {
+			p.CPU, p.Mem = p.CPU.add(n.CPU), p.Mem.add(n.Mem)
+		}
 		if n.Zone != "Not reported" {
 			zones[k][n.Zone] = true
 		}
@@ -58,6 +69,8 @@ func buildPoolRows(rows []nodeRow, q nodesQuery) []poolRow {
 	for _, k := range order {
 		p := byKey[k]
 		p.Zones, p.Kubelet = joinSet(zones[k], "Not reported"), kubeletSummary(kubelets[k])
+		p.VMSize, p.Capacity = mixedSummary(attrs[k][0]), mixedSummary(attrs[k][1])
+		p.Mode, p.Autoscaling = mixedSummary(attrs[k][2]), poolAutoscaling(members[k], p.Name)
 		p.NodesHref = poolNodesQuery(q, *p).Href()
 		out = append(out, *p)
 	}
@@ -89,7 +102,11 @@ func joinSet(set map[string]bool, empty string) string {
 	return strings.Join(items, ", ")
 }
 
-func kubeletSummary(set map[string]bool) string {
+func kubeletSummary(set map[string]bool) string { return mixedSummary(set) }
+
+// mixedSummary names the single value a pool shares, or lists the values when
+// its nodes disagree.
+func mixedSummary(set map[string]bool) string {
 	switch len(set) {
 	case 0:
 		return "Not reported"

@@ -20,11 +20,13 @@ type resourceShare struct {
 }
 
 func cpuShare(requested, allocatable float64, known bool) resourceShare {
-	return resourceShare{Requested: requested, Allocatable: allocatable, RequestKnown: known, Unit: "cores", Kind: "CPU", decimals: 2}
+	return resourceShare{Requested: requested, Allocatable: allocatable, RequestKnown: known,
+		Unit: "cores", Kind: "CPU", decimals: 2}
 }
 
 func memShare(requested, allocatable float64, known bool) resourceShare {
-	return resourceShare{Requested: requested, Allocatable: allocatable, RequestKnown: known, Unit: "GiB", Kind: "Memory", decimals: 1}
+	return resourceShare{Requested: requested, Allocatable: allocatable, RequestKnown: known,
+		Unit: "GiB", Kind: "Memory", decimals: 1}
 }
 
 // Known reports whether a percentage can be computed. A missing or zero
@@ -91,13 +93,18 @@ func (s resourceShare) Label() string {
 	return label
 }
 
-// add accumulates only nodes that reported request evidence, so a node with
-// unknown requests never contributes allocatable to a ratio it cannot join.
+// add combines two shares of the same resource. A pool percentage needs
+// request and allocatable evidence from every member, so the sum stays known
+// only while all members are. One member missing either side makes the pool
+// unknown for this resource, with no partial numbers kept, instead of dividing
+// partial requests by partial capacity. Callers combine CPU and memory
+// independently, starting from the first member.
 func (s resourceShare) add(o resourceShare) resourceShare {
-	if o.RequestKnown {
-		s.Requested += o.Requested
-		s.Allocatable += o.Allocatable
-		s.RequestKnown = true
+	if !s.Known() || !o.Known() {
+		s.Requested, s.Allocatable, s.RequestKnown = 0, 0, false
+		return s
 	}
+	s.Requested += o.Requested
+	s.Allocatable += o.Allocatable
 	return s
 }

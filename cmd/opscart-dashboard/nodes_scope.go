@@ -1,10 +1,8 @@
 package main
 
 import (
-	"html"
 	"html/template"
 	"net/http"
-	"regexp"
 	"time"
 )
 
@@ -42,7 +40,8 @@ func (srv *server) reportingClusters(now time.Time) ([]clusterNodeView, []exclud
 			continue
 		}
 		excluded = append(excluded, excludedCluster{
-			Label: displayName(ctx), State: av.State, Reason: av.Reason, LastScan: lastScanText(av.LastScan, now),
+			Label: displayName(ctx), State: av.State, Reason: av.Reason,
+			LastScan: lastScanText(av.LastScan, now),
 		})
 	}
 	return reporting, excluded
@@ -57,12 +56,10 @@ func lastScanText(at, now time.Time) string {
 	return at.UTC().Format("2006-01-02 15:04:05 UTC") + " (" + humanAge(max(now.Sub(at), 0)) + " ago)"
 }
 
-var pickerAllLink = regexp.MustCompile(`<a class="picker-all" href="/fleet" ([^>]*)>`)
-
 // nodesSidebar renders the shared sidebar for the Nodes page. On this page
 // the picker's "All clusters" entry stays on Nodes (explicit scope=all)
-// instead of leading to Fleet, and cluster entries keep the active tab. Other
-// navigation is unchanged.
+// instead of leading to Fleet, and cluster entries keep the active tab but
+// drop any selected node. Other navigation is unchanged.
 func (srv *server) nodesSidebar(q nodesQuery, clusterName string, critical int) template.HTML {
 	ctx := q.Cluster
 	if q.AllScope {
@@ -70,23 +67,15 @@ func (srv *server) nodesSidebar(q nodesQuery, clusterName string, critical int) 
 		clusterName = "All clusters"
 	}
 	data := sidebarDataFor("infrastructure", ctx, clusterName, srv.clusterList, critical)
+	all := sidebarScope{AllHref: nodesQuery{AllScope: true, Tab: q.Tab}.Href(), AllCurrent: q.AllScope}
 	for i := range data.Clusters {
 		target := srv.clusterList[i]
 		data.Clusters[i].Href = nodesQuery{Cluster: target, Tab: q.Tab}.Href()
 		data.Clusters[i].IsActive = !q.AllScope && target == q.Cluster
+		data.Clusters[i].sidebarScope = all
 	}
 	data.InfraHref = nodesQuery{Cluster: q.Cluster, AllScope: q.AllScope, Tab: nodesTabNodes}.Href()
-	markup := renderSidebar(data)
-	if len(srv.clusterList) > 1 {
-		all := nodesQuery{AllScope: true, Tab: q.Tab}.Href()
-		current := ""
-		if q.AllScope {
-			current = `aria-current="true"`
-		}
-		link := `<a class="picker-all" href="` + html.EscapeString(all) + `" ` + current + `>`
-		markup = pickerAllLink.ReplaceAllLiteralString(markup, link)
-	}
-	return template.HTML(markup)
+	return template.HTML(renderSidebar(data))
 }
 
 // isAggregatedNodesRequest reports whether r is the all-clusters Nodes view.

@@ -597,6 +597,16 @@ type sidebarCluster struct {
 	Href     string
 	Label    string
 	IsActive bool
+	sidebarScope
+}
+
+// sidebarScope overrides the picker's "All clusters" destination for a page
+// that has its own aggregate view. Zero means the Fleet overview. It rides on
+// the cluster entries because every page struct that renders the shared
+// sidebar already supplies them; the template reads the first entry.
+type sidebarScope struct {
+	AllHref    string
+	AllCurrent bool
 }
 
 // calcIncidentScore returns 0-100 score. Lower = worse.

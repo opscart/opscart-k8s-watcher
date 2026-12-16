@@ -75,14 +75,15 @@
   <div class="oc-panel nd-panel">
     {{if .Pools}}
     <div class="nd-scroll"><table class="nd-pools" aria-label="Node pools">
-      <thead><tr><th scope="col">Pool</th>{{if .Q.AllScope}}<th scope="col">Cluster</th>{{end}}<th scope="col">Nodes</th><th scope="col">Status</th>
+      <thead><tr><th scope="col">Pool</th>{{if .Q.AllScope}}<th scope="col">Cluster</th>{{end}}<th scope="col">VM SKU</th><th scope="col">Nodes</th><th scope="col">Status</th>
         <th scope="col">CPU requests<small>Requests as a share of allocatable capacity</small></th>
         <th scope="col">Memory requests<small>Requests as a share of allocatable capacity</small></th>
         <th scope="col">Pods</th><th scope="col">Zones</th><th scope="col">Kubelet</th></tr></thead>
       <tbody>{{range .Pools}}
         <tr><td data-label="Pool"><a href="{{.NodesHref}}" aria-label="View nodes in pool {{.Name}}{{if $.Q.AllScope}} of cluster {{.ClusterLabel}}{{end}}">{{.Name}}</a></td>
           {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}
-          <td class="nd-num" data-label="Nodes">{{.Nodes}}</td>
+          <td data-label="VM SKU">{{.VMSize}}<small class="nd-sub">{{.Capacity}} · {{.Mode}} pool</small></td>
+          <td class="nd-num" data-label="Nodes">{{.Nodes}}<small class="nd-sub">Autoscaling: {{.Autoscaling}}</small></td>
           <td class="nd-pills" data-label="Status"><span class="nd-pill tone-good">{{.Ready}} ready</span>{{if .NotReady}}<span class="nd-pill tone-bad">{{.NotReady}} not ready</span>{{end}}{{if .Unknown}}<span class="nd-pill tone-warn">{{.Unknown}} unknown</span>{{end}}{{if .UnderPressure}}<span class="nd-pill tone-warn">{{.UnderPressure}} under pressure</span>{{end}}</td>
           <td data-label="CPU requests">{{template "nd-bar" .CPU}}</td><td data-label="Memory requests">{{template "nd-bar" .Mem}}</td>
           <td class="nd-num" data-label="Pods">{{.Pods}}</td><td data-label="Zones">{{.Zones}}</td><td data-label="Kubelet">{{.Kubelet}}</td></tr>
@@ -107,7 +108,7 @@
         <tr class="nd-row">
           <td data-label="Node"><button type="button" class="nd-toggle" aria-expanded="{{.Open}}" aria-controls="{{.ID}}"><span class="nd-name">{{.Name}}</span></button></td>
           {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}
-          <td class="nd-pills" data-label="Status"><span class="nd-pill tone-{{.StatusTone}}">{{template "nd-ico" .StatusTone}}{{.StatusLabel}}</span>{{if .Cordoned}}<span class="nd-pill tone-muted">Cordoned</span>{{end}}{{if .UnderPressure}}<span class="nd-pill tone-warn">Under pressure</span>{{end}}</td>
+          <td class="nd-pills" data-label="Status"><span class="nd-pill tone-{{.StatusTone}}">{{template "nd-ico" .StatusTone}}{{.StatusLabel}}</span>{{if .Cordoned}}<span class="nd-pill tone-muted">Cordoned</span>{{end}}{{if .UnderPressure}}<span class="nd-pill tone-warn">Under pressure</span>{{end}}{{if .NetworkDown}}<span class="nd-pill tone-warn">Network unavailable</span>{{end}}</td>
           <td data-label="CPU requests">{{template "nd-bar" .CPU}}</td>
           <td data-label="Memory requests">{{template "nd-bar" .Mem}}</td>
           <td class="nd-num" data-label="Pods">{{.Pods}}</td>
@@ -157,8 +158,7 @@
         <div><dt>CPU requests</dt><dd>{{.CPU.Exact}}{{if .CPU.Known}} ({{.CPU.PctText}}){{end}}</dd></div>
         <div><dt>Memory requests</dt><dd>{{.Mem.Exact}}{{if .Mem.Known}} ({{.Mem.PctText}}){{end}}</dd></div>
         <div><dt>Taints</dt><dd>{{if .Taints}}<ul class="nd-list">{{range .Taints}}<li>{{template "nd-bounded" .}}</li>{{end}}</ul>{{else}}None{{end}}</dd></div>
-        <div><dt>Labels</dt><dd>{{if .Labels}}<ul class="nd-list">{{range $i, $l := .Labels}}{{if lt $i 3}}<li>{{template "nd-bounded" $l}}</li>{{end}}{{end}}</ul>
-          {{if gt (len .Labels) 3}}<details class="nd-more"><summary>Show {{len .Labels}} labels<span class="nd-sr"> (all allowlisted labels)</span></summary><ul class="nd-list">{{range $i, $l := .Labels}}{{if ge $i 3}}<li>{{template "nd-bounded" $l}}</li>{{end}}{{end}}</ul></details>{{end}}{{else}}None reported{{end}}</dd></div>
+        <div><dt>Labels</dt><dd>{{if .Labels}}<details class="nd-more"><summary>Show {{len .Labels}} labels<span class="nd-sr"> (allowlisted node labels)</span></summary><ul class="nd-list">{{range .Labels}}<li>{{template "nd-bounded" .}}</li>{{end}}</ul></details>{{else}}None reported{{end}}</dd></div>
       </dl>
     </section>
     <section class="nd-card" aria-labelledby="{{.ID}}-cond">

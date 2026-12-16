@@ -19,7 +19,8 @@ func rowFor(t *testing.T, nodes ...*corev1.Node) nodeRow {
 }
 
 func TestNodeConditionsDistinguishTrueFalseUnknownAbsent(t *testing.T) {
-	node := fxNode("n", fxCondition(corev1.NodeDiskPressure, corev1.ConditionUnknown, "NodeStatusUnknown", "kubelet stopped posting"),
+	node := fxNode("n", fxCondition(corev1.NodeDiskPressure, corev1.ConditionUnknown,
+		"NodeStatusUnknown", "kubelet stopped posting"),
 		fxCondition(corev1.NodeMemoryPressure, corev1.ConditionTrue, "Low", "low memory"))
 	states := map[string]string{}
 	for _, c := range rowFor(t, node).Conditions {
@@ -43,7 +44,8 @@ func TestNodeReadinessIsSeparateFromSchedulingAndPressure(t *testing.T) {
 	if row.Status != nodeStatusReady || !row.Cordoned || !row.UnderPressure() || row.SchedulingLabel() == "Enabled" {
 		t.Fatalf("row = %+v", row)
 	}
-	notReady := rowFor(t, fxNode("n", fxCondition(corev1.NodeReady, corev1.ConditionFalse, "KubeletNotReady", "")))
+	notReady := rowFor(t, fxNode("n", fxCondition(corev1.NodeReady, corev1.ConditionFalse,
+		"KubeletNotReady", "")))
 	unknown := rowFor(t, fxNode("n", fxCondition(corev1.NodeReady, corev1.ConditionUnknown, "", "")))
 	absent := rowFor(t, fxNode("n", func(n *corev1.Node) { n.Status.Conditions = nil }))
 	if notReady.Status != nodeStatusNotReady || unknown.Status != nodeStatusUnknown || absent.Status != nodeStatusUnknown {
@@ -61,7 +63,8 @@ func TestNodeMissingEvidenceIsExplicit(t *testing.T) {
 		n.Labels = nil
 	})
 	row := rowFor(t, bare)
-	for name, got := range map[string]string{"kubelet": row.Kubelet, "runtime": row.Runtime, "os": row.OSImage.Short,
+	for name, got := range map[string]string{"kubelet": row.Kubelet, "runtime": row.Runtime,
+		"os":   row.OSImage.Short,
 		"zone": row.Zone} {
 		if got != "Not reported" {
 			t.Errorf("%s = %q, want Not reported", name, got)
@@ -83,7 +86,8 @@ func TestNodeLabelsAreAllowlisted(t *testing.T) {
 	for _, l := range rowFor(t, node).Labels {
 		joined += l.Full + ";"
 	}
-	if !strings.Contains(joined, "kubernetes.io/arch=arm64") || !strings.Contains(joined, "role=control-plane") {
+	if !strings.Contains(joined, "kubernetes.io/arch=arm64") || !strings.Contains(joined,
+		"role=control-plane") {
 		t.Fatalf("allowlisted labels missing: %s", joined)
 	}
 	if strings.Contains(joined, "team-secret") || strings.Contains(joined, "hunter2") {
@@ -94,9 +98,12 @@ func TestNodeLabelsAreAllowlisted(t *testing.T) {
 func TestNodeTaintsRuntimeAndLongValuesAreBounded(t *testing.T) {
 	long := strings.Repeat("x", 300)
 	node := fxNode("n", func(n *corev1.Node) {
-		n.Spec.Taints = []corev1.Taint{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}, {Key: long, Effect: corev1.TaintEffectNoExecute}}
+		n.Spec.Taints = []corev1.Taint{{Key: "dedicated", Value: "gpu",
+			Effect: corev1.TaintEffectNoSchedule}, {Key: long, Effect: corev1.TaintEffectNoExecute}}
 		n.Status.NodeInfo.OSImage = long
-		n.Status.Conditions = append(n.Status.Conditions, corev1.NodeCondition{Type: corev1.NodeNetworkUnavailable, Status: corev1.ConditionTrue, Message: long})
+		n.Status.Conditions = append(n.Status.Conditions,
+			corev1.NodeCondition{Type: corev1.NodeNetworkUnavailable, Status: corev1.ConditionTrue,
+				Message: long})
 	})
 	row := rowFor(t, node)
 	if row.Runtime != "containerd 1.7.2" {

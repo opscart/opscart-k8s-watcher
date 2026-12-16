@@ -78,13 +78,15 @@ func TestNodesAllScopeExcludesNonReportingClusters(t *testing.T) {
 	srv := fleetServer()
 	srv.clusterList = []string{"down", "alpha", "stale", "beta", "new"}
 	srv.states["down"] = &dashboardState{ctx: "down", initFailure: acquisition.FailureCredential}
-	srv.states["stale"] = &dashboardState{ctx: "stale", scan: fxBeta(), observation: scanObservation{CompletedAt: time.Now().Add(-time.Hour)}}
+	srv.states["stale"] = &dashboardState{ctx: "stale", scan: fxBeta(),
+		observation: scanObservation{CompletedAt: time.Now().Add(-time.Hour)}}
 	srv.states["new"] = &dashboardState{ctx: "new"}
 	code, body := fxGet(t, srv, "/infrastructure?scope=all")
 	if code != 200 {
 		t.Fatalf("status %d", code)
 	}
-	for _, want := range []string{"2 of 5 clusters reporting", "3 of 5 clusters not reporting", "Credential unavailable",
+	for _, want := range []string{"2 of 5 clusters reporting", "3 of 5 clusters not reporting",
+		"Credential unavailable",
 		`class="nd-state">Stale`, `class="nd-state">Connecting`, "No successful scan", `<strong>6</strong>Nodes`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
@@ -101,10 +103,12 @@ func TestNodesAllScopeExcludesNonReportingClusters(t *testing.T) {
 func TestNodesAllScopeWithNoReportingClusterIsExplicitlyUnavailable(t *testing.T) {
 	srv := &server{clusterList: []string{"a", "b"}, states: map[string]*dashboardState{
 		"a": {ctx: "a", initFailure: acquisition.FailurePermission},
-		"b": {ctx: "b", scan: fxBeta(), observation: scanObservation{CompletedAt: time.Now().Add(-time.Hour)}},
+		"b": {ctx: "b", scan: fxBeta(),
+			observation: scanObservation{CompletedAt: time.Now().Add(-time.Hour)}},
 	}}
 	code, body := fxGet(t, srv, "/infrastructure?scope=all")
-	if code != 503 || !strings.Contains(body, "Node inventory unavailable") || !strings.Contains(body, "0 of 2 clusters reporting") {
+	if code != 503 || !strings.Contains(body,
+		"Node inventory unavailable") || !strings.Contains(body, "0 of 2 clusters reporting") {
 		t.Fatalf("all-down must be explicit (status %d)", code)
 	}
 	if strings.Contains(body, "nd-tiles") || strings.Contains(body, "<table") {
@@ -119,7 +123,8 @@ func TestNodesSingleScopeUnaffectedByUnavailableFirstCluster(t *testing.T) {
 	srv := fleetServer()
 	srv.clusterList = []string{"down", "alpha"}
 	srv.states["down"] = &dashboardState{ctx: "down", initFailure: acquisition.FailureUnreachable}
-	if code, body := fxGet(t, srv, "/infrastructure?cluster=alpha"); code != 200 || !strings.Contains(body, "alpha-n01") {
+	if code, body := fxGet(t, srv,
+		"/infrastructure?cluster=alpha"); code != 200 || !strings.Contains(body, "alpha-n01") {
 		t.Fatalf("alpha must still render when the first configured cluster is down (%d)", code)
 	}
 	_, body := fxGet(t, srv, "/infrastructure?scope=all")

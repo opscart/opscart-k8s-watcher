@@ -1,5 +1,6 @@
 {{define "nd-pods"}}
 <section class="nd-allpods-body" aria-label="All pods on {{.Node.Name}}">
+  {{.StaleNotice}}
   <h3>All pods on {{.Node.Name}}</h3>
   {{if .Unlisted}}<p class="nd-note">Pod placement detail is unavailable for this scan ({{.Total}} pods reported).</p>{{else}}
   <form class="nd-podsearch" method="get" action="/infrastructure/node-pods" role="search">

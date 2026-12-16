@@ -18,7 +18,8 @@ func TestNodePodProjectionMatchesPodCountSemantics(t *testing.T) {
 	}
 	projection, counts := buildNodePods(pods), countPodsByNode(pods)
 	if len(projection["n1"]) != 2 || counts["n1"] != 2 {
-		t.Fatalf("projection %d, counts %d; both must include only scheduled Running/Pending", len(projection["n1"]), counts["n1"])
+		t.Fatalf("projection %d, counts %d; both must include only scheduled Running/Pending",
+			len(projection["n1"]), counts["n1"])
 	}
 	for node, list := range projection {
 		if len(list) != counts[node] {

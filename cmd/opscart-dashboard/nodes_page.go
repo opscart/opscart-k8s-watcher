@@ -74,13 +74,16 @@ func (srv *server) handleInfrastructurePage(w http.ResponseWriter, r *http.Reque
 	scan, at := state.scan, state.observation.CompletedAt
 	state.mu.RUnlock()
 	if scan == nil {
-		if err := state.refresh(srv.clusterList); err != nil {
-			srv.writeUnavailable(w, r, ctx)
-			return
-		}
+		// refresh returns nil without a scan when another scan is already
+		// in flight, so absence is rechecked rather than assumed.
+		err := state.refresh(srv.clusterList)
 		state.mu.RLock()
 		scan, at = state.scan, state.observation.CompletedAt
 		state.mu.RUnlock()
+		if err != nil || scan == nil {
+			srv.writeUnavailable(w, r, ctx)
+			return
+		}
 	}
 	if at.IsZero() && scan.report != nil {
 		at = scan.report.Timestamp
@@ -140,7 +143,8 @@ func (srv *server) buildNodesPage(q nodesQuery, views []clusterNodeView,
 		page.Colspan = 7
 		for _, v := range views {
 			page.ClusterScans = append(page.ClusterScans, excludedCluster{
-				Label: displayName(v.Cluster), State: availReporting, LastScan: lastScanText(v.ScannedAt, now)})
+				Label: displayName(v.Cluster), State: availReporting,
+				LastScan: lastScanText(v.ScannedAt, now)})
 		}
 	} else if len(views) == 1 && !views[0].ScannedAt.IsZero() {
 		page.LastScan = lastScanText(views[0].ScannedAt, now)

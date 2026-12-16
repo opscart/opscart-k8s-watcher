@@ -30,14 +30,22 @@ const (
 var nodeConditionTypes = []struct {
 	Type  corev1.NodeConditionType
 	Label string
-	// Pressure is true for conditions where "True" is the abnormal state.
-	Pressure bool
+	// Abnormal is true for conditions where "True" is the abnormal state.
+	Abnormal bool
 }{
 	{corev1.NodeReady, "Ready", false},
 	{corev1.NodeMemoryPressure, "Memory pressure", true},
 	{corev1.NodeDiskPressure, "Disk pressure", true},
 	{corev1.NodePIDPressure, "PID pressure", true},
 	{corev1.NodeNetworkUnavailable, "Network unavailable", true},
+}
+
+// resourcePressure lists the conditions that count as resource pressure.
+// NetworkUnavailable is a networking fault, tracked separately.
+var resourcePressure = map[corev1.NodeConditionType]bool{
+	corev1.NodeMemoryPressure: true,
+	corev1.NodeDiskPressure:   true,
+	corev1.NodePIDPressure:    true,
 }
 
 // nodeCondition is one condition as the node reports it.
@@ -53,10 +61,12 @@ type nodeCondition struct {
 type nodeRow struct {
 	Cluster, ClusterLabel, Name, Pool string
 	Zone, Kubelet, Age                string
+	VMSize, Capacity, PoolMode        string
 	Runtime                           string
 	OSImage                           boundedText
 	Status                            string
 	Pressure                          []string
+	NetworkDown                       bool
 	Cordoned                          bool
 	Conditions                        []nodeCondition
 	Taints                            []boundedText
@@ -104,6 +114,9 @@ func buildNodeRow(cluster string, scan *clusterScan, node *corev1.Node,
 		Cordoned: node.Spec.Unschedulable,
 		Taints:   formatTaints(node.Spec.Taints),
 		Labels:   allowedNodeLabels(node.Labels),
+		VMSize:   nodeVMSize(node.Labels),
+		Capacity: nodeCapacityClass(node.Labels),
+		PoolMode: nodePoolMode(node.Labels),
 	}
 	if !node.CreationTimestamp.IsZero() {
 		row.Age = humanNodeAge(now.Sub(node.CreationTimestamp.Time))
@@ -120,7 +133,7 @@ func buildNodeRow(cluster string, scan *clusterScan, node *corev1.Node,
 	row.CPU = cpuShare(info.CPURequested, info.CPUCapacity, hasInfo)
 	row.Mem = memShare(info.MemGBRequested, info.MemGBCapacity, hasInfo)
 	row.Conditions = buildNodeConditions(node)
-	row.Status, row.Pressure = classifyNode(row.Conditions)
+	row.Status, row.Pressure, row.NetworkDown = classifyNode(row.Conditions)
 	if scan.nodePods != nil {
 		row.Pods, row.PodsListed = len(scan.nodePods[node.Name]), true
 	} else {
@@ -146,7 +159,7 @@ func buildNodeConditions(node *corev1.Node) []nodeCondition {
 			if !c.LastTransitionTime.IsZero() {
 				cond.Transition = c.LastTransitionTime.UTC().Format("2006-01-02 15:04:05 UTC")
 			}
-			cond.Tone = conditionTone(cond.State, def.Pressure)
+			cond.Tone = conditionTone(cond.State, def.Abnormal)
 		}
 		out = append(out, cond)
 	}
@@ -176,9 +189,10 @@ func conditionTone(state string, pressure bool) string {
 }
 
 // classifyNode derives readiness from the Ready condition alone and returns
-// the pressure conditions that are affirmatively True. Readiness, pressure and
-// scheduling stay independent: a cordoned or pressured node can be Ready.
-func classifyNode(conds []nodeCondition) (status string, pressure []string) {
+// the resource-pressure conditions that are affirmatively True, plus whether
+// NetworkUnavailable is True. Readiness, pressure, network and scheduling stay
+// independent: a cordoned or pressured node can be Ready.
+func classifyNode(conds []nodeCondition) (status string, pressure []string, network bool) {
 	status = nodeStatusUnknown
 	for _, c := range conds {
 		switch {
@@ -189,11 +203,13 @@ func classifyNode(conds []nodeCondition) (status string, pressure []string) {
 			case condFalse:
 				status = nodeStatusNotReady
 			}
-		case c.State == condTrue:
+		case c.Type == string(corev1.NodeNetworkUnavailable):
+			network = c.State == condTrue
+		case c.State == condTrue && resourcePressure[corev1.NodeConditionType(c.Type)]:
 			pressure = append(pressure, c.Type)
 		}
 	}
-	return status, pressure
+	return status, pressure, network
 }
 
 func orNotReported(s string) string {

@@ -23,7 +23,8 @@ func manyNodes(n int) *clusterScan {
 }
 
 func TestNodesQueryParsingFallsBackToDefaults(t *testing.T) {
-	q := parseNodesQuery(url.Values{"tab": {"bogus"}, "cond": {"x"}, "sort": {"evil"}, "dir": {"sideways"}, "page": {"-3"}}, false, "c")
+	q := parseNodesQuery(url.Values{"tab": {"bogus"}, "cond": {"x"}, "sort": {"evil"},
+		"dir": {"sideways"}, "page": {"-3"}}, false, "c")
 	if q.Tab != nodesTabNodes || q.Cond != "" || q.Sort != "" || q.Dir != "asc" || q.Page != 1 {
 		t.Fatalf("q = %+v", q)
 	}
@@ -47,14 +48,16 @@ func TestNodesFilterBySearchPoolAndCondition(t *testing.T) {
 		count(nodesQuery{Cond: "ready"}) != 4 || count(nodesQuery{Cond: "notready"}) != 0 {
 		t.Fatal("pool/condition filters wrong")
 	}
-	if count(nodesQuery{Pool: "batch", Cond: "ready", Search: "n03"}) != 1 || count(nodesQuery{Pool: "batch", Search: "n01"}) != 0 {
+	if count(nodesQuery{Pool: "batch", Cond: "ready",
+		Search: "n03"}) != 1 || count(nodesQuery{Pool: "batch", Search: "n01"}) != 0 {
 		t.Fatal("filters must combine")
 	}
 }
 
 func TestNodesSortUnknownCapacityAlwaysLast(t *testing.T) {
 	scan := fxScan([]*corev1.Node{fxNode("a"), fxNode("b"), fxNode("c")}, []models.NodeInfo{
-		fxInfo("a", "p", "z", 1, 4, 1, 4), fxInfo("b", "p", "z", 3, 4, 1, 4), fxInfo("c", "p", "z", 1, 0, 1, 4)}, nil)
+		fxInfo("a", "p", "z", 1, 4, 1, 4), fxInfo("b", "p", "z", 3, 4, 1, 4), fxInfo("c", "p", "z",
+			1, 0, 1, 4)}, nil)
 	for _, dir := range []string{"asc", "desc"} {
 		rows := buildNodeRows("c", scan, fixtureNow)
 		nodesQuery{Sort: "cpu", Dir: dir}.sortRows(rows)
@@ -70,7 +73,8 @@ func TestNodesSortUnknownCapacityAlwaysLast(t *testing.T) {
 func TestNodesSortHrefTogglesAndResetsPage(t *testing.T) {
 	q := nodesQuery{Cluster: "c", Tab: nodesTabNodes, Page: 3, Open: "x", Dir: "asc"}
 	first := q.SortHref("pods")
-	if strings.Contains(first, "page=") || strings.Contains(first, "open=") || !strings.Contains(first, "sort=pods") {
+	if strings.Contains(first, "page=") || strings.Contains(first,
+		"open=") || !strings.Contains(first, "sort=pods") {
 		t.Fatalf("first = %s", first)
 	}
 	second := q.With(func(n *nodesQuery) { n.Sort = "pods" }).SortHref("pods")
@@ -89,7 +93,8 @@ func TestNodesPaginationAndOpenNodeLandsOnItsPage(t *testing.T) {
 	if len(page) != nodesPageSize || pager.Pages != 3 || pager.From != 1 || pager.To != 25 || pager.PrevHref != "" || pager.NextHref == "" {
 		t.Fatalf("pager = %+v", pager)
 	}
-	_, _, q2 := nodesQuery{Cluster: "c", OpenCluster: "c", Open: "node-52", Page: 1, Dir: "asc"}.paginate(rows)
+	_, _, q2 := nodesQuery{Cluster: "c", OpenCluster: "c", Open: "node-52", Page: 1,
+		Dir: "asc"}.paginate(rows)
 	if q2.Page != 3 {
 		t.Fatalf("deep link opened page %d, want 3", q2.Page)
 	}
@@ -116,7 +121,8 @@ func nodeGroups(body string) [][]string {
 func TestNodesDetailStaysPairedWithNodeAfterSortAndPaging(t *testing.T) {
 	srv := fxServer(map[string]*clusterScan{"alpha": fxAlpha(), "beta": fxBeta()}, "alpha", "beta")
 	for _, target := range []string{
-		"/infrastructure?scope=all&sort=pods&dir=desc", "/infrastructure?scope=all&sort=cpu", "/infrastructure?scope=all&sort=cluster&dir=desc",
+		"/infrastructure?scope=all&sort=pods&dir=desc", "/infrastructure?scope=all&sort=cpu",
+		"/infrastructure?scope=all&sort=cluster&dir=desc",
 	} {
 		_, body := fxGet(t, srv, target)
 		groups := nodeGroups(body)
@@ -129,7 +135,8 @@ func TestNodesDetailStaysPairedWithNodeAfterSortAndPaging(t *testing.T) {
 				t.Fatalf("%s: summary row does not belong to %s", target, node)
 			}
 			want := "node=" + url.QueryEscape(node) + "&amp;cluster=" + cluster
-			if !strings.Contains(inner, "cluster="+cluster) || !strings.Contains(inner, "node="+url.QueryEscape(node)) {
+			if !strings.Contains(inner, "cluster="+cluster) || !strings.Contains(inner,
+				"node="+url.QueryEscape(node)) {
 				t.Fatalf("%s: detail of %s/%s carries another node's links (%s)", target, cluster, node, want)
 			}
 		}
