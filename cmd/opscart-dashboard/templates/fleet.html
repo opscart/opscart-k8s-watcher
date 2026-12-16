@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fleet overview · OpsCart</title>{{template "base" .}}</head>
+<body><div class="layout">{{template "sidebar.html" .}}<main class="main fleet-main">
+<div class="fleet-heading"><div><h1>Fleet overview</h1><p>{{.Total}} clusters · {{.Reporting}} reporting · {{index .Counts "Stale"}} stale</p></div>
+<button type="button" id="favorites" aria-pressed="false">☆ Favorites</button></div>
+<div class="fleet-summary">{{range .Statuses}}<div data-status="{{.}}"><small>{{.}}</small><strong>{{index $.Counts .}}</strong></div>{{end}}
+<div class="fleet-strip" aria-hidden="true">{{range .Statuses}}{{if index $.Counts .}}<i data-status="{{.}}" style="flex-grow:{{index $.Counts .}}"></i>{{end}}{{end}}</div></div>
+<div class="fleet-tools"><h2>Clusters</h2><button id="all" aria-pressed="true">All {{.Total}}</button><button id="attention" aria-pressed="false">Needs attention</button>
+<select id="status" aria-label="Filter by status"><option value="">All statuses</option>{{range .Statuses}}<option>{{.}}</option>{{end}}</select></div>
+{{if .Query}}<p>Results for “{{.Query}}” · <a href="/fleet">Clear search</a></p>{{end}}
+<div class="fleet-table"><table><thead><tr><th>Cluster</th><th>Status</th><th>Critical</th><th>High</th><th title="Hourly peak snapshot findings, including all severities">Incident trend (24h)</th><th>Last scan</th></tr></thead><tbody>
+{{range .Rows}}<tr data-name="{{.Name}}" data-status="{{.Status}}"><td><button class="star" aria-label="Favorite {{.Name}}" aria-pressed="false">☆</button><a href="{{.Href}}">{{.Name}}</a></td><td><span class="fleet-badge">{{.Status}}</span></td><td>{{if .Reporting}}{{.Critical}}{{else}}—{{end}}</td><td>{{if .Reporting}}{{.High}}{{else}}—{{end}}</td><td><span class="spark" data-history="{{range .History}}{{if .}}{{.}}{{else}}-{{end}} {{end}}">—</span></td><td>{{.LastScan}}</td></tr>{{end}}
+</tbody></table></div><p id="fleet-empty" {{if .Rows}}hidden{{end}}>No matching clusters.</p>
+{{if .Query}}<h2>Workloads</h2>{{range .Matches}}<p><a href="{{.Href}}">{{.Label}}</a> · {{.Cluster}}</p>{{else}}<p>No matching workloads.</p>{{end}}{{if .More}}<p>Showing the first 100 matches. Refine your search to see more.</p>{{end}}{{end}}
+{{if .Updated}}<p class="fleet-updated">Latest scan {{.Updated}} · <a href="">Refresh</a></p>{{end}}
+</main></div></body></html>

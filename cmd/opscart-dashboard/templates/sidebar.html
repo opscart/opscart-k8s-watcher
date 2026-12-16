@@ -7,6 +7,8 @@
   </div>
 </div>
 
+{{if .Clusters}}<button class="nav-collapse" aria-label="Collapse navigation" aria-expanded="true">«</button>
+<a class="nav-item fleet-nav{{if eq .ActivePage "fleet"}} active{{end}}" aria-label="Fleet overview" href="/fleet"><span aria-hidden="true">▦</span> Fleet overview</a>{{end}}
 <div class="nav-section">
   <div class="nav-label">Operations</div>
   <a class="nav-item{{if eq .ActivePage "dashboard"}} active{{end}}" href="{{.DashHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span> Overview</a>
@@ -34,20 +36,16 @@
     <a class="nav-item{{if eq .ActivePage "settings"}} active{{end}}" href="{{.SettingsHref}}"><span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.1A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.1A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.4 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.1.36.3.7.6 1 .3.3.7.5 1.1.4h.1v4h-.1a1.7 1.7 0 0 0-1.7.6z"/></svg></span> Settings</a>
   </div>
 
-  <div class="nav-divider"></div>
-  <div class="cluster-selector">
-    <div class="cluster-selector-label">Current Cluster</div>
-    <div class="cluster-selector-value">{{.ClusterName}}</div>
-    {{if .Clusters}}
-    <div class="cluster-selector-label">Switch cluster</div>
-    <div class="cluster-list">
-      {{range .Clusters}}
-        {{if not .IsActive}}
-        <a class="cluster-list-item" href="{{.Href}}">{{.Label}}</a>
-        {{end}}
-      {{end}}
-    </div>
-    {{end}}
-  </div>
+  {{if not .Clusters}}<div class="cluster-selector"><div class="cluster-selector-label">Current cluster</div><div class="cluster-selector-value">{{.ClusterName}}</div></div>{{end}}
 </div>
 </aside>
+{{if .Clusters}}
+<header class="fleetbar">
+  <details class="fleet-picker"><summary>{{if eq .ActivePage "fleet"}}All clusters{{else}}{{.ClusterName}}{{end}}</summary>
+    <nav aria-label="Switch cluster"><a href="/fleet">All clusters</a>
+    {{range .Clusters}}<a href="{{.Href}}" {{if .IsActive}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>
+  </details>
+  <form action="/fleet" role="search"><input type="search" name="q" aria-label="Search clusters or workloads" placeholder="Search clusters or workloads"><kbd>Ctrl K</kbd></form>
+</header>
+<script src="/static/fleet.js" defer></script>
+{{end}}

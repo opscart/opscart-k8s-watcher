@@ -251,6 +251,10 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if len(srv.clusterList) > 1 && !r.URL.Query().Has("cluster") {
+		srv.handleFleet(w, r)
+		return
+	}
 	ctx := srv.activeCtx(r)
 	state := srv.getState(ctx)
 
@@ -308,6 +312,7 @@ func (srv *server) newMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", srv.handleOverviewPage)
 	mux.Handle("/static/", http.FileServer(http.FS(staticFS)))
+	mux.HandleFunc("/fleet", srv.handleFleet)
 	mux.HandleFunc("/refresh", srv.handleRefresh)
 	mux.HandleFunc("/api/report", srv.handleReportJSON)
 	mux.HandleFunc("/api/overview", srv.handleOverview)
@@ -771,9 +776,6 @@ func buildSidebar(activePage, activeCtx, clusterName string, clusterList []strin
 	if len(clusterList) > 1 {
 		for _, ctx := range clusterList {
 			label := displayName(ctx)
-			if len(label) > 22 {
-				label = label[:21] + "…"
-			}
 			clusters = append(clusters, sidebarCluster{
 				Href:     basePath + "?" + url.Values{"cluster": {ctx}}.Encode(),
 				Label:    label,
@@ -959,9 +961,6 @@ func convertToSidebarClusters(clusterList []string, activeCtx, basePath string) 
 	var out []sidebarCluster
 	for _, ctx := range clusterList {
 		label := displayName(ctx)
-		if len(label) > 22 {
-			label = label[:21] + "…"
-		}
 		out = append(out, sidebarCluster{
 			Href:     basePath + "?" + url.Values{"cluster": {ctx}}.Encode(),
 			Label:    label,
@@ -1145,9 +1144,6 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 	if len(clusterList) > 1 {
 		for _, ctx := range clusterList {
 			label := displayName(ctx)
-			if len(label) > 22 {
-				label = label[:21] + "…"
-			}
 			clusters = append(clusters, costClusterLink{
 				Href:     "/?" + url.Values{"cluster": {ctx}}.Encode(),
 				Label:    label,
