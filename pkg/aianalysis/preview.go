@@ -45,6 +45,9 @@ func (p *openAIProvider) Preview(req AnalysisRequest) (RequestPreview, error) {
 		"%s · %s · First detected %s · Reopens %d", p.providerName, origin, p.model,
 		req.Cluster, req.Namespace, req.ResourceKind, req.ResourceName, req.IssueType, req.Severity,
 		req.FirstDetected.Format(time.RFC3339Nano), req.ReopenCount)
+	if dest.Scheme == "http" {
+		summary = "Warning — unencrypted loopback HTTP for local testing only.\n" + summary
+	}
 	return RequestPreview{Provider: p.providerName, Destination: origin, Model: p.model,
 		Summary: summary, Body: string(body), endpoint: sha256.Sum256([]byte(p.endpoint))}, nil
 }

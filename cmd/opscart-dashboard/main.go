@@ -110,6 +110,9 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("AI configuration: %w", err)
 	}
+	if aiConfig.Enabled && strings.HasPrefix(strings.ToLower(aiConfig.BaseURL), "http:") {
+		log.Print("AI provider uses unencrypted loopback HTTP. Use synthetic data and test credentials only.")
+	}
 	cl, factory, err := dashboardClusters(cmd)
 	if err != nil {
 		return err

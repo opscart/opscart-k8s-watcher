@@ -6,6 +6,24 @@ Use AI Analysis from the War Room or an incident’s investigation page to diagn
 
 AI is disabled by default. Enable AI and configure the provider and model. For incident-specific evidence, also enable `ai.incidentEvidence` in Helm or set `OPSCART_AI_INCIDENT_EVIDENCE=true` for a local dashboard. Container log access must be enabled to include excerpts. See the [Helm setup and configuration values](../helm/opscart-watcher/README.md#ai-analysis).
 
+## Provider transport
+
+Set `OPSCART_AI_BASE_URL` or Helm `ai.baseURL` to an approved HTTPS endpoint.
+This includes private gateways, cluster services and on-premises models.
+Migrate any remote HTTP endpoint before enabling AI with this version.
+Use a certificate covering the configured host and install any private CA in
+the dashboard runtime trust store. Startup validates configuration locally.
+The TLS handshake verifies the certificate when sending a request. Redirects
+are refused. Review the destination and any onward forwarding separately.
+
+For a local OpenAI-compatible mock only, explicitly set
+`OPSCART_AI_ALLOW_LOOPBACK_HTTP=true` and use a URL such as
+`http://127.0.0.1:19999/v1`. Only literal `127.0.0.1` and `[::1]` with an
+explicit port qualify. This sends the key and evidence in cleartext to the
+local listener. Use a dummy key and synthetic data. Local HTTP bypasses
+proxies and displays a warning at startup and in evidence previews.
+Unset the flag after testing. Azure Foundry always requires HTTPS.
+
 ## Preview the outgoing request
 
 In **AI Analysis**, select **Preview evidence** to inspect the provider, destination

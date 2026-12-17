@@ -163,11 +163,13 @@ does not execute cluster actions.
 
 Set `ai.incidentEvidence=true` (or `OPSCART_AI_INCIDENT_EVIDENCE=true` for the local dashboard) to collect incident-specific evidence on the first investigation. When log access is enabled, this mode can send sanitized log excerpts to the configured provider and keep the supplied evidence in the temporary in-process analysis cache. Review your provider and log-sharing policy before enabling it. The dashboard only proposes changes; it makes no workload mutations.
 
-An internal-hosted, OpenAI-API-compatible endpoint is the recommended
-default — sanitized evidence never leaves your cluster or private network.
-A third-party provider such as OpenAI is also supported, but sends that
-evidence outside your environment; treat enabling it as a deliberate
-data-governance decision for your organization, not a configuration choice.
+Use an approved HTTPS endpoint. The dashboard rejects plaintext HTTP for
+remote providers at startup, including in-cluster services. If your inference
+server only speaks HTTP, terminate TLS at an approved gateway and review
+the remaining network path. The dashboard must trust the issuer and the
+certificate must cover the configured host. Check gateway forwarding and
+data retention before enabling evidence sharing. The chart does not expose
+a plaintext override.
 
 ### Azure Foundry with Workload Identity
 
@@ -288,7 +290,7 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 | `podAnnotations` | `{}` | Extra pod annotations |
 | `ai.authMode` | `api-key` | API key or `workload-identity` for Foundry |
 | `ai.provider` | `openai` | Provider adapter |
-| `ai.baseURL` | `https://api.openai.com/v1` | Responses API base URL |
+| `ai.baseURL` | `https://api.openai.com/v1` | HTTPS Responses API base URL |
 | `ai.model` | `""` | Required model name when enabled |
 | `ai.timeout` | `30s` | Provider request timeout |
 | `ai.existingSecret` | `""` | Existing Secret containing the provider credential |

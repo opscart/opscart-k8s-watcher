@@ -129,13 +129,19 @@ var (
 )
 
 func newOpenAIProvider(config Config, baseURL *url.URL, authenticator requestAuthenticator) AIProvider {
+	var transport http.RoundTripper
+	if baseURL.Scheme == "http" {
+		// The opt-in local mock must never use environment proxies.
+		transport = &http.Transport{Proxy: nil}
+	}
 	return &openAIProvider{
 		providerName: config.Provider, authMode: config.AuthMode,
 		endpoint:      strings.TrimRight(baseURL.String(), "/") + "/responses",
 		model:         strings.TrimSpace(config.Model),
 		authenticator: authenticator,
 		client: &http.Client{
-			Timeout: config.Timeout,
+			Transport: transport,
+			Timeout:   config.Timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

@@ -23,17 +23,13 @@
 #     --namespace opscart \
 #     --from-literal=api-key='replace-with-provider-key'
  
-# ── Option A (recommended default): an internal-hosted, OpenAI-API-compatible
-# endpoint — e.g. a self-hosted model server (vLLM, TGI, etc.) reachable only
-# inside your cluster or private network. Evidence never leaves your
-# environment with this option.
+# Option A uses an internal gateway implementing the OpenAI Responses API.
+# Use a DNS name covered by its certificate and a CA trusted by the dashboard.
+# Verify where the gateway forwards requests before enabling incident evidence.
 ai:
   enabled: true
-  provider: openai          # the only supported adapter value today; it
-                             # speaks the OpenAI-compatible Responses API —
-                             # "internal vs external" is entirely determined
-                             # by baseURL below, not by this field.
-  baseURL: http://your-internal-model-service.your-namespace.svc.cluster.local:8000/v1
+  provider: openai
+  baseURL: https://model-gateway.example.internal/v1
   model: your-internal-model-name
   timeout: 30s
   existingSecret: opscart-ai

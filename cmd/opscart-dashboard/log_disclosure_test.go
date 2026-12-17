@@ -38,7 +38,8 @@ func TestIncidentLogDisclosure(t *testing.T) {
 			defer sink.Close()
 			p, err := aianalysis.NewAIProvider(aianalysis.Config{
 				Enabled: true, Provider: aianalysis.ProviderOpenAI, APIKey: "synthetic", Model: "fixture",
-				BaseURL: sink.URL, Timeout: 5 * time.Second, IncidentEvidence: true,
+				AllowLoopbackHTTP: true,
+				BaseURL:           sink.URL, Timeout: 5 * time.Second, IncidentEvidence: true,
 			})
 			if err != nil {
 				t.Fatal(err)

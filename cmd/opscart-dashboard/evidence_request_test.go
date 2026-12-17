@@ -22,7 +22,8 @@ func previewProvider(t *testing.T, base, model string) aianalysis.AIProvider {
 	t.Helper()
 	p, err := aianalysis.NewAIProvider(aianalysis.Config{
 		Enabled: true, Provider: aianalysis.ProviderOpenAI, APIKey: "FAKE-API-KEY-NEVER-DISPLAY",
-		Model: model, BaseURL: base, Timeout: 5 * time.Second,
+		AllowLoopbackHTTP: true,
+		Model:             model, BaseURL: base, Timeout: 5 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +57,9 @@ func TestEvidencePreviewFullRequest(t *testing.T) {
 			}
 			page := h.get("/investigate?tab=ai&cluster=prod&issue=" + h.selector + "&snapshot=" + p.SnapshotID)
 			rendered := page.Body.String()
+			if !strings.Contains(rendered, "unencrypted loopback HTTP") {
+				t.Error("local development transport warning missing from preview")
+			}
 			if !strings.Contains(rendered, "fixture-model") || !strings.Contains(rendered, "first_detected") {
 				t.Error("missing request on server-rendered preview")
 			}
