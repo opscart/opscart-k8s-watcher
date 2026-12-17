@@ -61,7 +61,7 @@ func TestClusterFollowsMovedKubeconfigEndpoint(t *testing.T) {
 	srv.liveness = outageLiveness
 	// newServer's default factory is the production kubeconfig path.
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() { stopStartup(t, cancel, srv) })
+	defer stopStartup(t, cancel, srv)
 	if err := srv.startClusters(ctx); err != nil {
 		t.Fatal(err)
 	}
