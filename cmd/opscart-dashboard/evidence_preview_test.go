@@ -296,6 +296,8 @@ func TestEvidencePreviewExcludesPEMRegionAndKeepsTheFailureAfterIt(t *testing.T)
 		"\tat org.example.Outside.run(Outside.java:7)",
 	}, "\n")))
 	preview := h.preview(t)
+	// A random hexadecimal snapshot ID can contain the synthetic status code 701.
+	preview.SnapshotID = ""
 	encoded, _ := json.Marshal(preview)
 	for _, leaked := range []string{"SEED-PEM-MESSAGE", "InsideException", "INSIDE_ERROR_SEED_SYMBOL", "701"} {
 		if strings.Contains(string(encoded), leaked) {
@@ -389,5 +391,46 @@ func TestResultKeepsThePreviewedCaptureTimeAfterALaterPreview(t *testing.T) {
 	}
 	if page := body(base + "&snapshot=" + next.SnapshotID); !strings.Contains(page, "Preview for next investigation") || !strings.Contains(page, "load_orders") {
 		t.Error("the later preview is not labelled as a preview for the next investigation")
+	}
+}
+
+func TestEvidencePreviewRejectsChangedTarget(t *testing.T) {
+	for _, change := range []string{"reopened", "new incident", "replaced pod"} {
+		t.Run(change, func(t *testing.T) {
+			scan, db, pod := aiLogSignalsCrashFixture("prod", 1, true, false, 0)
+			h := newEvidenceHarnessFor(t, scan, db, pod, stampedLog("ERROR connection refused"))
+			preview := h.preview(t)
+			reads := len(h.client.Actions())
+			incident := &db.incidents["prod"][0]
+			switch change {
+			case "reopened":
+				incident.ReopenCount++
+			case "new incident":
+				incident.FirstSeen = incident.FirstSeen.Add(time.Minute)
+			case "replaced pod":
+				key := pod.Namespace + "/" + pod.Name
+				next := scan.aiPodEvidence.pods[key]
+				next.uid = "different-pod"
+				scan.aiPodEvidence.pods[key] = next
+			}
+			rec := h.investigate(preview.SnapshotID)
+			if rec.Code != http.StatusConflict || h.provider.calls != 0 || len(h.client.Actions()) != reads {
+				t.Fatalf("status %d, calls %d, extra reads %d", rec.Code, h.provider.calls,
+					len(h.client.Actions())-reads)
+			}
+		})
+	}
+}
+
+func TestEvidencePreviewBlocksStaleReads(t *testing.T) {
+	h := newEvidenceHarness(t, stampedLog("ERROR connection refused"))
+	setObservation(h.srv, "prod", time.Now().Add(-10*time.Minute))
+	rec := h.post("/api/warroom/ai-evidence-preview", url.Values{"issue": {h.selector}})
+	if rec.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(rec.Body.String(), aiReasonClusterNotReporting) {
+		t.Fatalf("expected refusal for stale cluster, got %d", rec.Code)
+	}
+	if len(h.client.Actions()) != 0 || h.provider.calls != 0 || h.reads != 0 {
+		t.Fatal("stale preview accessed external evidence")
 	}
 }

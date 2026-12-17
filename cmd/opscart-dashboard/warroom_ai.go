@@ -173,7 +173,12 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 				writeWarRoomAIErrorWithReason(w, http.StatusConflict, "evidence_preview_expired", "The evidence preview expired or does not match this issue. Preview the evidence again, or investigate without a preview.")
 				return
 			}
-			capture.Request.Evidence = cloneEvidenceItems(snapshot.base)
+			if !snapshot.matches(scan, capture) {
+				writeWarRoomAIErrorWithReason(w, http.StatusConflict, "evidence_preview_expired",
+					"The incident or target changed. Preview the evidence again.")
+				return
+			}
+			capture.Request = snapshot.baseRequest
 			capture.StableEvidence = cloneEvidenceItems(snapshot.stableBase)
 			baseHash = snapshot.baseHash
 			// The result is tied to the evidence the operator previewed, so it

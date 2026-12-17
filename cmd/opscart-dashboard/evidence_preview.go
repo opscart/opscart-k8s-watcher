@@ -71,6 +71,9 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if !srv.requireReportingClusterForAI(w, cluster) {
+		return
+	}
 	state := srv.getState(cluster)
 	state.mu.RLock()
 	scan := state.scan
@@ -103,8 +106,9 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 	}
 	snapshot := &evidenceSnapshot{
 		cluster: cluster, selector: selector, baseHash: capture.Hash,
-		base: cloneEvidenceItems(capture.Request.Evidence), stableBase: cloneEvidenceItems(capture.StableEvidence),
-		collected: collected, focus: focus,
+		baseRequest: capture.Request, podUID: previewPodUID(scan, capture),
+		stableBase: cloneEvidenceItems(capture.StableEvidence),
+		collected:  collected, focus: focus,
 	}
 	id := srv.evidenceSnapshots().put(snapshot)
 	response := evidencePreviewResponse{SnapshotID: id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339), Container: focus.Container, Run: focus.Run}
