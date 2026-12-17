@@ -145,6 +145,12 @@ type clusterScan struct {
 	// no Kubernetes objects and is used only for manual War Room AI requests.
 	aiPodEvidence *warRoomAIPodEvidenceIndex
 
+	// readiness is the bounded, UID-joined readiness projection the
+	// investigation planner reads (investigation_readiness_projection.go).
+	// It is built from this same pass's snapshot and holds no Kubernetes
+	// objects or messages.
+	readiness *readinessProjection
+
 	// nodeOptimization is the read-only consolidation-simulation
 	// recommendation contract (see pkg/analyzer/node_optimization_recommendation.go),
 	// built from this same pass's NodeInfo/Pod snapshots and report — not a
