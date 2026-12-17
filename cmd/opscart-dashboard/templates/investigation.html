@@ -170,6 +170,8 @@
   </div>
   {{end}}
 
+  {{template "inv-timeline" .}}
+
   {{else if .LiveUnavailable}}
 
   <div class="inv-notice" role="alert" data-live-unavailable="true">
@@ -810,5 +812,13 @@ spec:
     {{end}}
   </div>
 </div>
-{{end}}
+  {{else if and .TimelineChecked (not .LiveUnavailable)}}
+  {{/* Live-unavailable pages state missing history in their scope panel. */}}
+<div class="inv-section">
+  <div class="inv-section-hdr">
+    <h2 id="incident-timeline">Incident Timeline</h2>
+  </div>
+  <p style="font-size:0.85rem;color:var(--text-muted)">{{if .TimelineFailed}}The retained incident timeline could not be read; its history is unknown.{{else}}No retained incident timeline for this finding in this cluster.{{end}}</p>
+</div>
+  {{end}}
 {{end}}

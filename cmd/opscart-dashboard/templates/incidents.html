@@ -3,343 +3,225 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Incidents — {{.ClusterName}}</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<title>Incidents — {{.ScopeLabel}}</title>
+<script>document.documentElement.className+=' js'</script>
 {{template "base" .}}
-<style>
-/* ── Filter bar ── */
-.inc-filters{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-bottom:.85rem}
-.inc-search{flex:1;min-width:260px;display:flex;align-items:center;gap:.5rem;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:.55rem .9rem;transition:border-color .15s}
-.inc-search:focus-within{border-color:var(--primary-light)}
-.inc-search svg{color:var(--text-muted);flex-shrink:0}
-.inc-search input{background:none;border:none;outline:none;color:var(--text);font:inherit;font-size:.85rem;width:100%}
-.inc-search input::placeholder{color:var(--text-muted)}
-.inc-select{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text-secondary);font:inherit;font-size:.82rem;padding:.55rem .75rem;outline:none;cursor:pointer;transition:border-color .15s}
-.inc-select:hover,.inc-select:focus{border-color:#475569}
-.inc-select.active-filter{border-color:rgba(129,140,248,.55);color:var(--primary-light)}
-.inc-btn{background:var(--primary-light);border:none;border-radius:var(--radius-sm);color:#fff;font:inherit;font-size:.82rem;font-weight:600;padding:.55rem 1.1rem;cursor:pointer;white-space:nowrap;transition:opacity .15s}
-.inc-btn:hover{opacity:.85}
-.inc-btn-clear{background:transparent;border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text-muted);font:inherit;font-size:.82rem;padding:.55rem .9rem;cursor:pointer;transition:all .15s}
-.inc-btn-clear:hover{border-color:#475569;color:var(--text)}
-
-/* ── Summary strip ── */
-.inc-summary{display:flex;gap:1.5rem;margin-bottom:.85rem;font-size:.78rem;color:var(--text-muted);flex-wrap:wrap;align-items:center}
-.inc-summary b{color:var(--text);font-weight:700}
-.inc-sum-crit b{color:#f87171}
-.inc-sum-reo b{color:#fbbf24}
-.inc-sum-res b{color:#4ade80}
-.inc-total{margin-left:auto;font-size:.75rem}
-
-/* ── Table ── */
-.inc-tbl-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
-.inc-tbl{width:100%;border-collapse:collapse;font-size:.82rem}
-.inc-tbl th{text-align:left;padding:.65rem .9rem;font-size:.64rem;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);border-bottom:1px solid var(--border);font-weight:600;white-space:nowrap;background:rgba(0,0,0,.15);cursor:default}
-.inc-tbl th.sortable{cursor:pointer;user-select:none}
-.inc-tbl th.sortable:hover{color:var(--text)}
-.inc-tbl th .sort-icon{margin-left:3px;opacity:.5;font-size:.58rem}
-.inc-tbl th.sort-active{color:var(--primary-light)}
-.inc-tbl th.sort-active .sort-icon{opacity:1}
-.inc-tbl td{padding:.6rem .9rem;border-bottom:1px solid rgba(51,65,85,.5);vertical-align:middle;color:var(--text-secondary);white-space:nowrap}
-.inc-tbl tbody tr:last-child td{border-bottom:none}
-.inc-tbl tbody tr{cursor:pointer;transition:background .1s}
-.inc-tbl tbody tr:hover{background:var(--surface-hover)}
-.inc-tbl tr.inc-row-resolved td{opacity:.6}
-.inc-tbl tr.inc-row-resolved:hover td{opacity:.85}
-
-/* severity badge */
-.inc-sev{display:inline-flex;padding:2px 9px;border-radius:20px;font-size:.62rem;font-weight:700;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap}
-.inc-sev-critical{background:rgba(239,68,68,.15);color:#f87171}
-.inc-sev-high{background:rgba(245,158,11,.15);color:#fbbf24}
-.inc-sev-medium{background:rgba(100,116,139,.18);color:#94a3b8}
-.inc-sev-low{background:rgba(100,116,139,.12);color:#64748b}
-
-/* workload identity cell */
-.inc-workload{font-weight:600;color:var(--text);max-width:260px;overflow:hidden;text-overflow:ellipsis}
-.inc-pod{font-family:'Consolas','Monaco',monospace;font-size:.68rem;color:var(--text-muted);margin-top:3px;max-width:260px;overflow:hidden;text-overflow:ellipsis}
-.inc-type{font-family:'Consolas','Monaco',monospace;font-size:.7rem;color:var(--text-muted);margin-top:1px}
-
-/* namespace */
-.inc-ns{font-family:'Consolas','Monaco',monospace;font-size:.76rem;max-width:160px;overflow:hidden;text-overflow:ellipsis}
-
-/* status dot */
-.inc-status{display:inline-flex;align-items:center;gap:.4rem;font-size:.74rem;font-weight:600;white-space:nowrap}
-.inc-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
-.inc-status-active .inc-dot{background:#f87171;box-shadow:0 0 6px rgba(248,113,113,.5)}
-.inc-status-active{color:#f87171}
-.inc-status-resolved .inc-dot{background:#4ade80}
-.inc-status-resolved{color:#4ade80}
-.inc-status-reopened .inc-dot{background:#fbbf24;box-shadow:0 0 5px rgba(251,191,36,.45)}
-.inc-status-reopened{color:#fbbf24}
-.inc-reopen-n{font-size:.62rem;color:var(--text-muted);font-weight:500;margin-left:1px}
-
-/* numbers */
-.inc-num{font-variant-numeric:tabular-nums;text-align:right;color:var(--text-secondary)}
-.inc-age{color:var(--text-muted);font-size:.76rem}
-.inc-dash{color:var(--text-muted)}
-
-/* trend */
-.inc-trend{font-size:.74rem;font-weight:600;white-space:nowrap}
-.inc-trend-accelerating{color:#f87171}
-.inc-trend-stable{color:var(--text-muted)}
-.inc-trend-recovering{color:#4ade80}
-.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-
-/* arrow */
-.inc-arrow{color:var(--text-muted);font-size:.85rem;text-align:center}
-
-/* ── Empty state ── */
-.inc-empty{padding:3rem;text-align:center;color:var(--text-muted)}
-.inc-empty-icon{font-size:2rem;margin-bottom:.75rem;opacity:.4}
-.inc-empty-msg{font-size:.9rem;margin-bottom:.4rem;color:var(--text-secondary)}
-.inc-empty-sub{font-size:.78rem}
-
-/* ── Pagination ── */
-.inc-pager{display:flex;justify-content:space-between;align-items:center;padding:.75rem 1rem;font-size:.76rem;color:var(--text-muted);border-top:1px solid var(--border);background:rgba(0,0,0,.1);flex-wrap:wrap;gap:.5rem}
-.inc-pager-btns{display:flex;gap:.3rem;flex-wrap:wrap}
-.inc-pg{border:1px solid var(--border);background:none;color:var(--text-secondary);border-radius:6px;padding:3px 10px;font:inherit;font-size:.75rem;cursor:pointer;transition:all .12s}
-.inc-pg:hover{background:var(--surface-hover);color:var(--text)}
-.inc-pg.inc-pg-cur{background:rgba(99,102,241,.2);border-color:var(--primary-light);color:var(--primary-light);font-weight:700}
-.inc-pg:disabled{opacity:.35;cursor:default}
-
-/* ── War Room callout ── */
-.inc-wr-banner{display:flex;align-items:center;justify-content:space-between;background:rgba(99,102,241,.07);border:1px solid rgba(129,140,248,.2);border-radius:var(--radius-sm);padding:.65rem 1rem;margin-bottom:1rem;font-size:.8rem;color:var(--text-muted)}
-.inc-wr-link{color:var(--primary-light);text-decoration:none;font-weight:600;font-size:.8rem}
-.inc-wr-link:hover{text-decoration:underline}
-</style>
+<link rel="stylesheet" href="/static/dashboard.css">
+<link rel="stylesheet" href="/static/incidents.css">
+<script defer src="/static/incidents.js"></script>
 </head>
 <body>
 <div class="layout">
-{{template "sidebar.html" .}}
-<main class="main">
-
-  <div class="page-hdr">
+{{.Sidebar}}
+<main class="main oc-ui ir">
+  <header class="oc-head ir-head">
     <div>
       <h1>Incidents</h1>
-      <p>The system of record — every incident this cluster has seen, active and resolved.</p>
+      <p class="ir-sub">Retained incident history{{if .Q.AllScope}} across {{len .Clusters}} configured clusters{{else}} for {{.ScopeLabel}}{{end}}: recurring failures and the way back into each investigation.</p>
     </div>
-    <div class="page-meta">
-      <div>Last scanned: <strong id="inc-age">just now</strong></div>
+    <div class="ir-headside">
+      {{if not .Q.AllScope}}<p class="ir-scan">Last successful scan {{if .LastScan.ISO}}<time datetime="{{.LastScan.ISO}}" title="{{.LastScan.UTC}}">{{.LastScan.Rel}}</time>{{else}}<b>not recorded</b>{{end}}</p>{{end}}
+      {{if not (or .Unsupported .LoadError)}}<a class="ir-export" href="{{.Q.ExportHref}}" download><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg>Export CSV</a>{{end}}
+    </div>
+  </header>
+
+  <aside class="oc-panel ir-live" aria-label="Live findings">
+    {{if .Reporting}}
+    <p><strong class="{{if .LiveCrit}}bad{{end}}">{{.LiveCrit}}</strong> live critical finding{{if ne .LiveCrit 1}}s{{end}} now{{if .Q.AllScope}} across {{.Reporting}} reporting cluster{{if ne .Reporting 1}}s{{end}}{{end}}. Live findings come from the latest scan; the counts below are retained incident records.</p>
+    <p class="ir-wr">Need immediate triage? {{range $i, $w := .WarRoom}}{{if $i}} · {{end}}<a href="{{$w.Href}}">War Room{{if $.Q.AllScope}}: {{$w.Label}}{{end}} <span aria-hidden="true">→</span></a>{{end}}</p>
+    {{else}}
+    <p>No cluster in this view is currently reporting, so no live findings are claimed. Everything below is retained history.</p>
+    {{end}}
+  </aside>
+
+  {{if .Q.AllScope}}
+  <section class="oc-panel ir-clusters{{if .NotCurrent}} ir-attn{{end}}" aria-label="Cluster availability">
+    <h2>{{.Reporting}} of {{len .Clusters}} clusters reporting</h2>
+    {{if .NotCurrent}}<p>Incidents from clusters that are not reporting are shown as retained history and are excluded from live findings.</p>{{end}}
+    <ul>{{range .Clusters}}<li><b>{{.Label}}</b> <span class="ir-state ir-state-{{.State}}">{{.State}}</span>{{if .Reason}} · {{.Reason}}{{end}} · {{if .LastScan.IsZero}}No successful scan{{else}}Last successful scan <time datetime="{{.LastScan.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastScan.UTC.Format "2006-01-02 15:04 UTC"}}</time>{{end}}</li>{{end}}</ul>
+  </section>
+  {{else}}{{with index .Clusters 0}}{{if and (not .Reporting) (ne .State "Stale")}}
+  <section class="oc-panel ir-clusters ir-attn" role="status"><h2>{{.Label}} is {{.State}}</h2><p>{{if .Reason}}{{.Reason}}. {{end}}Incidents below are retained history; current state is unknown.</p></section>
+  {{end}}{{end}}{{end}}
+
+  {{if .Unsupported}}
+  <section class="oc-panel ir-empty" role="status"><h2>Incident history unavailable</h2><p>Persistence is disabled, so no incident history is retained. This is not the same as having no incidents.</p></section>
+  {{else if .LoadError}}
+  <section class="oc-panel ir-empty ir-error" role="alert"><h2>Incident history could not be read</h2><p>The incident database returned an error. No results are shown rather than an incomplete or empty list. Reload to try again.</p></section>
+  {{else}}
+
+  <nav class="oc-panel oc-metrics ir-tiles" aria-label="Incident summary">
+    <a href="{{.Q.MetricHref "open" ""}}"{{if .Q.MetricCurrent "open" ""}} aria-current="page"{{end}}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span><strong>{{.Counts.Open}}</strong>Open incidents</span></a>
+    <a href="{{.Q.MetricHref "open" "critical"}}"{{if .Q.MetricCurrent "open" "critical"}} aria-current="page"{{end}}>
+      <svg class="bad" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20zM12 10v4m0 3v.1"/></svg>
+      <span><strong{{if .Counts.CriticalOpen}} class="bad"{{end}}>{{.Counts.CriticalOpen}}</strong>Critical open</span></a>
+    <a href="{{.Q.MetricHref "open" "high"}}"{{if .Q.MetricCurrent "open" "high"}} aria-current="page"{{end}}>
+      <svg class="warn" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.1"/></svg>
+      <span><strong{{if .Counts.HighOpen}} class="warn"{{end}}>{{.Counts.HighOpen}}</strong>High open</span></a>
+    <a href="{{.Q.MetricHref "resolved" ""}}"{{if .Q.MetricCurrent "resolved" ""}} aria-current="page"{{end}}>
+      <svg class="good" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+      <span><strong>{{.Counts.Resolved}}</strong>Resolved</span></a>
+  </nav>
+
+  <p class="ir-context" role="status">
+    <b>{{.Counts.Matching}}</b> matching incident record{{if ne .Counts.Matching 1}}s{{end}}
+    · <b>{{.Counts.Workloads}}</b> affected workload{{if ne .Counts.Workloads 1}}s{{end}}{{if .Counts.Resources}} · <b>{{.Counts.Resources}}</b> node or namespace resource{{if ne .Counts.Resources 1}}s{{end}}{{end}}
+    · <a href="{{.Q.RecurringHref true}}"{{if .Q.Recurring}} aria-current="true"{{end}}><b>{{.Counts.Recurring}}</b> recurring</a>
+    {{template "ir-help" "ctx"}}
+  </p>
+
+  <div class="oc-head ir-toolbar">
+    <div class="ir-tabs" role="group" aria-label="Incident views">
+      <a href="{{.Q.ViewHref "workload"}}"{{if eq .Q.View "workload"}} aria-current="page"{{end}}>By resource</a>
+      <a href="{{.Q.ViewHref "incident"}}"{{if eq .Q.View "incident"}} aria-current="page"{{end}}>By incident</a>
     </div>
   </div>
-
-  <!-- War Room callout -->
-  <div class="inc-wr-banner">
-    <span>Need immediate triage? <a class="inc-wr-link" href="{{.WrHref}}">War Room shows the top incidents ranked by severity and restart count →</a></span>
-    {{if .CriticalCount}}<span style="color:#f87171;font-weight:600">{{.CriticalCount}} live critical finding{{if ne .CriticalCount 1}}s{{end}} now</span>{{end}}
-  </div>
-
-  <!-- Filter form -->
-  <form method="GET" action="/incidents" id="inc-form">
-    <input type="hidden" name="cluster" value="{{.ClusterParam}}">
-    <div class="inc-filters">
-      <div class="inc-search">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="text" name="q" placeholder="Search — workload name, namespace, issue type…" value="{{.Filter.Text}}" autocomplete="off">
-      </div>
-      <select name="ns" class="inc-select{{if .Filter.Namespace}} active-filter{{end}}" onchange="this.form.submit()">
-        <option value="">Namespace: All</option>
-        {{range .Namespaces}}<option value="{{.}}"{{if eq . $.Filter.Namespace}} selected{{end}}>{{.}}</option>{{end}}
-      </select>
-      <select name="type" class="inc-select{{if .Filter.IssueType}} active-filter{{end}}" onchange="this.form.submit()">
-        <option value="">Type: All</option>
-        <option value="crash_loop"{{if eq .Filter.IssueType "crash_loop"}} selected{{end}}>crash_loop</option>
-        <option value="image_pull_backoff"{{if eq .Filter.IssueType "image_pull_backoff"}} selected{{end}}>image_pull_backoff</option>
-        <option value="oom_killed"{{if eq .Filter.IssueType "oom_killed"}} selected{{end}}>oom_killed</option>
-        <option value="privileged_container"{{if eq .Filter.IssueType "privileged_container"}} selected{{end}}>privileged_container</option>
-        <option value="unprotected_namespace"{{if eq .Filter.IssueType "unprotected_namespace"}} selected{{end}}>unprotected_namespace</option>
-      </select>
-      <select name="severity" class="inc-select{{if .Filter.Severity}} active-filter{{end}}" onchange="this.form.submit()">
-        <option value="">Severity: All</option>
-        <option value="critical"{{if eq .Filter.Severity "critical"}} selected{{end}}>Critical</option>
-        <option value="high"{{if eq .Filter.Severity "high"}} selected{{end}}>High</option>
-        <option value="medium"{{if eq .Filter.Severity "medium"}} selected{{end}}>Medium</option>
-      </select>
-      <select name="status" class="inc-select{{if .Filter.Status}} active-filter{{end}}" onchange="this.form.submit()">
-        <option value="active"{{if eq .Filter.Status "active"}} selected{{end}}>Active</option>
-        <option value=""{{if eq .Filter.Status ""}} selected{{end}}>All</option>
-        <option value="resolved"{{if eq .Filter.Status "resolved"}} selected{{end}}>Resolved</option>
-        <option value="reopened"{{if eq .Filter.Status "reopened"}} selected{{end}}>Reopened</option>
-      </select>
-      <select name="sort" class="inc-select" onchange="this.form.submit()">
-        <option value="priority"{{if eq .Filter.SortBy "priority"}} selected{{end}}>Sort: Priority</option>
-        <option value="severity"{{if eq .Filter.SortBy "severity"}} selected{{end}}>Sort: Severity</option>
-        <option value="first_seen"{{if eq .Filter.SortBy "first_seen"}} selected{{end}}>Sort: First detected</option>
-        <option value="last_seen"{{if eq .Filter.SortBy "last_seen"}} selected{{end}}>Sort: Last seen</option>
-        <option value="restarts"{{if eq .Filter.SortBy "restarts"}} selected{{end}}>Sort: Restarts</option>
-      </select>
-      <button type="submit" class="inc-btn">Search</button>
-      {{if or .Filter.Text .Filter.Namespace .Filter.IssueType .Filter.Severity}}
-      <a href="/incidents?cluster={{.ClusterParam}}" class="inc-btn-clear">Clear</a>
-      {{end}}
-    </div>
+  <form class="ir-filters" method="get" action="/incidents" role="search" aria-label="Filter incidents">
+    {{if .Q.AllScope}}<input type="hidden" name="scope" value="all">{{else}}<input type="hidden" name="cluster" value="{{.Q.Cluster}}">{{end}}
+    {{if ne .Q.View "workload"}}<input type="hidden" name="view" value="{{.Q.View}}">{{end}}
+    {{if .Q.Sort}}<input type="hidden" name="sort" value="{{.Q.Sort}}"><input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
+    <label class="ir-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input type="search" name="q" value="{{.Q.Search}}" placeholder="Search workload, pod, namespace or finding" aria-label="Search workload, pod, namespace or finding"></label>
+    <select name="ns" aria-label="Namespace"><option value="">All namespaces</option>
+      {{range .Facets.Namespaces}}<option value="{{.}}"{{if eq . $.Q.Namespace}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <select name="type" aria-label="Issue classification"><option value="">All classifications</option>
+      {{range .Facets.IssueTypes}}<option value="{{.}}"{{if eq . $.Q.IssueType}} selected{{end}}>{{issueLabel .}}</option>{{end}}</select>
+    <select name="severity" aria-label="Severity"><option value="">All severities</option>
+      {{range .Severities}}<option value="{{.}}"{{if eq . $.Q.Severity}} selected{{end}}>{{title .}}</option>{{end}}</select>
+    <select name="status" aria-label="Status">
+      {{range .Statuses}}<option value="{{.Value}}"{{if eq .Value $.Q.Status}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <select name="resource" aria-label="Resource scope"><option value="">All resources</option>
+      {{range .Scopes}}<option value="{{.Value}}"{{if eq .Value $.Q.Resource}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <label class="ir-check"><input type="checkbox" name="recurring" value="1"{{if .Q.Recurring}} checked{{end}}> Recurring only</label>
+    {{template "ir-help" "filter"}}
+    <button type="submit" class="ir-apply">Apply</button>
+    {{if .Filtered}}<a class="ir-clear" href="{{.Q.ClearHref}}">Clear filters</a>{{end}}
   </form>
 
-  <!-- Summary strip -->
-  <div class="inc-summary" title="Open incidents are persisted records that have not resolved yet: one per workload and classification, including those within the resolution delay. Live findings are what the latest scan observes, per pod.">
-    {{if .ActiveCritical}}<span class="inc-sum-crit"><b>{{.ActiveCritical}}</b> open critical</span>{{end}}
-    {{if .ActiveHigh}}<span class="inc-sum-reo"><b>{{.ActiveHigh}}</b> open high</span>{{end}}
-    {{if .ActiveMedium}}<span><b>{{.ActiveMedium}}</b> open medium</span>{{end}}
-    {{if .ActiveLow}}<span><b>{{.ActiveLow}}</b> open low</span>{{end}}
-    {{if .ResolvedCount}}<span class="inc-sum-res"><b>{{.ResolvedCount}}</b> resolved</span>{{end}}
-    <span class="inc-total"><b style="color:var(--text)">{{.Total}}</b> incidents in memory{{if or .Filter.Text .Filter.Namespace .Filter.IssueType .Filter.Severity .Filter.Status}} matching filters{{end}}</span>
-  </div>
-
-  <!-- Registry table -->
-  <div class="inc-tbl-wrap">
-    {{if .Incidents}}
-    <table class="inc-tbl">
-      <thead>
-        <tr>
-          <th>Severity</th>
-          <th>Workload</th>
-          <th>Namespace</th>
-          <th>Status</th>
-          <th class="sortable{{if eq .Filter.SortBy "first_seen"}} sort-active{{end}}">
-            <a href="?cluster={{.ClusterParam}}&q={{.Filter.Text}}&ns={{.Filter.Namespace}}&type={{.Filter.IssueType}}&severity={{.Filter.Severity}}&status={{.Filter.Status}}&sort=first_seen" style="color:inherit;text-decoration:none">
-              First detected <span class="sort-icon">▲▼</span>
-            </a>
-          </th>
-          <th class="sortable{{if eq .Filter.SortBy "last_seen"}} sort-active{{end}}">
-            <a href="?cluster={{.ClusterParam}}&q={{.Filter.Text}}&ns={{.Filter.Namespace}}&type={{.Filter.IssueType}}&severity={{.Filter.Severity}}&status={{.Filter.Status}}&sort=last_seen" style="color:inherit;text-decoration:none">
-              Last seen <span class="sort-icon">▲▼</span>
-            </a>
-          </th>
-          <th class="sortable{{if eq .Filter.SortBy "restarts"}} sort-active{{end}}" style="text-align:right">
-            <a href="?cluster={{.ClusterParam}}&q={{.Filter.Text}}&ns={{.Filter.Namespace}}&type={{.Filter.IssueType}}&severity={{.Filter.Severity}}&status={{.Filter.Status}}&sort=restarts" style="color:inherit;text-decoration:none">
-              Restarts <span class="sort-icon">▲▼</span>
-            </a>
-          </th>
-          <th>Trend</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range .Incidents}}
-        <tr class="{{if eq .Status "resolved"}}inc-row-resolved{{end}}"
-            {{if isNodeIncident .Fingerprint}}
-            onclick="window.location='/investigate?node={{.Resource}}&type={{.IssueType}}&cluster={{$.ClusterParam}}&from=incidents'"
-            {{else if isNamespaceScoped .IssueType}}
-            onclick="window.location='/investigate?ns={{.Namespace}}&type={{.IssueType}}&cluster={{$.ClusterParam}}&from=incidents'"
-            {{else}}
-            onclick="window.location='/investigate?pod={{.Resource}}&ns={{.Namespace}}&type={{.IssueType}}&cluster={{$.ClusterParam}}&from=incidents'"
-            {{end}}>
-          <td>
-            <span class="inc-sev inc-sev-{{.Severity}}">{{.Severity}}</span>
-          </td>
-          <td>
-            {{if isNodeIncident .Fingerprint}}
-              <div class="inc-workload">Node/{{.Resource}}</div>
-              <div class="inc-pod">{{.IssueType}}</div>
-            {{else if isNamespaceScoped .IssueType}}
-              <div class="inc-workload">Namespace/{{.Namespace}}</div>
-              <div class="inc-pod">{{.IssueType}}</div>
-            {{else}}
-              <div class="inc-workload">Workload/{{ownerName .Resource}}</div>
-              <div class="inc-pod">↳ currently: {{.Resource}}</div>
-              <div class="inc-type">{{.IssueType}}</div>
-            {{end}}
-          </td>
-          <td class="inc-ns">{{.Namespace}}</td>
-          <td>
-            {{if eq .Status "resolved"}}
-              <span class="inc-status inc-status-resolved"><span class="inc-dot"></span>Resolved</span>
-            {{else if gt .ReopenCount 0}}
-              <span class="inc-status inc-status-reopened"><span class="inc-dot"></span>Reopened</span>
-            {{else}}
-              <span class="inc-status inc-status-active"><span class="inc-dot"></span>Active</span>
-            {{end}}
-          </td>
-          <td class="inc-age">{{firstDetected .FirstSeen}}</td>
-          <td class="inc-age">{{lastSeen .LastSeen}}</td>
-          <td class="inc-num">
-            {{if gt .RestartCount 0}}{{.RestartCount}}{{else}}<span class="inc-dash">—</span>{{end}}
-          </td>
-          <td>
-            {{if not (trendApplies .IssueType)}}
-              <span class="inc-dash" aria-hidden="true">—</span><span class="sr-only">Restart trend does not apply to this finding.</span>
-            {{else if .Trend}}
-              <span class="inc-trend inc-trend-{{.Trend}}">
-                {{if eq .Trend "accelerating"}}↑ accelerating
-                {{else if eq .Trend "stable"}}→ stable
-                {{else if eq .Trend "recovering"}}↓ recovering
-                {{else}}{{.Trend}}{{end}}
-              </span>
-            {{else if eq .Status "resolved"}}
-              <span class="inc-age">recovered in {{recoveredIn .FirstSeen .LastSeen}}</span>
-            {{else}}
-              <span class="inc-dash">—</span>
-            {{end}}
-          </td>
-          <td class="inc-arrow">→</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-
-    <!-- Pagination -->
-    <div class="inc-pager">
-      <span>
-        Showing <b style="color:var(--text)">{{pageStart .Page .PerPage}}–{{pageEnd .Page .PerPage .Total}}</b>
-        of <b style="color:var(--text)">{{.Total}}</b>
-        {{if gt .Total 1}}incidents{{else}}incident{{end}}
-        {{if eq .Filter.SortBy "priority"}}· active first, then severity, newest first
-        {{else if eq .Filter.SortBy "severity"}}· sorted critical to low, newest first
-        {{else if eq .Filter.SortBy "restarts"}}· sorted by restarts, highest first
-        {{else}}· sorted by {{.Filter.SortBy}}, newest first{{end}}
-      </span>
-      <div class="inc-pager-btns">
-        {{if gt .Page 1}}
-        <a href="?cluster={{.ClusterParam}}&q={{.Filter.Text}}&ns={{.Filter.Namespace}}&type={{.Filter.IssueType}}&severity={{.Filter.Severity}}&status={{.Filter.Status}}&sort={{.Filter.SortBy}}&page={{prevPage .Page}}">
-          <button class="inc-pg">‹ Prev</button>
-        </a>
-        {{end}}
-        {{range pageRange .Page .TotalPages}}
-        <a href="?cluster={{$.ClusterName}}&q={{$.Filter.Text}}&ns={{$.Filter.Namespace}}&type={{$.Filter.IssueType}}&severity={{$.Filter.Severity}}&status={{$.Filter.Status}}&sort={{$.Filter.SortBy}}&page={{.}}">
-        <button class="inc-pg{{if eq . $.Page}} inc-pg-cur{{end}}">{{.}}</button>
-        </a>
-        {{end}}
-        {{if lt .Page .TotalPages}}
-        <a href="?cluster={{.ClusterParam}}&q={{.Filter.Text}}&ns={{.Filter.Namespace}}&type={{.Filter.IssueType}}&severity={{.Filter.Severity}}&status={{.Filter.Status}}&sort={{.Filter.SortBy}}&page={{nextPage .Page .TotalPages}}">
-          <button class="inc-pg">Next ›</button>
-        </a>
-        {{end}}
-      </div>
-    </div>
-
+  <div class="oc-panel ir-panel">
+    {{if eq .Q.View "incident"}}{{template "ir-records" .}}{{else}}{{template "ir-groups" .}}{{end}}
+    {{if .Pager.Total}}
+    <footer class="oc-head ir-pager">
+      <span role="status">Showing {{.Pager.From}}–{{.Pager.To}} of {{.Pager.Total}} {{.Pager.Noun}}{{if ne .Pager.Total 1}}s{{end}}{{if .Filtered}} (filtered){{end}}</span>
+      <nav aria-label="Incident pages">
+        {{if .Pager.PrevHref}}<a href="{{.Pager.PrevHref}}" rel="prev">Previous</a>{{end}}
+        <span>Page {{.Pager.Page}} of {{.Pager.Pages}}</span>
+        {{if .Pager.NextHref}}<a href="{{.Pager.NextHref}}" rel="next">Next</a>{{end}}
+      </nav>
+    </footer>
     {{else}}
-    <!-- Empty state -->
-    <div class="inc-empty">
-      <div class="inc-empty-icon">🔍</div>
-      <div class="inc-empty-msg">No incidents match your filters</div>
-      <div class="inc-empty-sub">
-        {{if or .Filter.Text .Filter.Namespace .Filter.IssueType .Filter.Severity}}
-          Try clearing some filters — <a href="/incidents?cluster={{.ClusterParam}}" style="color:var(--primary-light)">show all active</a>
-        {{else}}
-          No active incidents detected. This cluster looks healthy.
-        {{end}}
-      </div>
-    </div>
+    <p class="ir-empty-row">{{if .Filtered}}No retained incidents match these filters. <a href="{{.Q.ClearHref}}">Clear filters</a>{{else}}No open incidents in retained history. <a href="{{.Q.MetricHref "all" ""}}">Show all statuses</a>{{end}}</p>
     {{end}}
   </div>
-
+  <p class="ir-foot">Copied links name one cluster, the resource and its classification, never internal record ids.</p>
+  {{end}}
 </main>
 </div>
-<script>
-(function(){
-  var el = document.getElementById('inc-age');
-  var TS = Date.now();
-  function upd(){
-    var s = Math.floor((Date.now()-TS)/1000);
-    var t = s<5?'just now':s<60?s+'s ago':Math.floor(s/60)+'m ago';
-    if(el) el.textContent = t;
-  }
-  setInterval(upd,1000); upd();
-  // submit form on Enter in search box
-  var inp = document.querySelector('.inc-search input');
-  if(inp) inp.addEventListener('keydown', function(e){
-    if(e.key==='Enter'){ e.preventDefault(); document.getElementById('inc-form').submit(); }
-  });
-})();
-</script>
 </body>
 </html>
+
+{{define "ir-help"}}<span class="ir-helpwrap"><button type="button" class="ir-help" aria-describedby="ir-recurring-{{.}}" aria-label="What recurring means">?</button><span role="tooltip" class="ir-tip" id="ir-recurring-{{.}}">Recurring means the incident record has at least one genuine reopening in retained history: it resolved, stayed absent past the 15-minute flap window, and came back.</span></span>{{end}}
+
+{{define "ir-sev"}}<span class="ir-sev ir-sev-{{.}}">{{.}}</span>{{end}}
+
+{{define "ir-time"}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.UTC}}">{{.Rel}}</time>{{else}}<span class="ir-quiet">—</span>{{end}}{{end}}
+
+{{define "ir-actions"}}<div class="ir-actions">
+  <a class="ir-timeline" href="{{.TimelineHref}}" aria-label="Timeline for {{.Name}} {{.Classification}}">Timeline</a>
+  <a class="ir-primary" href="{{.InvestigateHref}}" aria-label="Investigate {{.Name}} {{.Classification}}">Investigate</a>
+  <button type="button" class="ir-copy" data-href="{{.InvestigateHref}}" hidden aria-label="Copy incident link for {{.Name}} {{.Classification}}">Copy link</button>
+  <span class="ir-copystatus" role="status" aria-live="polite"></span>
+</div>{{end}}
+
+{{define "ir-status"}}<span class="ir-status tone-{{.StatusTone}}"><i aria-hidden="true"></i>{{.Status}}</span>{{end}}
+
+{{define "ir-groups"}}
+{{if .Groups}}
+<div class="ir-scroll"><table class="ir-table" aria-label="Incidents by resource">
+  <thead><tr>
+    <th scope="col" aria-sort="{{.Q.SortState "name"}}"><a href="{{.Q.SortHref "name"}}">Resource</a></th>
+    <th scope="col">Namespace</th>
+    {{if .Q.AllScope}}<th scope="col" aria-sort="{{.Q.SortState "cluster"}}"><a href="{{.Q.SortHref "cluster"}}">Cluster</a></th>{{end}}
+    <th scope="col" aria-sort="{{.Q.SortState "count"}}"><a href="{{.Q.SortHref "count"}}">Incidents</a></th>
+    <th scope="col" aria-sort="{{.Q.SortState "severity"}}"><a href="{{.Q.SortHref "severity"}}">Highest severity</a></th>
+    <th scope="col" aria-sort="{{.Q.SortState "last_seen"}}"><a href="{{.Q.SortHref "last_seen"}}">Last seen</a></th>
+  </tr></thead>
+  {{range .Groups}}
+  <tbody class="ir-group{{if .Expanded}} expanded{{end}}" data-id="{{.ID}}" data-scope="{{.Scope}}">
+    <tr class="ir-row">
+      <td data-label="Resource"><button type="button" class="ir-toggle" aria-expanded="{{.Expanded}}" aria-controls="{{.ID}}"><span class="ir-name">{{.Name}}</span><span class="ir-sr"> — show {{.Count}} finding{{if ne .Count 1}}s{{end}}</span></button>
+        <span class="ir-tags"><span class="ir-kind ir-kind-{{.Scope}}">{{.KindLabel}}</span>{{if .Recurring}}<span class="ir-recur" title="{{.Recurring}} finding{{if ne .Recurring 1}}s{{end}} reopened in retained history">↻ {{.Recurring}} recurring</span>{{end}}{{if .Historical}}<span class="ir-hist" title="Cluster not reporting: retained history only">Retained</span>{{end}}</span></td>
+      <td data-label="Namespace">{{if .Namespace}}<span class="ir-mono">{{.Namespace}}</span>{{else}}<span class="ir-quiet">Cluster-scoped</span>{{end}}</td>
+      {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}
+      <td data-label="Incidents" class="ir-num">{{.Count}}<small>{{.Open}} open</small></td>
+      <td data-label="Highest severity">{{template "ir-sev" .Severity}}</td>
+      <td data-label="Last seen">{{template "ir-time" .LastSeen}}</td>
+    </tr>
+    <tr class="ir-detail" id="{{.ID}}"><td colspan="{{$.Colspan}}">
+      <div class="ir-expanded">
+        <table class="ir-nested">
+          <caption class="ir-sr">Findings for {{.KindLabel}} {{.Name}}</caption>
+          <thead><tr>
+            <th scope="col">Finding</th><th scope="col">Severity</th><th scope="col">Status</th>
+            <th scope="col" class="ir-num">Reopens</th><th scope="col">First detected</th>
+            <th scope="col">Last seen</th><th scope="col"><span class="ir-sr">Actions</span></th>
+          </tr></thead>
+          <tbody>{{range .Findings}}
+            <tr>
+              <th scope="row" data-label="Finding"><b>{{.Classification}}</b>
+                <small>{{if eq .Scope "workload"}}Focus pod{{else}}Focus{{end}} <span class="ir-mono">{{.Focus}}</span> · <span title="{{.FocusNote}}">{{.FocusState}}</span><span class="ir-sr"> — {{.FocusNote}}</span>{{if .Historical}} · <span class="ir-hist">Retained</span>{{end}}</small></th>
+              <td data-label="Severity">{{template "ir-sev" .Severity}}</td>
+              <td data-label="Status">{{template "ir-status" .}}</td>
+              <td data-label="Reopens" class="ir-num">{{.ReopenCount}}</td>
+              <td data-label="First detected">{{template "ir-time" .FirstSeen}}</td>
+              <td data-label="Last seen">{{template "ir-time" .LastSeen}}</td>
+              <td class="ir-act">{{template "ir-actions" .}}</td>
+            </tr>{{end}}
+          </tbody>
+        </table>
+      </div>
+    </td></tr>
+  </tbody>
+  {{end}}
+</table></div>
+{{end}}
+{{end}}
+
+{{define "ir-records"}}
+{{if .Findings}}
+<div class="ir-scroll"><table class="ir-table ir-records" aria-label="Individual incidents">
+  <thead><tr>
+    <th scope="col" aria-sort="{{.Q.SortState "severity"}}"><a href="{{.Q.SortHref "severity"}}">Severity</a></th>
+    <th scope="col">Workload or resource</th>
+    <th scope="col">Namespace</th>
+    {{if .Q.AllScope}}<th scope="col" aria-sort="{{.Q.SortState "cluster"}}"><a href="{{.Q.SortHref "cluster"}}">Cluster</a></th>{{end}}
+    <th scope="col">Classification</th>
+    <th scope="col">Status</th>
+    <th scope="col" aria-sort="{{.Q.SortState "reopens"}}"><a href="{{.Q.SortHref "reopens"}}">Reopens</a></th>
+    <th scope="col" aria-sort="{{.Q.SortState "first_seen"}}"><a href="{{.Q.SortHref "first_seen"}}">First detected</a></th>
+    <th scope="col" aria-sort="{{.Q.SortState "last_seen"}}"><a href="{{.Q.SortHref "last_seen"}}">Last seen</a></th>
+    <th scope="col" aria-sort="{{.Q.SortState "restarts"}}"><a href="{{.Q.SortHref "restarts"}}">Restarts</a><small>Last recorded</small></th>
+    <th scope="col">Trend</th>
+    <th scope="col"><span class="ir-sr">Actions</span></th>
+  </tr></thead>
+  <tbody>{{range .Findings}}
+    <tr class="ir-rec{{if eq .Status "Resolved"}} ir-resolved{{end}}">
+      <td data-label="Severity">{{template "ir-sev" .Severity}}</td>
+      <td data-label="Workload or resource"><span class="ir-name">{{.Name}}</span>{{if .Historical}} <span class="ir-hist" title="Cluster not reporting: retained history only">Retained</span>{{end}}<small><span class="ir-mono">{{.Focus}}</span> · <span title="{{.FocusNote}}">{{.FocusState}}</span><span class="ir-sr"> — {{.FocusNote}}</span></small></td>
+      <td data-label="Namespace">{{if .Namespace}}<span class="ir-mono">{{.Namespace}}</span>{{else}}<span class="ir-quiet">Cluster-scoped</span>{{end}}</td>
+      {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}
+      <td data-label="Classification">{{.Classification}}</td>
+      <td data-label="Status">{{template "ir-status" .}}</td>
+      <td data-label="Reopens" class="ir-num">{{.ReopenCount}}</td>
+      <td data-label="First detected">{{template "ir-time" .FirstSeen}}</td>
+      <td data-label="Last seen">{{template "ir-time" .LastSeen}}</td>
+      <td data-label="Restarts" class="ir-num">{{if or .Restarts .TrendApplies}}{{.Restarts}}{{else}}<span class="ir-quiet" aria-hidden="true">—</span><span class="ir-sr">Not applicable</span>{{end}}</td>
+      <td data-label="Trend">{{if and .TrendApplies .Trend}}<span class="ir-trend ir-trend-{{.Trend}}">{{if eq .Trend "accelerating"}}↑ accelerating{{else}}→ {{.Trend}}{{end}}</span>{{else}}<span class="ir-quiet" aria-hidden="true">—</span><span class="ir-sr">No restart trend for this record.</span>{{end}}</td>
+      <td data-label="Actions">{{template "ir-actions" .}}</td>
+    </tr>{{end}}
+  </tbody>
+</table></div>
+{{end}}
+{{end}}

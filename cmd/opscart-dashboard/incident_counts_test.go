@@ -113,7 +113,8 @@ func TestLiveCriticalCountsAgreeAcrossSurfaces(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.handleIncidentsPage(rec, httptest.NewRequest(http.MethodGet, "/incidents?cluster=prod", nil))
 	page := rec.Body.String()
-	if !strings.Contains(page, "<b>5</b> open critical") || !strings.Contains(page, "4 live critical findings now") {
+	if !strings.Contains(page, `<strong class="bad">5</strong>Critical open`) ||
+		!strings.Contains(page, `<strong class="bad">4</strong> live critical findings now`) {
 		t.Errorf("registry labels do not distinguish open incidents (5) from live findings (4): %s", page[:min(len(page), 200)])
 	}
 	if strings.Contains(page, "active critical") || strings.Contains(page, "critical active") {
