@@ -348,6 +348,7 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/incidents", srv.handleIncidentsPage)
 	mux.HandleFunc("/security", srv.handleSecurityPage)
 	mux.HandleFunc("/waste", srv.handleWastePage)
+	mux.HandleFunc("/api/resource-efficiency/export", srv.handleResourceEfficiencyExport)
 	mux.HandleFunc("/settings", srv.handleSettingsPage)
 	mux.HandleFunc("/settings/diagnostics", srv.handleDiagnostics)
 	mux.HandleFunc("/metrics", srv.handleMetrics)
@@ -890,7 +891,7 @@ type overviewPageData struct {
 	SavingsPotential             float64
 	SecurityScore                int
 	SecurityColor                string
-	WasteCount                   int
+	ReviewFindings               int // Resource Efficiency findings; excludes operational
 	MonthlyCost                  float64
 	CostAvailable                bool
 	CostCoverage                 string
@@ -1018,7 +1019,7 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 	var podCount, nsCount, nodePoolCount int
 	var cpuUtil, memUtil int
 	var hasRequests bool
-	var wasteCount, reviewResources, securityScore, secFailed int
+	var reviewFindings, reviewResources, securityScore, secFailed int
 	var wrIssues []warRoomIssue
 	var featuredIssues []warRoomIssue
 	var criticalCount int
@@ -1097,8 +1098,8 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		}
 
 		if scan.wasteAudit != nil {
-			counts := analyzer.BuildWastePresentation(scan.wasteAudit).Counts
-			wasteCount, reviewResources = counts.Findings, counts.DistinctResources
+			// Resource Efficiency semantics: operational findings stay in War Room.
+			reviewResources, reviewFindings = reviewTotals(analyzer.BuildWastePresentation(scan.wasteAudit))
 		}
 	}
 	// NodeOptimizationAvailable reflects whether the scan actually produced
@@ -1229,7 +1230,7 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		PrivilegedContainers:                 privilegedContainers,
 		NonRootNotExplicitlyEnforced:         runningAsRoot,
 		UnprotectedNamespaceCount:            unprotectedNamespaces,
-		WasteCount:                           wasteCount,
+		ReviewFindings:                       reviewFindings,
 		NodeOptimizationAvailable:            nodeOptimizationAvailable,
 		NodeOptimizationHasProvenCandidate:   provenCount > 0,
 		NodeOptimizationProvenCount:          provenCount,

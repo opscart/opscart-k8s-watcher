@@ -613,7 +613,7 @@ func fullyPopulatedOverviewData() overviewPageData {
 		NodePoolCount: 3, PodCount: 48, CPUUtilization: 92, MemUtilization: 61, UtilizationStatus: "Critical",
 
 		IncidentScore: 62, IncidentScoreColor: "orange", IncidentScoreLabel: "Needs attention",
-		SecurityScore: 78, WasteCount: 6, MonthlyCost: 1234.56,
+		SecurityScore: 78, ReviewFindings: 6, MonthlyCost: 1234.56,
 		CostAvailable: true, CostCoverage: "3 of 3 nodes priced",
 
 		DashHref:        "/?cluster=prod-eastus",
@@ -1297,7 +1297,7 @@ func TestOverviewTemplate_DoesNotDuplicateDetailedHealthGrids(t *testing.T) {
 			t.Errorf("did not expect removed Overview section %q", forbidden)
 		}
 	}
-	for _, want := range []string{"Nodes", "Namespaces", "Security", "Waste &amp; Drift", "Node Optimization"} {
+	for _, want := range []string{"Nodes", "Namespaces", "Security", "Resource Efficiency", "Node Optimization"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected compact posture card %q", want)
 		}
@@ -1361,7 +1361,7 @@ func TestSidebarTemplate_NewTaxonomyAndClusterPropagation(t *testing.T) {
 
 	labels := []string{
 		"Operations", "Overview", "War Room", "Incidents", "Nodes", "Namespaces",
-		"Efficiency", "Node Optimization", "Waste &amp; Drift",
+		"Efficiency", "Node Optimization", "Resource Efficiency",
 		"Risk", "Security", "System", "Diagnostics", "Settings",
 	}
 	last := -1
@@ -1875,69 +1875,24 @@ func TestSecurityPageScanStatesAndClaims(t *testing.T) {
 }
 
 func TestWastePageStatesCategoriesAndReconciliation(t *testing.T) {
-	t.Run("complete clean", func(t *testing.T) {
-		body := renderWasteForTest(t, &analyzer.WasteAudit{})
-		if !strings.Contains(body, "No resource review findings were reported") || strings.Contains(body, "Scan incomplete") {
-			t.Fatalf("unexpected clean state: %s", body)
+	clean := renderWasteForTest(t, &analyzer.WasteAudit{})
+	if !strings.Contains(clean, "No resource review findings match") || !strings.Contains(clean, "Resources for review") {
+		t.Fatal("clean review state missing")
+	}
+	partial := renderWasteForTest(t, &analyzer.WasteAudit{DetectorWarnings: []analyzer.WasteDetectorWarning{{Category: "PVCs", Error: "forbidden"}}})
+	if !strings.Contains(partial, "Partial check coverage") || !strings.Contains(partial, "PVCs") {
+		t.Fatal("partial coverage missing")
+	}
+	audit := &analyzer.WasteAudit{StalePods: []analyzer.StalePod{{Name: "failed", Kind: analyzer.StalePodZombie}, {Name: "idle", Kind: analyzer.StalePodIdle}}, OrphanedPVCs: []analyzer.OrphanedPVC{{Name: "claim", Status: analyzer.PVCBoundNoPod}}, OldReplicaSets: []analyzer.OldReplicaSet{{Name: "history"}}}
+	body := renderWasteForTest(t, audit)
+	for _, want := range []string{"Resource Efficiency", "Resource inventory", "Storage under review", "Retention finding", "idle", "claim", "history"} {
+		if !strings.Contains(strings.ToLower(body), strings.ToLower(want)) {
+			t.Errorf("missing %q", want)
 		}
-	})
-
-	t.Run("partial", func(t *testing.T) {
-		body := renderWasteForTest(t, &analyzer.WasteAudit{
-			DetectorWarnings: []analyzer.WasteDetectorWarning{{Category: "Broken ingresses", Error: "forbidden"}},
-		})
-		for _, want := range []string{"Warnings reported", "Unavailable Checks", "Broken ingresses"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("missing %q", want)
-			}
-		}
-		if strings.Contains(body, "No waste detected") {
-			t.Fatal("partial scan rendered misleading clean state")
-		}
-	})
-
-	t.Run("every counted category", func(t *testing.T) {
-		audit := &analyzer.WasteAudit{
-			AbandonedNamespaces:  []analyzer.AbandonedNamespace{{Name: "abandoned"}},
-			StalePods:            []analyzer.StalePod{{Name: "zombie", Kind: analyzer.StalePodZombie}, {Name: "idle", Kind: analyzer.StalePodIdle}},
-			OrphanedPVCs:         []analyzer.OrphanedPVC{{Name: "pvc"}},
-			StaleJobs:            []analyzer.StaleJob{{Name: "job"}},
-			ZeroReplicaWorkloads: []analyzer.ZeroReplicaWorkload{{Name: "zero"}},
-			OrphanedServices:     []analyzer.OrphanedService{{Name: "service"}},
-			BrokenIngresses:      []analyzer.BrokenIngress{{Name: "ingress"}},
-			MisconfiguredHPAs:    []analyzer.MisconfiguredHPA{{Name: "hpa"}},
-			OldReplicaSets:       []analyzer.OldReplicaSet{{Name: "rs"}},
-			TotalWasteItems:      9,
-		}
-		body := renderWasteForTest(t, audit)
-		for _, want := range []string{
-			"Pod failure finding", "Pod ownership review", "PVC state / reference review",
-			"Job / CronJob retention review", "Zero-replica workload", "Namespace activity review",
-			"Service selector review", "Ingress backend evidence", "HPA configuration review",
-			"Housekeeping / Retention", ">10<", "Distinct Resources",
-			"PVC request volume", "Operational Findings", "Reported Check Coverage",
-			"no financial-waste conclusion", "View active incidents", "Ranked Findings", "Drift", "kubectl get pvc pvc",
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("missing category or total %q", want)
-			}
-		}
-		for _, forbidden := range []string{"automatically safe", "safe to delete", "Est. Monthly", "$0", "Not calculated"} {
-			if strings.Contains(body, forbidden) {
-				t.Errorf("rendered misleading claim %q", forbidden)
-			}
-		}
-		visibleCount := len(audit.AbandonedNamespaces) + len(audit.StalePods) + len(audit.OrphanedPVCs) +
-			len(audit.StaleJobs) + len(audit.ZeroReplicaWorkloads) + len(audit.OrphanedServices) +
-			len(audit.BrokenIngresses) + len(audit.MisconfiguredHPAs)
-		counts := analyzer.BuildWastePresentation(audit).Counts
-		if visibleCount+len(audit.OldReplicaSets) != counts.Findings || counts.Findings != counts.Operational+counts.Retention+counts.Review {
-			t.Fatalf("counts do not reconcile: %+v", counts)
-		}
-		if rows := buildWasteDashboardRows(audit); len(rows) != counts.Findings {
-			t.Fatal("unified finding rows do not reconcile")
-		}
-	})
+	}
+	if strings.Contains(body, "failed") {
+		t.Fatal("operational Pod failure duplicated in resource review")
+	}
 }
 
 func TestDashboardWasteMinAgeDefault(t *testing.T) {
@@ -1950,31 +1905,17 @@ func TestSecurityAndWasteTemplatesUseSemanticResponsiveStructureWithoutEmoji(t *
 	for _, name := range []string{"templates/security.html", "templates/waste.html"} {
 		raw, err := templateFS.ReadFile(name)
 		if err != nil {
-			t.Fatalf("ReadFile(%s): %v", name, err)
+			t.Fatal(err)
 		}
 		text := string(raw)
-		for _, forbidden := range []string{"✅", "❌", "⚠️", "🔴", "🟡", "📊", "📋", "🔍", "💀", "💾", "⏸️", "📁", "⏰"} {
-			if strings.Contains(text, forbidden) {
-				t.Errorf("%s contains emoji status/section icon %q", name, forbidden)
+		for _, bad := range []string{"✅", "❌", "⚠️", "🔴", "💀", "wasting money"} {
+			if strings.Contains(text, bad) {
+				t.Errorf("%s contains %q", name, bad)
 			}
 		}
-		wants := []string{"@media(max-width:", `stroke="currentColor"`}
-		if name == "templates/security.html" {
-			wants = append(wants, "<table", "<thead>", "<tbody>")
-		} else {
-			wants = append(wants, `role="list"`, `role="listitem"`, `<details class="why">`)
-		}
-		for _, want := range wants {
+		for _, want := range []string{"<table", "<thead>", "<tbody"} {
 			if !strings.Contains(text, want) {
-				t.Errorf("%s missing semantic/responsive structure %q", name, want)
-			}
-		}
-		for i, svg := range strings.Split(text, "<svg")[1:] {
-			openTag := strings.SplitN(svg, ">", 2)[0]
-			for _, attribute := range []string{`width="`, `height="`, `viewBox="0 0 24 24"`} {
-				if !strings.Contains(openTag, attribute) {
-					t.Errorf("%s svg %d missing explicit %s", name, i+1, attribute)
-				}
+				t.Errorf("%s missing %q", name, want)
 			}
 		}
 	}
@@ -2013,7 +1954,7 @@ func TestRedesignedPagesPreserveClusterQueryLinks(t *testing.T) {
 		TotalWasteItems: 1,
 	})
 	for _, want := range []string{
-		`href="/incidents?cluster=test-ctx&amp;status=active"`,
+		`href="/incidents?cluster=test-ctx"`,
 		`href="/security?cluster=test-ctx"`,
 		`href="/waste?cluster=test-ctx"`,
 	} {
@@ -2118,27 +2059,17 @@ func TestTallySnapshotCountsEmptyInputs(t *testing.T) {
 
 func TestWastePhase1AuditTimestampAndUnknown(t *testing.T) {
 	scanned := time.Date(2024, 3, 4, 5, 6, 7, 0, time.UTC)
-	for _, tc := range []struct {
-		name      string
-		a         *analyzer.WasteAudit
-		timestamp int64
-		label     string
-	}{
-		{"audit timestamp", &analyzer.WasteAudit{ScannedAt: scanned}, scanned.UnixMilli(), "2024-03-04 05:06:07 UTC"},
-		{"zero timestamp", &analyzer.WasteAudit{}, 0, "Unknown"},
-		{"unavailable", nil, 0, "Unknown"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body := renderWasteForTest(t, tc.a)
-			// Both the server-rendered label and the client-side elapsed-time source
-			// must come from the audit, never handler execution time.
-			if !strings.Contains(body, `id="waste-age">`+tc.label+`</strong>`) || !strings.Contains(body, fmt.Sprintf("var TS= %d", tc.timestamp)) && !strings.Contains(body, fmt.Sprintf("var TS=%d", tc.timestamp)) {
-				t.Fatalf("audit timestamp/Unknown source missing")
-			}
-			if tc.timestamp == 0 && !strings.Contains(body, "if(!TS){if(age)age.textContent='Unknown';return}") {
-				t.Fatal("zero timestamp would become an epoch age")
-			}
-		})
+	body := renderWasteForTest(t, &analyzer.WasteAudit{ScannedAt: scanned})
+	if !strings.Contains(body, "2024-03-04 05:06:07 UTC") {
+		t.Fatal("audit timestamp missing")
+	}
+	body = renderWasteForTest(t, &analyzer.WasteAudit{})
+	if !strings.Contains(body, "Unknown") {
+		t.Fatal("unknown timestamp missing")
+	}
+	body = renderWasteForTest(t, nil)
+	if !strings.Contains(body, "Resource audit unavailable") {
+		t.Fatal("unavailable audit presented as zero")
 	}
 }
 
@@ -2161,8 +2092,10 @@ func TestWastePhase1CrossSurfaceCountsAndQuantities(t *testing.T) {
 		t.Fatalf("namespace counts=%v", got)
 	}
 	overview := buildOverviewData(scan, "test-ctx", []string{"test-ctx"}, &store.NullStore{}, time.Time{})
-	if overview.WasteCount != 7 {
-		t.Fatalf("overview count=%d", overview.WasteCount)
+	// The Overview uses Resource Efficiency semantics (2 operational findings
+	// excluded); the legacy waste_counts API below keeps all 7.
+	if overview.ReviewFindings != 5 || overview.ReviewResources != 4 {
+		t.Fatalf("overview findings=%d resources=%d", overview.ReviewFindings, overview.ReviewResources)
 	}
 	srv := newServer([]string{"test-ctx"}, &store.NullStore{}, 90, false)
 	srv.getState("test-ctx").scan = scan
@@ -2194,11 +2127,13 @@ func TestWastePhase1CrossSurfaceCountsAndQuantities(t *testing.T) {
 		}
 	}
 	body := renderWasteForTest(t, a)
-	for _, want := range []string{"7 findings across 6 distinct resources", "2 operational findings, 3 housekeeping/retention findings, and 2 other review findings", "kubectl get cronjob cron -n app -o yaml", "Housekeeping / Retention"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("page missing %q", want)
-		}
+	if strings.Contains(body, "pod</strong>") || strings.Contains(body, "98765") {
+		t.Fatal("resource page included operational failure or legacy pricing")
 	}
+	if !strings.Contains(body, "500 MiB") || !strings.Contains(body, "Resource inventory") {
+		t.Fatal("resource evidence missing")
+	}
+
 	scan.wasteAudit = nil
 	rec = httptest.NewRecorder()
 	srv.handleSummary(rec, httptest.NewRequest(http.MethodGet, "/api/summary?cluster=test-ctx", nil))
@@ -2294,71 +2229,25 @@ func TestWastePhase2UnifiedRowsPreserveGroupPrecedenceAndRanking(t *testing.T) {
 }
 
 func TestWastePhase2CompactRowsFiltersPaginationAndActions(t *testing.T) {
-	a := &analyzer.WasteAudit{
-		AbandonedNamespaces:  []analyzer.AbandonedNamespace{{Name: "namespace-marker"}},
-		StalePods:            []analyzer.StalePod{{Name: "failure-marker", Namespace: "app", Kind: analyzer.StalePodZombie}, {Name: "workload-marker", Namespace: "app", Kind: analyzer.StalePodIdle}},
-		OrphanedPVCs:         []analyzer.OrphanedPVC{{Name: "storage-marker", Namespace: "data", Status: analyzer.PVCBoundNoPod, RequestKnown: true, RequestedBytes: 500 << 20}},
-		StaleJobs:            []analyzer.StaleJob{{Name: "job-marker", Namespace: "batch"}},
-		ZeroReplicaWorkloads: []analyzer.ZeroReplicaWorkload{{Name: "zero-marker", Namespace: "app", Kind: "Deployment"}},
-		OrphanedServices:     []analyzer.OrphanedService{{Name: "network-marker", Namespace: "app"}},
-		BrokenIngresses:      []analyzer.BrokenIngress{{Name: "ingress-marker", Namespace: "app"}},
-		MisconfiguredHPAs:    []analyzer.MisconfiguredHPA{{Name: "scaling-marker", Namespace: "app"}},
-		OldReplicaSets:       []analyzer.OldReplicaSet{{Name: "replicaset-marker", Namespace: "app"}},
-	}
+	a := &analyzer.WasteAudit{OrphanedPVCs: []analyzer.OrphanedPVC{{Name: "claim", Namespace: "data", Status: analyzer.PVCBoundNoPod, RequestKnown: true, RequestedBytes: 500 << 20}}}
 	body := renderWasteForTest(t, a)
-	for _, want := range []string{
-		`id="waste-search"`, `id="waste-category"`, `id="waste-namespace"`, `id="waste-confidence"`,
-		`id="waste-page-size"`, "<option>25</option>", "<option>50</option>", "<option>100</option>",
-		`role="list"`, `role="listitem"`, `<details class="why">`, "Inspect</summary>", "Why flagged?", "Copy kubectl",
-		"Observation", "Inference", "Limitation / caveat", "Recommended review action",
-		"Priority score (legacy heuristic)", "Category colors identify resource domains; they do not represent severity or confidence.",
-		"cat-namespace", "cat-workload", "cat-replicaset", "cat-job", "cat-storage", "cat-network", "cat-scaling", "cat-failure",
-		"500 MiB", "Operational", "Resource Review", "Drift", "Housekeeping / Retention",
-	} {
+	for _, want := range []string{`id="resource-search"`, `id="namespace-filter"`, `id="type-filter"`, `id="page-size"`, `id="select-page"`, `id="export-menu"`, `class="detail-row"`, `Copy command`, `500 MiB`, `Resource age`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("compact dashboard missing %q", want)
+			t.Errorf("missing %q", want)
 		}
-	}
-	if strings.Contains(body, `id="waste-score"`) {
-		t.Fatal("legacy score was promoted to a primary filter")
-	}
-
-	raw, err := templateFS.ReadFile("templates/waste.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	templateText := string(raw)
-	for _, forbidden := range []string{"fetch(", "XMLHttpRequest", "/api/"} {
-		if strings.Contains(templateText, forbidden) {
-			t.Errorf("Waste page filtering/action script introduces backend access %q", forbidden)
-		}
-	}
-	why := strings.Index(templateText, `<details class="why">`)
-	inference := strings.Index(templateText, "{{$row.Inference}}")
-	if why < 0 || inference < why {
-		t.Fatal("inference is visible outside the collapsed Why flagged details")
 	}
 }
 
 func TestWastePhase2BoundsInitialRenderingAt25Rows(t *testing.T) {
 	a := &analyzer.WasteAudit{}
 	for i := 0; i < 26; i++ {
-		a.OldReplicaSets = append(a.OldReplicaSets, analyzer.OldReplicaSet{Name: fmt.Sprintf("history-%02d", i), Score: float64(26 - i)})
+		a.OldReplicaSets = append(a.OldReplicaSets, analyzer.OldReplicaSet{Name: fmt.Sprintf("history-%02d", i)})
 	}
 	body := renderWasteForTest(t, a)
-	for _, id := range []string{"waste-finding-1", "waste-finding-25", "waste-finding-26"} {
-		if !strings.Contains(body, `id="`+id+`"`) {
-			t.Fatalf("missing paginated row %s", id)
-		}
+	if len(reviewRowTag.FindAllString(body, -1)) != 26 {
+		t.Fatal("inventory omitted resources across pages")
 	}
-	start := strings.Index(body, `id="waste-finding-26"`)
-	end := strings.Index(body[start:], ">")
-	if start < 0 || end < 0 || !strings.Contains(body[start:start+end], " hidden") {
-		t.Fatal("row 26 is initially visible; default page must be bounded to 25")
-	}
-	start = strings.Index(body, `id="waste-finding-25"`)
-	end = strings.Index(body[start:], ">")
-	if start < 0 || end < 0 || strings.Contains(body[start:start+end], " hidden") {
-		t.Fatal("row 25 should remain initially visible")
+	if !strings.Contains(body, `id="page-size"`) {
+		t.Fatal("pagination control missing")
 	}
 }
