@@ -15,23 +15,38 @@
 {{.Sidebar}}
 <main class="main oc-ui ir">
   <header class="oc-head ir-head">
-    <div>
-      <h1>Incidents</h1>
-      <p class="ir-sub">Retained incident history{{if .Q.AllScope}} across {{len .Clusters}} configured clusters{{else}} for {{.ScopeLabel}}{{end}}: recurring failures and the way back into each investigation.</p>
-    </div>
+    <h1>Incidents</h1>
     <div class="ir-headside">
       {{if not .Q.AllScope}}<p class="ir-scan">Last successful scan {{if .LastScan.ISO}}<time datetime="{{.LastScan.ISO}}" title="{{.LastScan.UTC}}">{{.LastScan.Rel}}</time>{{else}}<b>not recorded</b>{{end}}</p>{{end}}
       {{if not (or .Unsupported .LoadError)}}<a class="ir-export" href="{{.Q.ExportHref}}" download><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg>Export CSV</a>{{end}}
     </div>
   </header>
 
-  <aside class="oc-panel ir-live" aria-label="Live findings">
-    {{if .Reporting}}
-    <p><strong class="{{if .LiveCrit}}bad{{end}}">{{.LiveCrit}}</strong> live critical finding{{if ne .LiveCrit 1}}s{{end}} now{{if .Q.AllScope}} across {{.Reporting}} reporting cluster{{if ne .Reporting 1}}s{{end}}{{end}}. Live findings come from the latest scan; the counts below are retained incident records.</p>
-    <p class="ir-wr">Need immediate triage? {{range $i, $w := .WarRoom}}{{if $i}} · {{end}}<a href="{{$w.Href}}">War Room{{if $.Q.AllScope}}: {{$w.Label}}{{end}} <span aria-hidden="true">→</span></a>{{end}}</p>
-    {{else}}
-    <p>No cluster in this view is currently reporting, so no live findings are claimed. Everything below is retained history.</p>
-    {{end}}
+  <aside class="oc-panel ir-live" aria-label="Live findings and retained records">
+    <p class="ir-strip">
+      {{- if .Reporting}}<span><strong class="{{if .LiveCrit}}bad{{end}}">{{.LiveCrit}}</strong>
+        {{- " "}}live critical finding{{if ne .LiveCrit 1}}s{{end}} now
+        {{- if .Q.AllScope}} across {{.Reporting}} reporting cluster{{if ne .Reporting 1}}s{{end}}{{end}}</span>
+      {{- else}}<span>No cluster in this view is currently reporting, so no live findings are claimed.
+        Everything below is retained history.</span>{{end}}
+      {{if not (or .Unsupported .LoadError)}}<span class="ir-dot" aria-hidden="true">·</span>
+      <span><strong>{{.Counts.Open}}</strong> open incident record{{if ne .Counts.Open 1}}s{{end}}
+        {{- if .Q.Narrowed}} matching the search and filters{{end}}</span>{{end}}
+    </p>
+    <details class="ir-why">
+      <summary>Why counts differ <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.1"/></svg></summary>
+      <p>Live critical findings come from
+        {{if .Q.AllScope}}each reporting cluster's{{else}}the cluster's{{end}} latest scan and ignore the
+        filters on this page. Open incident records are retained history: one record per resource and
+        classification, kept open until the finding has stayed absent through the resolution delay
+        {{- if .NotCurrent}}, and including clusters that are not reporting{{end}}.
+        Records can therefore outnumber live findings.</p>
+    </details>
+    {{if .Reporting}}<nav class="ir-wr" aria-label="War Room">
+      {{- range $i, $w := .WarRoom}}{{if $i}}<span aria-hidden="true"> · </span>{{end}}
+      <a href="{{$w.Href}}">War Room{{if $.Q.AllScope}}: {{$w.Label}}{{end}} <span aria-hidden="true">→</span></a>
+      {{- end}}</nav>{{end}}
   </aside>
 
   {{if .Q.AllScope}}
@@ -129,13 +144,21 @@
 {{define "ir-time"}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.UTC}}">{{.Rel}}</time>{{else}}<span class="ir-quiet">—</span>{{end}}{{end}}
 
 {{define "ir-actions"}}<div class="ir-actions">
-  <a class="ir-timeline" href="{{.TimelineHref}}" aria-label="Timeline for {{.Name}} {{.Classification}}">Timeline</a>
-  <a class="ir-primary" href="{{.InvestigateHref}}" aria-label="Investigate {{.Name}} {{.Classification}}">Investigate</a>
-  <button type="button" class="ir-copy" data-href="{{.InvestigateHref}}" hidden aria-label="Copy incident link for {{.Name}} {{.Classification}}">Copy link</button>
+  <a class="ir-timeline" href="{{.TimelineHref}}"
+    aria-label="Timeline for {{.Name}} {{.Classification}}">Timeline <span aria-hidden="true">→</span></a>
+  <a class="ir-primary" href="{{.InvestigateHref}}"
+    aria-label="Investigate {{.Name}} {{.Classification}}">Investigate <span aria-hidden="true">→</span></a>
+  <button type="button" class="ir-copy" data-href="{{.InvestigateHref}}" hidden title="Copy link"
+    aria-label="Copy incident link for {{.Name}} {{.Classification}}"><svg viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg></button>
   <span class="ir-copystatus" role="status" aria-live="polite"></span>
 </div>{{end}}
 
-{{define "ir-status"}}<span class="ir-status tone-{{.StatusTone}}"><i aria-hidden="true"></i>{{.Status}}</span>{{end}}
+{{/* Lifecycle status pill: a distinct icon per status plus its label. */}}
+{{define "ir-status"}}<span class="ir-status ir-status-{{.Status}} tone-{{.StatusTone}}">
+  {{- if eq .Status "Reopened"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+  {{- else if eq .Status "Resolved"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>
+  {{- else}}<i aria-hidden="true"></i>{{end}}{{.Status}}</span>{{end}}
 
 {{define "ir-groups"}}
 {{if .Groups}}
@@ -149,9 +172,10 @@
     <th scope="col" aria-sort="{{.Q.SortState "last_seen"}}"><a href="{{.Q.SortHref "last_seen"}}">Last seen</a></th>
   </tr></thead>
   {{range .Groups}}
-  <tbody class="ir-group{{if .Expanded}} expanded{{end}}" data-id="{{.ID}}" data-scope="{{.Scope}}">
+  <tbody class="ir-group{{if .Expanded}} expanded{{end}}" data-id="{{.ID}}" data-scope="{{.Scope}}"
+    data-severity="{{.Severity}}">
     <tr class="ir-row">
-      <td data-label="Resource"><button type="button" class="ir-toggle" aria-expanded="{{.Expanded}}" aria-controls="{{.ID}}"><span class="ir-name">{{.Name}}</span><span class="ir-sr"> — show {{.Count}} finding{{if ne .Count 1}}s{{end}}</span></button>
+      <td data-label="Resource" class="ir-res"><button type="button" class="ir-toggle" aria-expanded="{{.Expanded}}" aria-controls="{{.ID}}"><span class="ir-name">{{.Name}}</span><span class="ir-sr"> — show {{.Count}} finding{{if ne .Count 1}}s{{end}}</span></button>
         <span class="ir-tags"><span class="ir-kind ir-kind-{{.Scope}}">{{.KindLabel}}</span>{{if .Recurring}}<span class="ir-recur" title="{{.Recurring}} finding{{if ne .Recurring 1}}s{{end}} reopened in retained history">↻ {{.Recurring}} recurring</span>{{end}}{{if .Historical}}<span class="ir-hist" title="Cluster not reporting: retained history only">Retained</span>{{end}}</span></td>
       <td data-label="Namespace">{{if .Namespace}}<span class="ir-mono">{{.Namespace}}</span>{{else}}<span class="ir-quiet">Cluster-scoped</span>{{end}}</td>
       {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}

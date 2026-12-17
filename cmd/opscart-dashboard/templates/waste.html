@@ -76,13 +76,13 @@
 <small>Finding count</small>
 </div>
 <div class="bars">{{range .Model.Categories}}<button type="button" class="bar-row" data-category="{{.Label}}">
-<span>{{.Label}}</span>
+<span title="{{.Label}}">{{.Label}}</span>
 <span class="bar-track">
-<span style="width:{{.Width}}%">
-</span>
-</span>
+<span class="bar" style="width:{{.Width}}%"></span>
 <strong>{{.Count}}</strong>
+</span>
 </button>{{end}}</div>
+<div class="bar-axis" aria-hidden="true"></div>
 </section>
 <section class="eff-panel">
 <div class="panel-heading">
@@ -90,21 +90,22 @@
 <small>Finding count</small>
 </div>
 <div class="bars">{{range .VisibleNamespaces}}<button type="button" class="bar-row" data-namespace="{{.Label}}">
-<span>{{.Label}}</span>
+<span title="{{.Label}}">{{.Label}}</span>
 <span class="bar-track">
-<span style="width:{{.Width}}%">
-</span>
-</span>
+<span class="bar" style="width:{{.Width}}%"></span>
 <strong>{{.Count}}</strong>
+</span>
 </button>{{end}}{{if .MoreNamespaces}}<div id="more-namespaces" hidden>{{range $i,$bar := .Model.Namespaces}}{{if ge $i 6}}<button type="button" class="bar-row" data-namespace="{{$bar.Label}}">
-<span>{{$bar.Label}}</span>
+<span title="{{$bar.Label}}">{{$bar.Label}}</span>
 <span class="bar-track">
-<span style="width:{{$bar.Width}}%">
-</span>
-</span>
+<span class="bar" style="width:{{$bar.Width}}%"></span>
 <strong>{{$bar.Count}}</strong>
+</span>
 </button>{{end}}{{end}}</div>
-<button type="button" id="show-namespaces" class="more-link">Show all {{len .Model.Namespaces}} namespaces</button>{{end}}</div>
+{{end}}</div>
+<div class="bar-axis" aria-hidden="true"></div>
+{{if .MoreNamespaces}}<button type="button" id="show-namespaces" class="more-link">
+Show all {{len .Model.Namespaces}} namespaces</button>{{end}}
 </section>
 </div>
 <section class="eff-panel inventory" id="inventory">
@@ -125,8 +126,9 @@
 </button>
 <button type="button" data-tab="Retention">Retention <span>{{.Model.CountCategory "Retention"}}</span>
 </button>
-<button type="button" data-tab="Other">Other <span>{{.Model.CountCategory "Other"}}</span>
-</button>
+{{/* Hidden when empty; drilldowns and exports never target an absent tab. */}}
+{{with .Model.CountCategory "Other"}}<button type="button" data-tab="Other">Other <span>{{.}}</span>
+</button>{{end}}
 </div>
 <div class="inventory-controls">
 <label>Search resources<input type="search" id="resource-search" placeholder="Name, kind or finding">
@@ -189,11 +191,12 @@
 <strong>{{.Name}}</strong>
 </td>
 <td>
-<span class="type-badge">{{.TypeLabel}}</span>
+<span class="type-badge" data-kind="{{.Kind}}">{{.TypeLabel}}</span>
 </td>
 <td>{{if .Namespace}}{{.Namespace}}{{else}}Cluster-scoped{{end}}</td>
 <td>
-<span class="finding-pill">{{.FindingLabel}}</span>{{if gt (len .Findings) 1}} <small>+{{sub (len .Findings) 1}} {{plural (sub (len .Findings) 1) "finding" "findings"}}</small>{{end}}</td>
+<span class="finding-pill" data-category="{{.Category}}">{{.FindingLabel}}</span>
+{{- if gt (len .Findings) 1}} <small>+{{sub (len .Findings) 1}} {{plural (sub (len .Findings) 1) "finding" "findings"}}</small>{{end}}</td>
 <td>
 <span class="age-badge">{{.Age}}</span>
 </td>

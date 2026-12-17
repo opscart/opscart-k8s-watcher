@@ -113,6 +113,12 @@ func (q incidentsQuery) Filtered() bool {
 		q.Recurring || q.Resource != "" || q.Status != store.RegistryStatusOpen
 }
 
+// Narrowed reports whether the summary counts are filtered. It mirrors
+// CountRegistry, which ignores status, severity and recurring for them.
+func (q incidentsQuery) Narrowed() bool {
+	return q.Search != "" || q.Namespace != "" || q.IssueType != "" || q.Resource != ""
+}
+
 // With returns a modified copy; callers adjust only what a link changes.
 func (q incidentsQuery) With(change func(*incidentsQuery)) incidentsQuery {
 	change(&q)

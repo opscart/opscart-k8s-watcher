@@ -16,8 +16,7 @@
 .ir-mono {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}
 
 /* Header */
-.ir-head {align-items:flex-end}
-.ir-sub {color:var(--quiet);font-size:1.02rem;max-width:52rem}
+.ir-head {align-items:center}
 .ir-headside {display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .ir-scan {color:var(--quiet);font-size:.92rem}
 .ir-scan time {color:var(--ink);font-weight:600}
@@ -29,9 +28,21 @@
 .ir-export svg {width:1.1rem;height:1.1rem}
 
 /* Live findings and cluster availability */
-.ir-live {display:flex;flex-wrap:wrap;gap:.3rem 1.5rem;align-items:baseline;border-color:#4a64a0;background:#0e1f3a}
-.ir-live strong {font-size:1.15rem}
-.ir-wr {color:var(--quiet)}
+/* Compact strip: live findings, open records, a disclosure for why they
+   differ and the War Room link. */
+.ir .ir-live {
+  display:flex;flex-wrap:wrap;gap:.35rem 1.25rem;align-items:center;margin-top:.8rem;
+  padding:.55rem 1.1rem;border-color:#4a64a0;background:#0e1f3a;
+}
+.ir-strip {display:flex;flex-wrap:wrap;gap:.25rem .55rem;align-items:baseline}
+.ir-strip strong {font-size:1.1rem}
+.ir-dot {color:var(--quiet)}
+.ir-why {color:var(--quiet);font-size:.92rem}
+.ir-why>summary {display:inline-flex;align-items:center;gap:.35rem;color:var(--link);font-weight:600}
+.ir-why>summary svg {width:1.05rem;height:1.05rem}
+.ir-why[open] {flex-basis:100%;order:3}
+.ir-why p {margin-top:.35rem;max-width:62rem;color:var(--ink)}
+.ir-wr {margin-left:auto;white-space:nowrap}
 .ir-clusters h2 {font-size:1.1rem}
 .ir-clusters p {color:var(--quiet);font-size:.92rem}
 .ir-clusters ul {list-style:none;margin-top:.4rem;font-size:.92rem}
@@ -85,8 +96,10 @@
 
 /* Tables */
 .ir .ir-panel {padding:0;overflow:visible}
-.ir-scroll {overflow-x:auto}
-.ir :is(td,th) {padding:.65rem .8rem;font-size:.98rem;vertical-align:middle}
+/* Positioned so visually hidden (absolute) cell text stays inside the scroll
+   box; otherwise it escapes the clip and widens the whole page. */
+.ir-scroll {overflow-x:auto;position:relative}
+.ir :is(td,th) {padding:.5rem .8rem;font-size:.95rem;vertical-align:middle}
 .ir th {background:transparent;font-size:.84rem;letter-spacing:.02em;white-space:nowrap}
 .ir th a {color:#e5edf8;font-weight:600}
 .ir th small {display:block;text-transform:none;color:var(--quiet);font-weight:400;font-size:.76rem}
@@ -95,12 +108,12 @@
 .ir-table>thead th:first-child {padding-left:3rem}
 .ir-records>thead th:first-child {padding-left:.8rem}
 .ir-num {text-align:center;white-space:nowrap}
-.ir-num small {display:block;color:var(--quiet);font-size:.78rem}
+.ir-num small {display:block;color:var(--quiet);font-size:.76rem;line-height:1.2}
 .ir-row {cursor:pointer}
 .ir-row:hover {background:#172a41}
 .ir-toggle {
-  display:flex;align-items:center;gap:.8rem;background:none;border:0;cursor:pointer;
-  font-weight:800;font-size:1.08rem;text-align:left;padding:.1rem 0;
+  display:inline-flex;align-items:center;gap:.8rem;background:none;border:0;cursor:pointer;
+  font-weight:700;font-size:1rem;text-align:left;padding:.2rem 0;min-height:1.75rem;
 }
 .ir-toggle::before {
   content:"";width:.55rem;height:.55rem;flex:none;margin:0 .3rem .25rem .6rem;
@@ -108,11 +121,11 @@
 }
 .ir-toggle[aria-expanded=true]::before {transform:rotate(45deg)}
 .ir-name {font-weight:700;overflow-wrap:anywhere}
-.ir-tags {display:flex;flex-wrap:wrap;gap:.35rem;margin:.25rem 0 0 2.25rem}
+.ir-tags {display:inline-flex;flex-wrap:wrap;gap:.35rem;margin-left:.6rem;vertical-align:middle}
 .ir-records .ir-name+small,.ir-rec td small {display:block;color:var(--quiet);font-size:.8rem}
 .ir-kind,.ir-recur,.ir-hist {
-  display:inline-flex;align-items:center;border-radius:20px;padding:.05rem .6rem;font-size:.78rem;font-weight:600;
-  border:1px solid currentColor;white-space:nowrap;
+  display:inline-flex;align-items:center;border-radius:20px;padding:0 .5rem;font-size:.72rem;font-weight:600;
+  border:1px solid currentColor;white-space:nowrap;line-height:1.45;
 }
 .ir-kind {color:var(--cyan)}
 .ir-kind-node {color:#c3a6ff}
@@ -128,18 +141,28 @@
 .ir-sev-high {color:var(--yellow)}
 .ir-sev-medium {color:#a9c1df}
 .ir-sev-low,.ir-sev-unknown {color:var(--quiet)}
-.ir-status {display:inline-flex;align-items:center;gap:.4rem;font-weight:600;white-space:nowrap}
-.ir-status i {width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+/* Lifecycle status pills: text plus a distinct icon, never colour alone. */
+.ir-status {
+  display:inline-flex;align-items:center;gap:.35rem;white-space:nowrap;font-weight:600;font-size:.85rem;
+  border:1px solid currentColor;border-radius:20px;padding:.06rem .6rem .06rem .45rem;
+  background:color-mix(in srgb,currentColor 10%,transparent);
+}
+.ir-status i {width:.5rem;height:.5rem;border-radius:50%;background:currentColor}
+.ir-status svg {width:.85rem;height:.85rem;stroke-width:2.2}
 .ir-trend {font-weight:600;white-space:nowrap}
 .ir-trend-accelerating {color:var(--red)}
 .ir-resolved td {color:var(--quiet)}
 
 /* Elevated blue expansion */
+.ir-group {--accent:#a9c1df}
+.ir-group[data-severity=critical] {--accent:var(--red)}
+.ir-group[data-severity=high] {--accent:var(--yellow)}
+.ir-group[data-severity=low],.ir-group[data-severity=unknown] {--accent:var(--quiet)}
 .ir-group.expanded {
   position:relative;background:linear-gradient(160deg,var(--sel-a),var(--sel-b));
-  outline:2px solid var(--blue);outline-offset:-2px;border-radius:12px;
-  box-shadow:0 0 0 1px #5d8bff55,0 12px 32px #00000088,0 0 28px #2f6bff40;
+  outline:1px solid #3d5c93;outline-offset:-1px;box-shadow:0 10px 28px #00000070;
 }
+.ir-group.expanded>tr>td:first-child {box-shadow:inset 4px 0 0 var(--accent)}
 .ir-group.expanded>.ir-row:hover {background:transparent}
 .ir-group.expanded>.ir-row td {border-bottom:0}
 .ir-detail {display:none}
@@ -155,25 +178,40 @@ html:not(.js) .ir-detail,.ir-group.expanded>.ir-detail {display:table-row}
 .ir .ir-nested tbody th {font-weight:400;text-align:left;text-transform:none;letter-spacing:normal;white-space:normal;
   color:var(--ink);font-size:.9rem;min-width:12rem}
 .ir-nested tbody th small {display:block;color:var(--quiet);font-size:.8rem;overflow-wrap:anywhere}
-.ir-nested .ir-act {width:15rem}
-.ir-nested .ir-actions {margin-top:0;justify-content:flex-end;gap:.35rem}
-.ir-nested .ir-actions>a,.ir-nested .ir-copy {min-height:1.7rem;padding:.05rem .6rem;font-size:.82rem}
-.ir-actions {display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.6rem}
-.ir .ir-actions>a,.ir .ir-copy {
-  display:inline-flex;align-items:center;justify-content:center;min-height:2.2rem;padding:.2rem .9rem;
-  border-radius:7px;border:1px solid var(--edge);background:rgba(8,20,44,.7);color:var(--ink);
-  font-weight:700;font-size:.92rem;cursor:pointer;white-space:nowrap;
+.ir-nested .ir-act {width:1%;white-space:nowrap}
+.ir-nested .ir-actions {margin-top:0;justify-content:flex-end}
+/* Timeline (text link) · Investigate (primary) · copy icon, on one row. */
+.ir-actions {position:relative;display:flex;flex-wrap:nowrap;gap:.6rem;align-items:center;margin-top:.6rem}
+.ir .ir-actions>a.ir-timeline {
+  color:var(--link);font-weight:600;font-size:.9rem;white-space:nowrap;padding:.3rem .2rem;
 }
-.ir .ir-actions>a.ir-primary {background:linear-gradient(120deg,#3b63f0,#2548c9);border-color:#7c9bff;color:#fff}
-.ir .ir-actions>a:hover,.ir .ir-copy:hover {text-decoration:none;filter:brightness(1.18)}
-.ir-copystatus {color:var(--green);font-size:.85rem}
+.ir .ir-actions>a.ir-primary {
+  display:inline-flex;align-items:center;gap:.35rem;min-height:2rem;padding:.15rem .85rem;border-radius:7px;
+  border:1px solid #7c9bff;background:linear-gradient(120deg,#3b63f0,#2548c9);color:#fff;
+  font-weight:700;font-size:.88rem;white-space:nowrap;
+}
+.ir .ir-copy {
+  display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;flex:none;
+  border-radius:7px;border:1px solid var(--edge);background:rgba(8,20,44,.7);cursor:pointer;
+}
+.ir .ir-copy svg {width:1rem;height:1rem}
+.ir .ir-actions>a.ir-primary:hover,.ir .ir-copy:hover {text-decoration:none;filter:brightness(1.18)}
+.ir-copystatus {
+  position:absolute;right:0;top:calc(100% + .2rem);z-index:2;white-space:nowrap;
+  color:var(--green);font-size:.8rem;background:var(--panel);padding:0 .3rem;border-radius:4px;
+}
+.ir-copystatus:empty {display:none}
+.ir-copystatus.bad {color:var(--red);white-space:normal;width:max-content;max-width:16rem}
 .ir-records :is(td,th) {padding:.55rem .45rem;overflow-wrap:normal}
 .ir-records th {white-space:normal;font-size:.76rem;line-height:1.2}
 .ir-records td:nth-child(2) {overflow-wrap:anywhere;min-width:11rem}
 .ir-records .ir-sev,.ir-records .ir-trend {white-space:nowrap}
-.ir-records .ir-actions {margin-top:0;flex-direction:column;align-items:stretch;gap:.3rem}
-.ir-records .ir-actions>a,.ir-records .ir-copy {min-height:1.7rem;padding:.05rem .55rem;font-size:.8rem}
-.ir-records .ir-copystatus:empty {display:none}
+/* The records table has eleven columns, so its actions use the compact
+   arrangement: Timeline above, Investigate and copy below. */
+.ir-records td:last-child {width:8.6rem}
+.ir-records .ir-actions {margin-top:0;flex-wrap:wrap;justify-content:flex-end;gap:.3rem .4rem}
+.ir-records .ir-actions>a.ir-primary {min-height:1.8rem;padding:.05rem .6rem;font-size:.82rem}
+.ir-records .ir-copy {width:1.8rem;height:1.8rem}
 
 /* Pager and empty states */
 .ir-pager {padding:.75rem 1.2rem;color:var(--quiet);border-top:1px solid var(--rule)}
@@ -191,11 +229,13 @@ html:not(.js) .ir-detail,.ir-group.expanded>.ir-detail {display:table-row}
   .ir .ir-nested tbody th {min-width:10rem}
 }
 @media(max-width:1100px) {
-  .ir-records .ir-actions {flex-wrap:wrap}
   .ir .ir-nested :is(th,td) {padding:.35rem .35rem;font-size:.85rem}
-  .ir-nested .ir-act {width:6.2rem}
-  .ir-nested .ir-actions {flex-direction:column;align-items:stretch;gap:.25rem}
-  .ir-nested .ir-actions>a,.ir-nested .ir-copy {padding:.05rem .4rem;font-size:.78rem}
+  /* Too narrow for one row: Timeline above, Investigate and copy below. */
+  .ir-nested .ir-act {width:8.8rem;white-space:normal}
+  .ir .ir-nested thead th {white-space:normal;overflow-wrap:normal}
+  .ir .ir-nested tbody th {min-width:8rem}
+  .ir-actions {flex-wrap:wrap;justify-content:flex-end;gap:.3rem .4rem}
+  .ir .ir-actions>a.ir-primary {padding:.05rem .6rem;font-size:.82rem}
   .ir thead th small {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 }
 
@@ -216,7 +256,7 @@ html:not(.js) .ir-detail,.ir-group.expanded>.ir-detail {display:table-row}
   .ir-table>tbody>.ir-detail>td {display:block;padding:0 .6rem .8rem}
   .ir-table>tbody>.ir-detail>td::before {display:none}
   .ir-num {text-align:left}
-  .ir-tags {margin-left:2rem}
+  .ir-tags {margin-left:0}
   .ir-nested,.ir-nested tbody,.ir-nested tr {display:block}
   .ir-nested thead {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .ir-nested tr {border-bottom:1px solid #2d3f68;padding:.35rem 0}
@@ -227,7 +267,9 @@ html:not(.js) .ir-detail,.ir-group.expanded>.ir-detail {display:table-row}
   }
   .ir .ir-nested tbody th {min-width:0}
   .ir-nested .ir-act {width:auto}
-  .ir-nested .ir-actions {flex-direction:row;flex-wrap:wrap;justify-content:flex-start}
+  .ir-nested .ir-actions {flex-wrap:nowrap}
+  .ir-nested .ir-actions {justify-content:flex-start;padding-bottom:1.1rem}
+  .ir-wr {margin-left:0}
 }
 @media(max-width:530px) {
   .ir-filters select {flex:1 1 45%}

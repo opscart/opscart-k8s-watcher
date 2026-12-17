@@ -66,11 +66,14 @@
         const link = new URL(button.dataset.href, location.origin).href;
         try {
           await navigator.clipboard.writeText(link);
+          status.classList.remove('bad');
           status.textContent = 'Link copied';
         } catch {
+          status.classList.add('bad');
           status.textContent = 'Copy failed. Use Investigate and copy the address.';
         }
-        setTimeout(() => { status.textContent = ''; }, 4000);
+        clearTimeout(button.statusTimer);
+        button.statusTimer = setTimeout(() => { status.textContent = ''; }, 4000);
       });
     });
   }

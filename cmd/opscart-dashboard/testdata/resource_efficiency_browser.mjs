@@ -149,6 +149,59 @@ try {
     return { text: $('export-status').textContent, error: $('export-status').classList.contains('error') };`);
   check('stale selection export shows actionable error', state.error && /Reload the page/.test(state.text) && /1 of 2/.test(state.text), state.text);
 
+  // Presentation: empty Other tab hidden, kind badges, indicators, chart axis.
+  await open();
+  state = await js(`${helpers}
+    const badge = kind => document.querySelector('.type-badge[data-kind="' + kind + '"]');
+    const color = el => el && getComputedStyle(el).color;
+    const axes = [...document.querySelectorAll('.eff-charts .eff-panel')].map(panel => {
+      const scale = panel.querySelector('.axis-scale'), width = scale.getBoundingClientRect().width;
+      const ticks = [...scale.children].map(t => Number(t.textContent));
+      const max = Math.max(...[...panel.querySelectorAll('.bar-row strong')].map(n => Number(n.textContent)));
+      const bars = [...panel.querySelectorAll('.bar-row:not([hidden])')].filter(r => r.offsetParent).map(r => ({
+        ratio: r.querySelector('.bar').getBoundingClientRect().width / width,
+        want: Number(r.querySelector('strong').textContent) / max }));
+      const tickPos = [...scale.children].map(t => parseFloat(t.style.left) / 100);
+      return { ticks, max, bars, tickPos };
+    });
+    return { other: !!document.querySelector('[data-tab="Other"]'),
+      kinds: ['PersistentVolumeClaim', 'Deployment', 'ReplicaSet', 'Job', 'CronJob', 'StatefulSet'].map(k => color(badge(k))),
+      indicators: [...document.querySelectorAll('#resource-rows tr[data-id] .finding-pill')]
+        .every(p => getComputedStyle(p, '::before').content !== 'none' && p.dataset.category),
+      axes };`);
+  check('empty Other category has no tab', !state.other);
+  check('type badges differ by kind and unlisted kinds stay neutral',
+    new Set(state.kinds.slice(0, 5)).size === 5 && state.kinds.every(Boolean), JSON.stringify(state.kinds));
+  check('every finding carries an indicator', state.indicators);
+  check('axis starts at zero with at most six ticks within range', state.axes.every(a =>
+    a.ticks[0] === 0 && a.ticks.length <= 6 && a.ticks.every(t => t <= a.max) &&
+    a.ticks.every((t, i) => Math.abs(a.tickPos[i] - t / a.max) < 0.001)), JSON.stringify(state.axes.map(a => a.ticks)));
+  check('bar lengths stay proportional to counts on the axis scale', state.axes.every(a =>
+    a.bars.every(b => Math.abs(b.ratio - b.want) < 0.02)), JSON.stringify(state.axes.map(a => a.bars)));
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 850, deviceScaleFactor: 1, mobile: true });
+  await open();
+  state = await js(`const tabs = [...document.querySelectorAll('.tabs button')];
+    return { overflow: document.documentElement.scrollWidth - innerWidth,
+      controls: [...document.querySelectorAll('.inventory-controls label')]
+        .every(l => l.getBoundingClientRect().right <= innerWidth),
+      tabs: tabs.every(t => t.scrollWidth <= t.clientWidth + 1) };`);
+  check('390px filters fit the viewport and tab labels are not clipped',
+    state.overflow === 0 && state.controls && state.tabs, JSON.stringify(state));
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+
+  for (const [cluster, want] of [['single', [0, 1]], ['large', [0, 500, 1000]], ['empty', null]]) {
+    const l = loaded(); await send('Page.navigate', { url: base + '/waste?cluster=' + cluster }); await l; await sleep(300);
+    state = await js(`return { ticks: [...document.querySelectorAll('.eff-charts .eff-panel')].map(p =>
+        p.querySelector('.bar-axis').hidden ? null : [...p.querySelectorAll('.axis-scale > span')].map(t => Number(t.textContent))),
+      bars: document.querySelectorAll('.bar-row').length,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      labelClipped: [...document.querySelectorAll('.bar-row > span:first-child')].every(l => l.title === l.textContent) };`);
+    const ok = want ? state.ticks.every(t => JSON.stringify(t) === JSON.stringify(want)) && state.labelClipped
+      : state.bars === 0 && state.ticks.every(t => t === null);
+    check(`chart axis for ${cluster} dataset`, ok && state.overflow === 0, JSON.stringify(state));
+  }
+
   check('no uncaught page exceptions', exceptions.length === 0, exceptions.join(' | '));
   ws.close();
 } catch (err) {

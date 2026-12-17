@@ -118,3 +118,33 @@ func TestResourceEfficiencySingularAndPluralLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceEfficiencyPresentationContracts(t *testing.T) {
+	audit := &analyzer.WasteAudit{
+		OrphanedPVCs: []analyzer.OrphanedPVC{boundPVC("app", "data", 3)},
+		ZeroReplicaWorkloads: []analyzer.ZeroReplicaWorkload{
+			{Name: "web", Namespace: "app", Kind: "Deployment", AgeDays: 9}},
+	}
+	body := renderWasteForTest(t, audit)
+	for _, want := range []string{
+		`class="type-badge" data-kind="PersistentVolumeClaim">PVC<`, // colour follows the kind
+		`class="type-badge" data-kind="Deployment">Deployment<`,
+		`class="finding-pill" data-category="Storage">`, `class="bar-axis" aria-hidden="true"`,
+		`<span class="bar" style="width:100%"></span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	if strings.Contains(body, `data-tab="Other"`) {
+		t.Error("Other tab shown although no resource is in that category")
+	}
+	if strings.Contains(body, `M19 6l-1 14H6L5 6`) || !strings.Contains(body, `M10 16V8M14 16v-5M18 16V5`) {
+		t.Error("Resource Efficiency navigation should use the bar-chart icon, not the trash icon")
+	}
+
+	audit.OrphanedServices = []analyzer.OrphanedService{{Name: "legacy", Namespace: "app", Type: "ClusterIP"}}
+	if body := renderWasteForTest(t, audit); !strings.Contains(body, `data-tab="Other">Other <span>1</span>`) {
+		t.Error("Other tab missing although a resource is in that category")
+	}
+}

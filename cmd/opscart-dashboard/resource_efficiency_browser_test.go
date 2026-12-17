@@ -73,8 +73,19 @@ func TestResourceEfficiencyBrowser(t *testing.T) {
 	if err != nil || chrome == "" {
 		t.Skip("node and Chrome are required")
 	}
-	srv, mux := reviewServer(t, "one")
+	srv, mux := reviewServer(t, "one", "single", "large", "empty")
 	setReviewScan(srv, "one", browserAudit())
+	// Chart edge cases: one finding, a large count, and no findings at all.
+	setReviewScan(srv, "single", &analyzer.WasteAudit{ScannedAt: time.Now(),
+		OrphanedPVCs: []analyzer.OrphanedPVC{{Name: "only", Namespace: "solo", Status: analyzer.PVCNeverBound}}})
+	large := &analyzer.WasteAudit{ScannedAt: time.Now()}
+	for i := 0; i < 1250; i++ {
+		large.OldReplicaSets = append(large.OldReplicaSets, analyzer.OldReplicaSet{
+			Name: fmt.Sprintf("api-%04d", i), Namespace: "a-very-long-namespace-name-for-layout-checks",
+			OwnerDeployment: "api", AgeDays: i % 400})
+	}
+	setReviewScan(srv, "large", large)
+	setReviewScan(srv, "empty", &analyzer.WasteAudit{ScannedAt: time.Now()})
 	h := http.NewServeMux()
 	h.Handle("/", mux)
 	// Test-only: a new scan in which a selected resource has disappeared.

@@ -204,6 +204,29 @@
   document.querySelectorAll('[data-format]').forEach(button =>
     button.addEventListener('click', () => exportReport(button.dataset.format)));
 
+  // Numeric axis under each chart. Bar widths are count / max, so ticks are
+  // placed at value / max on the same scale; at most six ticks.
+  function renderAxis(panel) {
+    const axis = panel.querySelector('.bar-axis');
+    if (!axis) return;
+    const counts = [...panel.querySelectorAll('.bar-row strong')].map(el => Number(el.textContent));
+    const max = Math.max(0, ...counts);
+    axis.hidden = max === 0;
+    if (!max) return;
+    const raw = max / 5, unit = 10 ** Math.floor(Math.log10(raw));
+    const step = Math.max(1, [1, 2, 5, 10].map(m => m * unit).find(v => v >= raw));
+    const scale = document.createElement('span');
+    scale.className = 'axis-scale';
+    for (let value = 0; value <= max; value += step) {
+      const tick = document.createElement('span');
+      tick.style.left = (value / max * 100) + '%';
+      tick.textContent = value;
+      scale.appendChild(tick);
+    }
+    axis.replaceChildren(document.createElement('span'), scale);
+  }
+  document.querySelectorAll('.eff-charts .eff-panel').forEach(renderAxis);
+
   const more = $('show-namespaces');
   if (more) more.addEventListener('click', () => { $('more-namespaces').hidden = false; more.hidden = true; });
   render();
