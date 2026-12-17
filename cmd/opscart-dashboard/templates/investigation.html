@@ -734,7 +734,9 @@ spec:
   var aiTabBase=aiTab?aiTab.getAttribute('href'):'';
   // Any change to the selection discards the preview, so AI Analysis can never be
   // handed evidence collected for a different container or run.
+  var evidenceVersion=0;
   function clearEvidence(){
+    evidenceVersion++;
     if(!previewBtn)return;
     while(evidenceOut.firstChild)evidenceOut.removeChild(evidenceOut.firstChild);
     evidenceOut.hidden=true;
@@ -746,6 +748,7 @@ spec:
     source.addEventListener('change',clearEvidence);
     previewBtn.addEventListener('click',async function(){
       clearEvidence();clearLogs();
+      var version=evidenceVersion;
       previewBtn.disabled=true;
       var label=previewBtn.textContent;
       previewBtn.textContent='Collecting…';
@@ -756,7 +759,24 @@ spec:
           body:new URLSearchParams({issue:previewBtn.dataset.selector,container:container.value,run:source.value}).toString()
         });
         var payload=await response.json();
+        if(version!==evidenceVersion)return;
         if(!response.ok)throw new Error(payload.message||payload.error||'Evidence could not be previewed');
+        var disclosure=document.createElement('div');
+        disclosure.className='inv-evidence-item';
+        var summary=document.createElement('pre');
+        summary.textContent=payload.disclosure.summary;
+        var details=document.createElement('details');
+        var heading=document.createElement('summary');
+        heading.textContent='Full request body including instructions';
+        var wire=document.createElement('pre');
+        wire.textContent=payload.disclosure.body;
+        wire.style.maxHeight='20rem';
+        wire.style.overflow='auto';
+        details.appendChild(heading);
+        details.appendChild(wire);
+        disclosure.appendChild(summary);
+        disclosure.appendChild(details);
+        evidenceOut.appendChild(disclosure);
         payload.items.forEach(function(item){
           var card=document.createElement('div');card.className='inv-evidence-item';
           var title=document.createElement('h3');title.textContent='['+item.index+'] '+item.summary;card.appendChild(title);

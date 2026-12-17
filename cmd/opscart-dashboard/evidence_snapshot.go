@@ -24,6 +24,8 @@ type evidenceSnapshot struct {
 	baseHash              string
 	focus                 investigationFocus // the container and run the operator selected
 	podUID                string
+	disclosure            aianalysis.RequestPreview
+	incident              bool
 	baseRequest           aianalysis.AnalysisRequest
 	stableBase            []aianalysis.EvidenceItem
 	collected             []aianalysis.EvidenceItem // pod state, events and the log excerpt

@@ -183,7 +183,7 @@ func instructionsFor(req AnalysisRequest) string {
 	return analysisInstructions
 }
 
-func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest) (*AnalysisResponse, error) {
+func (provider *openAIProvider) requestBody(req AnalysisRequest) ([]byte, error) {
 	if err := validateRequest(req); err != nil {
 		return nil, fmt.Errorf("invalid analysis request: %w", err)
 	}
@@ -214,6 +214,14 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 		return nil, fmt.Errorf("encode AI provider request: %w", err)
 	}
 
+	return payload, nil
+}
+
+func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest) (*AnalysisResponse, error) {
+	payload, err := provider.requestBody(req)
+	if err != nil {
+		return nil, err
+	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, errors.New("create AI provider request")

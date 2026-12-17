@@ -267,11 +267,15 @@ func TestInvestigateRefusesAnUnknownOrForeignSnapshot(t *testing.T) {
 func TestEvidencePreviewRequiresAnOptedInProvider(t *testing.T) {
 	h := newEvidenceHarness(t, stampedLog(javaSenderFailure))
 	h.srv.incidentEvidenceEnabled = false
+	provider := h.srv.aiProvider
+	h.srv.aiProvider = nil
 	if recorder := h.post("/api/warroom/ai-evidence-preview", url.Values{"issue": {h.selector}}); recorder.Code != http.StatusServiceUnavailable {
-		t.Errorf("preview status %d without incident evidence enabled", recorder.Code)
+		t.Errorf("preview status %d without a provider", recorder.Code)
 	}
-	if recorder := h.investigate("0123456789abcdef0123456789abcdef"); recorder.Code != http.StatusBadRequest || h.provider.calls != 0 {
-		t.Errorf("snapshot accepted without incident evidence enabled: %d", recorder.Code)
+	h.srv.aiProvider = provider
+	rec := h.investigate("0123456789abcdef0123456789abcdef")
+	if rec.Code != http.StatusConflict || h.provider.calls != 0 {
+		t.Errorf("unknown scan snapshot accepted: %d", rec.Code)
 	}
 	cross := httptest.NewRequest(http.MethodPost, "/api/warroom/ai-evidence-preview?cluster=prod", strings.NewReader(url.Values{"issue": {h.selector}}.Encode()))
 	cross.Header.Set("Content-Type", "application/x-www-form-urlencoded")

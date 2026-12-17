@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -19,8 +20,9 @@ type evidencePreviewItem struct {
 }
 
 type evidencePreviewResponse struct {
-	SnapshotID string `json:"snapshot_id"`
-	CapturedAt string `json:"captured_at"`
+	Disclosure aianalysis.RequestPreview `json:"disclosure"`
+	SnapshotID string                    `json:"snapshot_id"`
+	CapturedAt string                    `json:"captured_at"`
 	// Container and Run echo the operator's selection the evidence was collected for.
 	Container string                `json:"container,omitempty"`
 	Run       string                `json:"run,omitempty"`
@@ -51,7 +53,7 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		writeWarRoomAIError(w, http.StatusForbidden, "cross-origin request rejected")
 		return
 	}
-	if srv.aiProvider == nil || srv.aiRuntime == nil || !srv.incidentEvidenceEnabled {
+	if srv.aiProvider == nil || srv.aiRuntime == nil {
 		writeWarRoomAIError(w, http.StatusServiceUnavailable, "evidence preview is unavailable")
 		return
 	}
@@ -71,6 +73,10 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if !srv.incidentEvidenceEnabled && (focus.Container != "" || focus.Run != "") {
+		writeWarRoomAIError(w, http.StatusBadRequest, "scan previews do not accept log selections")
+		return
+	}
 	if !srv.requireReportingClusterForAI(w, cluster) {
 		return
 	}
@@ -88,7 +94,10 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
 		return
 	}
-	collected, err := srv.collectInvestigationEvidenceFor(r.Context(), cluster, scan, capture, focus)
+	var collected []aianalysis.EvidenceItem
+	if srv.incidentEvidenceEnabled {
+		collected, err = srv.collectInvestigationEvidenceFor(r.Context(), cluster, scan, capture, focus)
+	}
 	switch {
 	case errors.Is(err, errFocusContainerUnknown):
 		writeWarRoomAIError(w, http.StatusNotFound, "container not found")
@@ -98,20 +107,29 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	request := capture.Request
-	request.IncidentInvestigation = true
+	request.IncidentInvestigation = srv.incidentEvidenceEnabled
 	request.Evidence = append(cloneEvidenceItems(capture.Request.Evidence), collected...)
 	if _, err := validateAndEncodeWarRoomAIRequest(request); err != nil {
 		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
 		return
 	}
+	disclosure, err := aianalysis.PreviewRequest(srv.aiProvider, request)
+	if err != nil {
+		writeWarRoomAIError(w, http.StatusUnprocessableEntity, "provider request cannot be previewed")
+		return
+	}
 	snapshot := &evidenceSnapshot{
+		disclosure: disclosure, incident: srv.incidentEvidenceEnabled,
 		cluster: cluster, selector: selector, baseHash: capture.Hash,
 		baseRequest: capture.Request, podUID: previewPodUID(scan, capture),
 		stableBase: cloneEvidenceItems(capture.StableEvidence),
 		collected:  collected, focus: focus,
 	}
 	id := srv.evidenceSnapshots().put(snapshot)
-	response := evidencePreviewResponse{SnapshotID: id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339), Container: focus.Container, Run: focus.Run}
+	response := evidencePreviewResponse{
+		SnapshotID: id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339),
+		Container: focus.Container, Run: focus.Run, Disclosure: disclosure,
+	}
 	for i, item := range request.Evidence {
 		response.Items = append(response.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Details: item.Details})
 	}
@@ -146,12 +164,16 @@ func evidencePreviewForm(r *http.Request) (investigationFocus, string, bool) {
 
 // previewedEvidence is a snapshot rendered on the AI Analysis page.
 type previewedEvidence struct {
+	Disclosure                     aianalysis.RequestPreview
 	ID, CapturedAt, Container, Run string
 	Items                          []evidencePreviewItem
 }
 
 func newPreviewedEvidence(snapshot *evidenceSnapshot) *previewedEvidence {
-	shown := &previewedEvidence{ID: snapshot.id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339), Container: snapshot.focus.Container, Run: snapshot.focus.Run}
+	shown := &previewedEvidence{
+		ID: snapshot.id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339),
+		Container: snapshot.focus.Container, Run: snapshot.focus.Run, Disclosure: snapshot.disclosure,
+	}
 	for i, item := range snapshot.evidence() {
 		shown.Items = append(shown.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Details: item.Details})
 	}

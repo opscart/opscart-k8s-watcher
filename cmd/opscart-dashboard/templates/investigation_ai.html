@@ -195,15 +195,31 @@
       </div>
       <div class="ai-head-right">
         {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<button class="ai-secondary-btn ai-investigate-btn" id="ai-investigate-deeper" type="button" data-preview-endpoint="{{.LogSignalsPreviewEndpoint}}" data-refine-endpoint="{{.RefineEndpoint}}" data-selector="{{.Selector}}" data-back-url="{{.BackURL}}" data-refine-timeout-ms="{{.AITimeoutMillis}}">Investigate deeper</button>{{end}}
-        {{if and .CanGenerate .IncidentEvidenceEnabled}}<button class="ai-secondary-btn" id="ai-preview-evidence" type="button" data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.Selector}}">Preview evidence</button>{{end}}
+        {{if .CanGenerate}}
+          <button class="ai-secondary-btn" id="ai-preview-evidence" type="button"
+            data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.Selector}}">Preview evidence</button>
+        {{end}}
         {{if .CanGenerate}}<button class="ai-generate-btn" id="ai-generate" type="button" data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}"{{if .Previewed}} data-snapshot="{{.Previewed.ID}}"{{end}} data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
       </div>
     </div>
     {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<div class="ai-message" id="ai-investigate-result" role="status" hidden></div><button class="ai-secondary-btn" id="ai-investigate-cancel" type="button" hidden>Cancel inspection</button><details id="ai-investigate-details" hidden><summary>Local inspection details</summary><span>Unclassified error-like patterns observed locally: <span id="ai-investigate-unknown-count"></span></span></details><a id="ai-investigate-return" href="{{.BackURL}}" hidden>Return to War Room</a>{{end}}
 
-    {{if and .CanGenerate .IncidentEvidenceEnabled}}<section class="ai-panel" id="ai-evidence-preview"{{if not .Previewed}} hidden{{end}}>
+    {{if .CanGenerate}}<section class="ai-panel" id="ai-evidence-preview"{{if not .Previewed}} hidden{{end}}>
       <h2>{{if .Result}}Preview for next investigation{{else}}Evidence to send{{end}}</h2>
-      <p class="ai-ev-note" id="ai-evidence-note">{{if .Previewed}}Sanitized evidence{{if .Previewed.Container}} for {{.Previewed.Container}} ({{.Previewed.Run}} run){{end}}, captured {{.Previewed.CapturedAt}}. Investigate sends exactly this evidence. A later restart does not change it.{{end}}</p>
+      <p class="ai-ev-note" id="ai-evidence-note">
+        {{if .Previewed}}
+          Sanitized evidence{{if .Previewed.Container}} for {{.Previewed.Container}} ({{.Previewed.Run}} run){{end}},
+          captured {{.Previewed.CapturedAt}}. Review the destination and request before sending.
+        {{end}}
+      </p>
+      <div class="ai-disclosure-panel">
+        <div class="ai-ev-value" id="ai-disclosure">{{if .Previewed}}{{.Previewed.Disclosure.Summary}}{{end}}</div>
+        <details id="ai-wire">
+          <summary>Full request body including instructions</summary>
+          <pre class="ai-ev-value" id="ai-wire-body"
+            style="max-height:20rem;overflow:auto">{{if .Previewed}}{{.Previewed.Disclosure.Body}}{{end}}</pre>
+        </details>
+      </div>
       <div id="ai-evidence-items">{{if .Previewed}}{{range .Previewed.Items}}<div class="ai-ev-row"><div class="ai-ev-label">[{{.Index}}] {{.Summary}}</div><pre class="ai-ev-value" style="white-space:pre-wrap">{{.Details}}</pre></div>{{end}}{{end}}</div>
     </section>{{end}}
     <div
@@ -339,6 +355,8 @@
   if(!button)return;
   button.addEventListener('click',function(){
     button.disabled=true;
+    var preview=document.getElementById('ai-preview-evidence');
+    if(preview)preview.disabled=true;
     var originalLabel=button.textContent;
     var incident=button.dataset.incident==='true';
     var regenerate=button.dataset.regenerate==='1';
@@ -373,6 +391,7 @@
       message.textContent=error.textContent;
       error.hidden=false;
       button.disabled=false;
+      if(preview)preview.disabled=false;
       button.textContent=originalLabel;
     });
   });
@@ -390,7 +409,7 @@
     var label=previewBtn.textContent;
     previewBtn.textContent='Collecting…';
     errorBox.hidden=true;
-    delete generateBtn.dataset.snapshot;
+    generateBtn.disabled=true;
     fetch(previewBtn.dataset.endpoint,{
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -401,6 +420,9 @@
         return payload;
       });
     }).then(function(payload){
+      document.getElementById('ai-disclosure').textContent=payload.disclosure.summary;
+      document.getElementById('ai-wire-body').textContent=payload.disclosure.body;
+      document.getElementById('ai-wire').open=false;
       while(items.firstChild)items.removeChild(items.firstChild);
       payload.items.forEach(function(item){
         var row=document.createElement('div');row.className='ai-ev-row';
@@ -408,13 +430,14 @@
         var value=document.createElement('pre');value.className='ai-ev-value';value.style.whiteSpace='pre-wrap';value.textContent=item.details;
         row.appendChild(key);row.appendChild(value);items.appendChild(row);
       });
-      note.textContent='Sanitized evidence captured '+payload.captured_at+'. Investigate sends exactly this evidence; nothing is sent until then. A later restart does not change it.';
+      note.textContent='Captured '+payload.captured_at+'. Review the destination and request before sending.';
       panel.hidden=false;
       generateBtn.dataset.snapshot=payload.snapshot_id;
     }).catch(function(err){
       errorBox.textContent=err.message||'Evidence preview failed.';
       errorBox.hidden=false;
     }).finally(function(){
+      generateBtn.disabled=false;
       previewBtn.disabled=false;
       previewBtn.textContent=label;
     });

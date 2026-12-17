@@ -6,7 +6,22 @@ Use AI Analysis from the War Room or an incident’s investigation page to diagn
 
 AI is disabled by default. Enable AI and configure the provider and model. For incident-specific evidence, also enable `ai.incidentEvidence` in Helm or set `OPSCART_AI_INCIDENT_EVIDENCE=true` for a local dashboard. Container log access must be enabled to include excerpts. See the [Helm setup and configuration values](../helm/opscart-watcher/README.md#ai-analysis).
 
-## Inspect and send
+## Preview the outgoing request
+
+In **AI Analysis**, select **Preview evidence** to inspect the provider, destination
+origin, model, workload identifiers and incident details. Expand **Full request
+body including instructions** to see the JSON that would be sent. The provider
+URL path and authorization headers stay private. Preview makes no provider call.
+With incident evidence disabled, preview uses the published scan and incident
+history without fetching live logs.
+
+The preview is optional. Generate or Investigate can still run directly.
+When you submit a preview, an expired snapshot, changed incident episode, changed
+published pod UID or changed provider request requires another preview. A cached
+result may be reused without transmission. This preview covers initial analysis
+and regeneration. The separate log-signal refinement flow has its own controls.
+
+## Inspect and send incident evidence
 
 1. Open **Evidence → Container Logs**. Select the application or init container and choose **Current** or **Previous**. Previous logs depend on a prior container run still being available.
 2. Use **Load logs** to inspect the raw Kubernetes response locally. Use **Evidence to send** to see the sanitized snapshot, including pod state, relevant events, and the selected log excerpt when available. Previewing makes no AI request.
