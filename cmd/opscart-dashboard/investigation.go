@@ -160,6 +160,8 @@ type investigationPageData struct {
 	BlastNsTotal       int                  // namespace-wide total pod count
 	CustomerImpact     string
 	Timeline           []store.IncidentEvent
+	TimelineChecked    bool // the timeline was looked up; render its section
+	TimelineFailed     bool // the lookup failed: history is unknown, not empty
 	// Sections
 	Hints              []investigationHint  // possible causes
 	Commands           []string             // investigation kubectl commands
@@ -904,9 +906,7 @@ func (srv *server) handleNodeInvestigation(w http.ResponseWriter, ctx, nodeName,
 				populateNodeEvidence(&data, retained, true)
 			}
 		}
-		if events, err := srv.db.GetIncidentTimeline(ctx, fp); err == nil {
-			data.Timeline = events
-		}
+		srv.loadTimeline(&data, ctx, fp)
 	}
 	if finding, ok := currentNodeFinding(scan, nodeName, issueType); ok {
 		data.CurrentNodeObservation = true
@@ -999,13 +999,11 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		}
 		data.OperationalSummary = buildOperationalSummary(&data)
 
-		fp := store.WorkloadFingerprintForPod(namespace, podName, issueType)
+		fp := namespaceIncidentFingerprint(namespace, issueType)
 		if rec, err := srv.db.GetIncidentHistory(ctx, fp); err == nil && rec != nil {
 			data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 		}
-		if events, err := srv.db.GetIncidentTimeline(ctx, fp); err == nil {
-			data.Timeline = events
-		}
+		srv.loadTimeline(&data, ctx, fp)
 		renderInvestigation(w, data)
 		return
 	}
@@ -1056,6 +1054,8 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 			fmt.Sprintf("kubectl get pods -n %s", namespace),
 			fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace),
 		}
+		// The pod is gone, but its retained incident history is not.
+		srv.loadTimeline(&data, ctx, store.WorkloadFingerprintForPod(namespace, podName, issueType))
 		renderInvestigation(w, data)
 		return
 	}
@@ -1166,9 +1166,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	if rec, err := srv.db.GetIncidentHistory(ctx, fp); err == nil && rec != nil {
 		data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 	}
-	if events, err := srv.db.GetIncidentTimeline(ctx, fp); err == nil {
-		data.Timeline = events
-	}
+	srv.loadTimeline(&data, ctx, fp)
 	// ── END NEW
 
 	// Investigation commands
