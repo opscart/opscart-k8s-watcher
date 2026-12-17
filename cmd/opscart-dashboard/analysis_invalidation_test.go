@@ -74,7 +74,7 @@ func TestAnalysisFromBeforeOutageAndRecoveryNeverPublishes(t *testing.T) {
 type invalidatingStore struct {
 	store.Store
 	rt                      *acquisition.Runtime
-	at                      string // "snapshot" or "incidents"
+	at                      string // "snapshot", "incidents" or "prune"
 	resolves, scanHistories atomic.Int64
 }
 
@@ -95,6 +95,11 @@ func (s *invalidatingStore) UpsertIncidents(cluster, scanID string, incidents []
 	return s.Store.UpsertIncidents(cluster, scanID, incidents)
 }
 
+func (s *invalidatingStore) PruneOlderThan(cluster string, cutoff time.Time) (int, error) {
+	s.invalidate("prune")
+	return s.Store.PruneOlderThan(cluster, cutoff)
+}
+
 func (s *invalidatingStore) ResolveMissing(cluster, scanID string) (int, error) {
 	s.resolves.Add(1)
 	return s.Store.ResolveMissing(cluster, scanID)
@@ -108,8 +113,15 @@ func (s *invalidatingStore) WriteScanHistory(cluster, scanID string, meta store.
 // Acquisition that fails while a pass is persisting stops the pass at its
 // next write: no incident is resolved from the invalidated evidence, no
 // successful scan is recorded, and the last successful scan time stays put.
+// Retention pruning is the last write before the successful history row, so
+// a failure there tests the final commit point. Resolution ran before that
+// failure, from evidence that was still trustworthy, and is kept.
 func TestAcquisitionFailureDuringPersistenceStopsThePass(t *testing.T) {
-	for _, at := range []string{"snapshot", "incidents"} {
+	for _, tt := range []struct {
+		at       string
+		resolved bool // resolution ran before the failure
+	}{{"snapshot", false}, {"incidents", false}, {"prune", true}} {
+		at := tt.at
 		t.Run("during "+at+" write", func(t *testing.T) {
 			db := openStore(t)
 			open := store.IncidentData{Fingerprint: "apps/Deployment/web/crashloop", Namespace: "apps",
@@ -121,16 +133,18 @@ func TestAcquisitionFailureDuringPersistenceStopsThePass(t *testing.T) {
 			rt.ClusterState().SetAcquisitionState(clusterstate.AcquisitionHealthy)
 			snapshot := rt.ClusterState().Publish() // empty: the incident's pod is absent
 			spy := &invalidatingStore{Store: db, rt: rt, at: at}
-			state := &dashboardState{ctx: "a", db: spy, acquisition: rt,
+			state := &dashboardState{ctx: "a", db: spy, acquisition: rt, retentionDays: 30,
 				costAnalyzer: analyzer.NewNodePoolCostAnalyzer("")}
 
 			runAnalysisPass(state, snapshot, nil)
 
-			if got := spy.resolves.Load(); got != 0 {
-				t.Fatalf("ResolveMissing called %d times after acquisition failed", got)
-			}
-			if got := activeIncidents(t, db, "a"); got != 1 {
-				t.Fatalf("%d active incidents, want the open one kept", got)
+			if !tt.resolved {
+				if got := spy.resolves.Load(); got != 0 {
+					t.Fatalf("ResolveMissing called %d times after acquisition failed", got)
+				}
+				if got := activeIncidents(t, db, "a"); got != 1 {
+					t.Fatalf("%d active incidents, want the open one kept", got)
+				}
 			}
 			if got := spy.scanHistories.Load(); got != 0 {
 				t.Fatalf("a successful scan was recorded %d times from invalidated evidence", got)

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,13 +25,15 @@ import (
 //
 // kubeEndpoint follows such a move. After a request fails at the transport
 // level, it re-resolves the cluster's kubeconfig entry, at most once per
-// endpointRecheck. If only the address changed, later requests go to the
-// new one. Everything else must be identical: TLS settings, CA and client
-// certificates, credentials and the URL path. Otherwise the change is not
-// followed, because a client built for one identity must never send its
-// credentials to another; a dashboard restart applies it. TLS verification
-// is unchanged: the new address is verified as the request's host, with the
-// same trust roots.
+// endpointRecheck. Only one kind of change is followed: the port of a
+// verified HTTPS endpoint. The original and the new address must both be
+// https with TLS verification on, the hostname and path must be unchanged,
+// neither may carry URL credentials, a query or a fragment, and everything
+// else about the connection must be identical: TLS settings, CA and client
+// certificates, credentials. Any other change could move credentials to a
+// different server or weaken transport security, so it is not followed and a
+// dashboard restart applies it. Following never downgrades: the new port is
+// verified for the same hostname, with the same trust roots.
 //
 // Following restores reachability only. Trust is still restored per resource
 // kind by each kind's own successful WATCH (pkg/acquisition).
@@ -47,7 +50,7 @@ type kubeEndpoint struct {
 
 	mu          sync.Mutex
 	lastCheck   time.Time
-	lastRefused connectionIdentity // logged once per distinct refused change
+	lastRefused string // the refused address, so each is logged once; never logged itself
 }
 
 // connectionIdentity is everything about a connection except its address.
@@ -75,12 +78,12 @@ func identityOf(cfg *rest.Config, u *url.URL) connectionIdentity {
 	}
 }
 
-// followKubeconfig makes cfg's client follow address changes of its
-// kubeconfig entry, re-resolved by reload. A config whose address cannot be
-// parsed is left unchanged.
+// followKubeconfig makes cfg's client follow port changes of its kubeconfig
+// entry, re-resolved by reload. A config that is not a clean, verified HTTPS
+// endpoint is left unchanged and never follows.
 func followKubeconfig(name string, cfg *rest.Config, reload func() (*rest.Config, error)) {
 	built, err := endpointURL(cfg)
-	if err != nil {
+	if err != nil || refusal(built, cfg) != "" {
 		return
 	}
 	e := &kubeEndpoint{name: name, reload: reload, recheck: endpointRecheck,
@@ -96,8 +99,31 @@ func followKubeconfig(name string, cfg *rest.Config, reload func() (*rest.Config
 }
 
 func endpointURL(cfg *rest.Config) (*url.URL, error) {
+	// The address as written, before client-go's defaulting, so nothing in
+	// it can be normalized away unseen.
+	if raw, err := url.Parse(cfg.Host); err == nil && raw.Scheme != "" && !clean(raw) {
+		return nil, errors.New("endpoint carries URL credentials, a query or a fragment")
+	}
 	base, _, err := rest.DefaultServerUrlFor(cfg)
 	return base, err
+}
+
+func clean(u *url.URL) bool {
+	return u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.RawFragment == ""
+}
+
+// refusal says why u, configured by cfg, may not be used for automatic
+// following, or "" when it may. The reasons name no value.
+func refusal(u *url.URL, cfg *rest.Config) string {
+	switch {
+	case u.Scheme != "https":
+		return "it is not HTTPS"
+	case cfg.Insecure:
+		return "TLS verification is disabled"
+	case !clean(u):
+		return "it carries URL credentials, a query or a fragment"
+	}
+	return ""
 }
 
 // check re-resolves kubeconfig once the recheck interval has passed and
@@ -116,19 +142,45 @@ func (e *kubeEndpoint) check() {
 		return // kubeconfig unreadable now: keep the current address
 	}
 	next, err := endpointURL(cfg)
-	if err != nil || next.Host == e.current.Load().Host && next.Scheme == e.current.Load().Scheme {
+	if err != nil {
+		e.refuse(cfg.Host, "its address is not a clean URL")
 		return
 	}
-	if id := identityOf(cfg, next); !reflect.DeepEqual(id, e.identity) {
-		if !reflect.DeepEqual(id, e.lastRefused) {
-			e.lastRefused = id
-			log.Printf("[%s] kubeconfig changed this cluster's connection settings, not only its address; restart the dashboard to apply them",
-				displayName(e.name))
-		}
+	if cur := e.current.Load(); next.Scheme == cur.Scheme && next.Host == cur.Host {
+		return
+	}
+	if reason := e.followable(next, cfg); reason != "" {
+		e.refuse(next.String(), reason)
 		return
 	}
 	e.current.Store(next)
-	log.Printf("[%s] kubeconfig moved this cluster's API server address; following it", displayName(e.name))
+	log.Printf("[%s] kubeconfig moved this cluster's API server to another port; following it", displayName(e.name))
+}
+
+// followable says why next may not replace the built address, or "" when it
+// may: only the port of the same verified HTTPS endpoint may change.
+func (e *kubeEndpoint) followable(next *url.URL, cfg *rest.Config) string {
+	if reason := refusal(next, cfg); reason != "" {
+		return reason
+	}
+	if !strings.EqualFold(next.Hostname(), e.built.Hostname()) {
+		return "its hostname changed"
+	}
+	if !reflect.DeepEqual(identityOf(cfg, next), e.identity) {
+		return "its connection identity changed"
+	}
+	return ""
+}
+
+// refuse logs a refused change once per distinct address. Neither the
+// address nor any configuration value is logged.
+func (e *kubeEndpoint) refuse(address, reason string) {
+	if address == e.lastRefused {
+		return
+	}
+	e.lastRefused = address
+	log.Printf("[%s] kubeconfig changed this cluster's API server, but it is not followed because %s; restart the dashboard to apply it",
+		displayName(e.name), reason)
 }
 
 type endpointTransport struct {

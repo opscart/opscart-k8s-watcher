@@ -212,7 +212,9 @@ func runAnalysisPass(state *dashboardState, snapshot *clusterstate.ClusterSnapsh
 		return
 	}
 	publishScan(state, scan, clusterList)
-	if !trusted() || !persistAnalysis(state, scan, start, trusted) {
+	// persistAnalysis makes the final trust decision; nothing may re-check
+	// after it, or a recorded success could lack its completion time.
+	if !persistAnalysis(state, scan, start, trusted) {
 		return
 	}
 
@@ -294,18 +296,23 @@ const persistenceInterval = dashboardScanInterval
 // trusted is checked before each write. Once it fails, nothing more is
 // written: no incident is resolved and no successful scan is recorded from
 // evidence acquisition has since invalidated, and the throttle is released
-// so the next trustworthy pass persists at once. It reports whether the pass
-// may count as completed (false only when it stopped).
+// so the next trustworthy pass persists at once.
+//
+// It reports whether the pass may count as completed. That decision is made
+// once, by the last trust check: immediately before WriteScanHistory when
+// this pass writes, otherwise on return. The successful history row and the
+// caller's completion time therefore always follow the same check, and
+// nothing after it can be invalidated by acquisition.
 func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time, trusted func() bool) bool {
 	if state.db == nil {
-		return true
+		return trusted()
 	}
 
 	state.mu.Lock()
 	previous := state.lastPersistedAt
 	if time.Since(previous) < persistenceInterval {
 		state.mu.Unlock()
-		return true
+		return trusted()
 	}
 	state.lastPersistedAt = time.Now()
 	state.mu.Unlock()
@@ -376,6 +383,9 @@ func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time, 
 		} else if pruned > 0 {
 			log.Printf("[%s] retention: pruned %d incident(s) older than %d day(s)", displayName(state.ctx), pruned, state.retentionDays)
 		}
+	}
+	if stopped() { // the commit point: see the function comment
+		return false
 	}
 	_ = state.db.WriteScanHistory(state.ctx, scanID, store.ScanMeta{
 		DurationMS: time.Since(start).Milliseconds(),

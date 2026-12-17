@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,28 +99,80 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// Only a pure address change is followed: a client built for one identity
-// never sends its credentials to an endpoint configured with another.
+// Only a port change of the same verified HTTPS endpoint is followed: a
+// client never downgrades transport security, and never sends its
+// credentials to a server configured differently.
 func TestMovedEndpointIsFollowedOnlyWithItsIdentity(t *testing.T) {
+	https := func(host string) rest.Config { return rest.Config{Host: host, BearerToken: "token-a"} }
 	for _, tt := range []struct {
 		name   string
 		next   rest.Config
 		follow bool
 	}{
-		{"same identity, new port", rest.Config{Host: "https://127.0.0.1:7002", BearerToken: "token-a"}, true},
+		{"loopback port change", https("https://127.0.0.1:7002"), true},
+		{"scheme downgrade to HTTP", https("http://127.0.0.1:7002"), false},
+		{"scheme downgrade on the same port", https("http://127.0.0.1:7001"), false},
+		{"hostname change", https("https://198.51.100.7:7001"), false},
+		{"hostname change to a name", https("https://api.example.test:7002"), false},
+		{"URL credentials", https("https://user:pass@127.0.0.1:7002"), false},
+		{"query string", https("https://127.0.0.1:7002?target=elsewhere"), false},
+		{"fragment", https("https://127.0.0.1:7002#frag"), false},
+		{"TLS verification disabled", rest.Config{Host: "https://127.0.0.1:7002", BearerToken: "token-a",
+			TLSClientConfig: rest.TLSClientConfig{Insecure: true}}, false},
 		{"new credentials", rest.Config{Host: "https://127.0.0.1:7002", BearerToken: "token-b"}, false},
 		{"new trust roots", rest.Config{Host: "https://127.0.0.1:7002", BearerToken: "token-a",
 			TLSClientConfig: rest.TLSClientConfig{CAFile: "/other/ca.pem"}}, false},
-		{"new path", rest.Config{Host: "https://127.0.0.1:7002/proxy", BearerToken: "token-a"}, false},
+		{"new TLS server name", rest.Config{Host: "https://127.0.0.1:7002", BearerToken: "token-a",
+			TLSClientConfig: rest.TLSClientConfig{ServerName: "other.example.test"}}, false},
+		{"new path", https("https://127.0.0.1:7002/proxy"), false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			next := tt.next
 			e := endpointUnderTest(t, "https://127.0.0.1:7001", func() (*rest.Config, error) { return &next, nil })
 			e.check()
-			if moved := e.current.Load().Host != "127.0.0.1:7001"; moved != tt.follow {
+			cur := e.current.Load()
+			if moved := cur != e.built; moved != tt.follow {
 				t.Fatalf("followed = %v, want %v", moved, tt.follow)
 			}
+			if cur.Scheme != "https" || cur.Hostname() != "127.0.0.1" {
+				t.Fatalf("now addressing %s", cur.Redacted())
+			}
 		})
+	}
+}
+
+// A client whose own endpoint is not verified HTTPS never follows anything.
+func TestUnverifiedEndpointNeverFollows(t *testing.T) {
+	for _, cfg := range []*rest.Config{
+		{Host: "http://127.0.0.1:7001"},
+		{Host: "https://127.0.0.1:7001", TLSClientConfig: rest.TLSClientConfig{Insecure: true}},
+		{Host: "https://127.0.0.1:7001?x=1"},
+	} {
+		followKubeconfig("local", cfg, func() (*rest.Config, error) {
+			return &rest.Config{Host: "https://127.0.0.1:7002"}, nil
+		})
+		if cfg.WrapTransport != nil {
+			t.Fatalf("%s must not follow", cfg.Host)
+		}
+	}
+}
+
+// Refused changes are logged without the address or any credential.
+func TestRefusedEndpointLogsNoSensitiveValues(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	next := rest.Config{Host: "http://user:s3cret@127.0.0.1:7002?token=abc", BearerToken: "token-a"}
+	e := endpointUnderTest(t, "https://127.0.0.1:7001", func() (*rest.Config, error) { return &next, nil })
+	e.check()
+	out := buf.String()
+	if !strings.Contains(out, "not followed") {
+		t.Fatalf("the refusal must be logged: %q", out)
+	}
+	for _, secret := range []string{"s3cret", "user", "token", "7002", "127.0.0.1"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("log exposes %q: %q", secret, out)
+		}
 	}
 }
 
