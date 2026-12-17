@@ -170,8 +170,8 @@ func TestPersistAnalysisThrottlesWithinInterval(t *testing.T) {
 	spy := &snapshotWriteSpy{}
 	state := &dashboardState{ctx: "cluster-a", db: spy}
 
-	persistAnalysis(state, scanForPersist(), time.Now())
-	persistAnalysis(state, scanForPersist(), time.Now())
+	persistAnalysis(state, scanForPersist(), time.Now(), alwaysTrusted)
+	persistAnalysis(state, scanForPersist(), time.Now(), alwaysTrusted)
 
 	if spy.writeSnapshotCalls != 1 {
 		t.Fatalf("writeSnapshotCalls = %d, want exactly 1 — the second call arrived within persistenceInterval and must be throttled", spy.writeSnapshotCalls)
@@ -186,13 +186,13 @@ func TestPersistAnalysisWritesAgainAfterInterval(t *testing.T) {
 	spy := &snapshotWriteSpy{}
 	state := &dashboardState{ctx: "cluster-a", db: spy}
 
-	persistAnalysis(state, scanForPersist(), time.Now())
+	persistAnalysis(state, scanForPersist(), time.Now(), alwaysTrusted)
 
 	state.mu.Lock()
 	state.lastPersistedAt = time.Now().Add(-persistenceInterval - time.Second)
 	state.mu.Unlock()
 
-	persistAnalysis(state, scanForPersist(), time.Now())
+	persistAnalysis(state, scanForPersist(), time.Now(), alwaysTrusted)
 
 	if spy.writeSnapshotCalls != 2 {
 		t.Fatalf("writeSnapshotCalls = %d, want 2 — a pass after persistenceInterval has elapsed must persist again", spy.writeSnapshotCalls)
@@ -251,7 +251,7 @@ func TestStaticClusterResolvesIncidentWithNoKubernetesEvent(t *testing.T) {
 
 	// Clock tick 1: issue present.
 	present := &clusterScan{report: &models.CloudCostReport{}, nodeHealth: []models.NodeConditionFinding{finding}}
-	persistAnalysis(state, present, time.Now())
+	persistAnalysis(state, present, time.Now(), alwaysTrusted)
 	if rec, _ := db.GetIncidentHistory("cluster-a", fingerprint); rec == nil || rec.Status != "active" {
 		t.Fatalf("expected the incident active after its first present pass, got %+v", rec)
 	}
@@ -260,7 +260,7 @@ func TestStaticClusterResolvesIncidentWithNoKubernetesEvent(t *testing.T) {
 	// the absence clock.
 	resetThrottle()
 	absent := &clusterScan{report: &models.CloudCostReport{}}
-	persistAnalysis(state, absent, time.Now())
+	persistAnalysis(state, absent, time.Now(), alwaysTrusted)
 	if rec, _ := db.GetIncidentHistory("cluster-a", fingerprint); rec == nil || rec.Status != "active" {
 		t.Fatalf("expected the incident still active immediately after becoming absent, got %+v", rec)
 	}
@@ -272,7 +272,7 @@ func TestStaticClusterResolvesIncidentWithNoKubernetesEvent(t *testing.T) {
 
 	// Clock tick 3 (still no Kubernetes event): issue still absent.
 	resetThrottle()
-	persistAnalysis(state, absent, time.Now())
+	persistAnalysis(state, absent, time.Now(), alwaysTrusted)
 	if rec, _ := db.GetIncidentHistory("cluster-a", fingerprint); rec == nil || rec.Status != "resolved" {
 		t.Fatalf("expected the incident resolved once resolveAfter elapsed with no Kubernetes event, got %+v", rec)
 	}

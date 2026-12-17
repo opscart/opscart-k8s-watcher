@@ -24,6 +24,7 @@ type podRow struct {
 	Restarts                      int32
 	Findings                      []podFinding
 	Phase, Ready, Reason, Owner   string
+	LastKnown                     bool
 }
 
 func (p podRow) Primary() podFinding { return p.Findings[0] }
@@ -135,6 +136,9 @@ func newPodRow(n nodeRow, p nodePod, issues []warRoomIssue) podRow {
 		row.Findings = append(row.Findings, newPodFinding(issue, n.Cluster))
 	}
 	row.Status, row.Detail, row.Tone = podStatus(p, row.Findings)
+	if n.LastKnown {
+		row.LastKnown, row.Tone = true, mutedIfGood(row.Tone)
+	}
 	return row
 }
 

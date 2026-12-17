@@ -76,7 +76,10 @@ type nodeRow struct {
 	// PodsListed is false when the scan has no per-node pod projection, so
 	// the page can say placement detail is unavailable instead of "0 pods".
 	PodsListed bool
-	scan       *clusterScan
+	// LastKnown marks a row from a cluster that is not Reporting
+	// (nodes_last_known.go).
+	LastKnown bool
+	scan      *clusterScan
 }
 
 func (n nodeRow) UnderPressure() bool { return len(n.Pressure) > 0 }
@@ -289,23 +292,31 @@ func allowedNodeLabels(labels map[string]string) []boundedText {
 const defaultNodePoolDisplayName = "default"
 
 func (n nodeRow) StatusLabel() string {
+	label := "Unknown"
 	switch n.Status {
 	case nodeStatusReady:
-		return "Ready"
+		label = "Ready"
 	case nodeStatusNotReady:
-		return "Not ready"
+		label = "Not ready"
 	}
-	return "Unknown"
+	if n.LastKnown {
+		return label + lastKnownSuffix
+	}
+	return label
 }
 
 func (n nodeRow) StatusTone() string {
+	tone := "warn"
 	switch n.Status {
 	case nodeStatusReady:
-		return "good"
+		tone = "good"
 	case nodeStatusNotReady:
-		return "bad"
+		tone = "bad"
 	}
-	return "warn"
+	if n.LastKnown {
+		return mutedIfGood(tone)
+	}
+	return tone
 }
 
 func (n nodeRow) SchedulingLabel() string {

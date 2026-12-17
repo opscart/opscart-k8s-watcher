@@ -41,8 +41,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6.5 12 1l10 5.5v11L12 23 2 17.5zM2 6.5 12 12l10-5.5M12 12v11"/></svg>
       <span><strong>{{.Total}}</strong>Nodes</span></a>
     <a href="{{.ReadyHref}}"{{if eq .Q.Cond "ready"}} aria-current="page"{{end}}>
-      <svg class="good" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
-      <span><strong>{{.Ready}}</strong>Ready</span></a>
+      <svg class="{{if .Stale}}muted{{else}}good{{end}}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
+      <span><strong>{{.Ready}}</strong>Ready{{if .Stale}} (last known){{end}}</span></a>
     <a href="{{.PressureHref}}"{{if eq .Q.Cond "pressure"}} aria-current="page"{{end}}>
       <svg class="warn" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v7m0 4v.1"/></svg>
       <span><strong{{if .Pressure}} class="warn"{{end}}>{{.Pressure}}</strong>Under pressure</span></a>
@@ -84,7 +84,7 @@
           {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}
           <td data-label="VM SKU">{{.VMSize}}<small class="nd-sub">{{.Capacity}} · {{.Mode}} pool</small></td>
           <td class="nd-num" data-label="Nodes">{{.Nodes}}<small class="nd-sub">Autoscaling: {{.Autoscaling}}</small></td>
-          <td class="nd-pills" data-label="Status"><span class="nd-pill tone-good">{{.Ready}} ready</span>{{if .NotReady}}<span class="nd-pill tone-bad">{{.NotReady}} not ready</span>{{end}}{{if .Unknown}}<span class="nd-pill tone-warn">{{.Unknown}} unknown</span>{{end}}{{if .UnderPressure}}<span class="nd-pill tone-warn">{{.UnderPressure}} under pressure</span>{{end}}</td>
+          <td class="nd-pills" data-label="Status"><span class="nd-pill tone-{{if $.Stale}}muted{{else}}good{{end}}">{{.Ready}} ready{{if $.Stale}} (last known){{end}}</span>{{if .NotReady}}<span class="nd-pill tone-bad">{{.NotReady}} not ready</span>{{end}}{{if .Unknown}}<span class="nd-pill tone-warn">{{.Unknown}} unknown</span>{{end}}{{if .UnderPressure}}<span class="nd-pill tone-warn">{{.UnderPressure}} under pressure</span>{{end}}</td>
           <td data-label="CPU requests">{{template "nd-bar" .CPU}}</td><td data-label="Memory requests">{{template "nd-bar" .Mem}}</td>
           <td class="nd-num" data-label="Pods">{{.Pods}}</td><td data-label="Zones">{{.Zones}}</td><td data-label="Kubelet">{{.Kubelet}}</td></tr>
       {{end}}</tbody></table></div>
@@ -162,7 +162,7 @@
       </dl>
     </section>
     <section class="nd-card" aria-labelledby="{{.ID}}-cond">
-      <h2 id="{{.ID}}-cond">Node conditions</h2>
+      <h2 id="{{.ID}}-cond">Node conditions{{if .LastKnown}} (last known){{end}}</h2>
       <ul class="nd-conds">{{range .Conditions}}<li class="tone-{{.Tone}}">{{template "nd-ico" .Tone}}<span>{{.Label}}</span><b>{{.State}}</b></li>{{end}}</ul>
       <details class="nd-condmore"><summary>View node conditions <span aria-hidden="true">→</span></summary>
         <dl>{{range .Conditions}}<div><dt>{{.Label}}</dt><dd><b>{{.State}}</b>{{if .Reason}} · Reason: {{.Reason}}{{end}}<br>Last transition: {{.Transition}}{{if .Message.Short}}<br>{{template "nd-bounded" .Message}}{{end}}</dd></div>{{end}}</dl>
@@ -172,7 +172,7 @@
     </section>
   </div>
   <section class="nd-card nd-work" aria-labelledby="{{.ID}}-work">
-    <h2 id="{{.ID}}-work">Workloads on this node</h2>
+    <h2 id="{{.ID}}-work">Workloads on this node{{if .LastKnown}} (last known){{end}}</h2>
     {{if .PodsListed}}
     <p class="nd-sub">Showing {{.PreviewCount}} of {{.Pods}} pod{{if ne .Pods 1}}s{{end}}{{if gt .Pods .PreviewCount}} · findings first{{end}}</p>
     {{if .Preview}}

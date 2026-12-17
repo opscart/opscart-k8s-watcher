@@ -9,6 +9,16 @@
     <p>Response data: <strong>{{.ResponseData}}</strong> · Total API time: <strong>{{.TotalAPITime}}</strong> · Slowest API request: <strong>{{.MaxAPITime}}</strong></p>
     <h3>Top API operations</h3>{{range .TopOperations}}<p><strong>{{.Operation}}</strong> {{.Resource}} — {{.Count}} calls · {{.Bytes}} · {{.TotalTime}} total · {{.Average}} average</p>{{else}}<p class="muted">No completed scan data.</p>{{end}}
   </section>
+  <section class="section" style="border-left:4px solid var(--accent)"><h2 class="section-title">Acquisition Health</h2>
+    {{with .Acquisition}}{{if .Running}}
+    <p>Acquisition state: <strong>{{.State}}</strong> · Failure category: <strong>{{.Failure}}</strong></p>
+    <p>Last confirmed Kubernetes API contact: <strong>{{.LastContact}}</strong></p>
+    <p>Last connectivity verification: <strong>{{.LastVerification}}</strong> · Last successful verification: <strong>{{.LastVerified}}</strong> · Consecutive verification failures: <strong>{{.VerificationErrors}}</strong></p>
+    <p>Next scheduled verification: <strong>{{.NextCheck}}</strong></p>
+    <p>Resource kinds: <strong>{{.Synced}}</strong> synchronized · <strong>{{.Degraded}}</strong> degraded · {{.Kinds}} total</p>
+    {{if .DegradedKinds}}<p>Degraded resource kinds: <strong>{{.DegradedKinds}}</strong></p>{{end}}
+    {{else}}<p class="muted">No acquisition runtime is running for this cluster.</p>{{end}}{{end}}
+  </section>
   <section class="section" style="border-left:4px solid var(--warning)"><h2 class="section-title">Investigation Diagnostics</h2>
     {{if .Investigation.HasData}}
     <p>Target namespace/pod: <strong>{{.Investigation.Target}}</strong></p>

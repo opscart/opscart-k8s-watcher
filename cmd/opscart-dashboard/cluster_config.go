@@ -72,12 +72,17 @@ func configuredClients(specs map[string]clientconfig.Spec, source func() (client
 		case clientconfig.AuthInCluster:
 			cfg, err = rest.InClusterConfig()
 		case clientconfig.AuthKubeconfig:
-			rules := clientcmd.NewDefaultClientConfigLoadingRules()
-			raw, loadErr := rules.Load()
-			if loadErr != nil {
-				return nil, loadErr
+			load := func() (*rest.Config, error) {
+				rules := clientcmd.NewDefaultClientConfigLoadingRules()
+				raw, err := rules.Load()
+				if err != nil {
+					return nil, err
+				}
+				return clientcmd.NewNonInteractiveClientConfig(*raw, spec.Auth.Context, &clientcmd.ConfigOverrides{}, rules).ClientConfig()
 			}
-			cfg, err = clientcmd.NewNonInteractiveClientConfig(*raw, spec.Auth.Context, &clientcmd.ConfigOverrides{}, rules).ClientConfig()
+			if cfg, err = load(); err == nil {
+				followKubeconfig(name, cfg, load)
+			}
 		case clientconfig.AuthAzureWorkloadIdentity:
 			tokenSource, sourceErr := source()
 			if sourceErr != nil {

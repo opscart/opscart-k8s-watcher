@@ -50,7 +50,9 @@ type nodesPage struct {
 	Excluded                        []excludedCluster
 	ClusterScans                    []excludedCluster
 	Unavailable, NoNodes, NoMatch   bool
-	Colspan                         int
+	// Stale labels the page's Ready values as last known.
+	Stale   bool
+	Colspan int
 }
 
 func (srv *server) handleInfrastructurePage(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +91,7 @@ func (srv *server) handleInfrastructurePage(w http.ResponseWriter, r *http.Reque
 		at = scan.report.Timestamp
 	}
 	q := parseNodesQuery(values, false, ctx)
-	view := []clusterNodeView{{Cluster: ctx, Scan: scan, ScannedAt: at}}
+	view := []clusterNodeView{{Cluster: ctx, Scan: scan, ScannedAt: at, Stale: srv.nodesStale(ctx)}}
 	page := srv.buildNodesPage(q, view, nil, 1, time.Now())
 	page.ClusterName = displayName(ctx)
 	if scan.report != nil && scan.report.ClusterName != "" {
@@ -137,7 +139,8 @@ func (srv *server) buildNodesPage(q nodesQuery, views []clusterNodeView,
 	page := nodesPage{Q: q, Reporting: len(views), Clusters: clusters, Excluded: excluded,
 		CondOptions: nodeConditionFilters, Colspan: 6}
 	for _, v := range views {
-		rows = append(rows, buildNodeRows(v.Cluster, v.Scan, now)...)
+		rows = append(rows, lastKnownRows(buildNodeRows(v.Cluster, v.Scan, now), v.Stale)...)
+		page.Stale = page.Stale || v.Stale
 	}
 	if q.AllScope {
 		page.Colspan = 7

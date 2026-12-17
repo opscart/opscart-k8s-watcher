@@ -41,7 +41,7 @@ func (srv *server) cachedNodeRow(w http.ResponseWriter, r *http.Request) (nodeRo
 		return nodeRow{}, ctx, false
 	}
 	name := r.URL.Query().Get("node")
-	for _, n := range buildNodeRows(ctx, scan, time.Now()) {
+	for _, n := range lastKnownRows(buildNodeRows(ctx, scan, time.Now()), srv.nodesStale(ctx)) {
 		if n.Name == name {
 			return n, ctx, true
 		}

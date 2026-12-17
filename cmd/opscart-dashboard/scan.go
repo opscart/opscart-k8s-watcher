@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -293,9 +294,19 @@ func completeIncidentBatch(workloads []store.IncidentData, nodeFindings []models
 	return append(complete, scanner.NodeConditionIncidents(nodeFindings)...)
 }
 
-func persistCompleteIncidentBatch(db store.Store, cluster, scanID string, incidents []store.IncidentData) (int, error) {
+// errEvidenceInvalidated stops a persistence pass whose evidence acquisition
+// invalidated while it was writing.
+var errEvidenceInvalidated = errors.New("acquisition evidence invalidated during persistence")
+
+// persistCompleteIncidentBatch upserts one complete batch, then resolves
+// every open incident the batch omits. Resolution reads absence as evidence,
+// so it runs only if trusted still holds after the upsert.
+func persistCompleteIncidentBatch(db store.Store, cluster, scanID string, incidents []store.IncidentData, trusted func() bool) (int, error) {
 	if err := db.UpsertIncidents(cluster, scanID, incidents); err != nil {
 		return 0, err
+	}
+	if !trusted() {
+		return 0, errEvidenceInvalidated
 	}
 	return db.ResolveMissing(cluster, scanID)
 }

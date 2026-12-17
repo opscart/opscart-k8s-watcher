@@ -16,6 +16,7 @@
 .nd .tone-bad {color:var(--red)}
 .nd .tone-warn {color:var(--yellow)}
 .nd .tone-muted {color:var(--quiet)}
+.nd-tiles svg.muted {color:var(--quiet)}
 .nd-ico {width:1.25rem;height:1.25rem;flex:none;vertical-align:-.25em;margin-right:.4rem}
 
 /* Summary tiles reuse .oc-metrics; drop the chevron the shared style adds. */

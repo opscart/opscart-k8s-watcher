@@ -13,6 +13,9 @@ type clusterNodeView struct {
 	Cluster   string
 	Scan      *clusterScan
 	ScannedAt time.Time
+	// Stale marks a single cluster's view whose data is last known. The
+	// aggregated view includes only Reporting clusters, never stale ones.
+	Stale bool
 }
 
 // excludedCluster is a configured cluster whose data is left out of current

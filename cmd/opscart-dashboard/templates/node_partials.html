@@ -10,7 +10,7 @@
 {{define "nd-pod-row"}}<tr class="nd-pod">
   <td data-label="Namespace">{{.Namespace}}</td>
   <td data-label="Workload"><div><span class="nd-wl">{{.Workload}}</span><small>{{.Sub}}</small></div></td>
-  <td data-label="Status"><div><span class="nd-status tone-{{.Tone}}">{{template "nd-ico" .Tone}}{{.Status}}</span>{{if .Detail}}<small>{{.Detail}}</small>{{end}}</div></td>
+  <td data-label="Status"><div><span class="nd-status tone-{{.Tone}}">{{template "nd-ico" .Tone}}{{.Status}}{{if .LastKnown}} (last known){{end}}</span>{{if .Detail}}<small>{{.Detail}}</small>{{end}}</div></td>
   <td data-label="Restarts" class="nd-num">{{.RestartText}}</td>
   <td data-label="Action">
     {{if .HasFinding}}
@@ -23,12 +23,12 @@
         <div><dt>Pod</dt><dd>{{.Pod}}</dd></div>
         <div><dt>Namespace</dt><dd>{{.Namespace}}</dd></div>
         <div><dt>Workload</dt><dd>{{.Owner}}</dd></div>
-        <div><dt>Phase</dt><dd>{{.Phase}}</dd></div>
+        <div><dt>Phase</dt><dd>{{.Phase}}{{if .LastKnown}} (last known){{end}}</dd></div>
         <div><dt>Containers</dt><dd>{{.Ready}}</dd></div>
         <div><dt>Restarts</dt><dd>{{.RestartText}}</dd></div>
         {{if .Reason}}<div><dt>Reason</dt><dd>{{.Reason}}</dd></div>{{end}}
       </dl>
-      <p class="nd-note">Snapshot from the latest scan. No finding is reported for this pod.</p>
+      <p class="nd-note">{{if .LastKnown}}Last known state from the last successful scan; this cluster is not currently reporting.{{else}}Snapshot from the latest scan.{{end}} No finding is reported for this pod.</p>
     </details>
     {{end}}
   </td>

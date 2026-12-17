@@ -23,13 +23,16 @@ func kubeClientWithCounters(ctx string, scanCounters *apiCounters) (*kubernetes.
 		}
 	}
 
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	configOverrides := &clientcmd.ConfigOverrides{CurrentContext: ctx}
-	kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
-	cfg, err := kubeConfig.ClientConfig()
+	load := func() (*rest.Config, error) {
+		loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
+		configOverrides := &clientcmd.ConfigOverrides{CurrentContext: ctx}
+		return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides).ClientConfig()
+	}
+	cfg, err := load()
 	if err != nil {
 		return nil, fmt.Errorf("loading kubeconfig for %q: %w", displayName(ctx), err)
 	}
+	followKubeconfig(ctx, cfg, load)
 	return dashboardClient(cfg, scanCounters)
 }
 

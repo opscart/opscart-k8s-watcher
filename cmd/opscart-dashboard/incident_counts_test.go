@@ -73,7 +73,7 @@ func TestLiveCriticalCountsAgreeAcrossSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := &dashboardState{ctx: "prod", db: db, scan: scan, observation: scanObservation{CompletedAt: now}, costAnalyzer: nil}
-	persistAnalysis(state, scan, now)
+	persistAnalysis(state, scan, now, alwaysTrusted)
 
 	const live = 4 // 3 pods + 1 node, regardless of workload grouping
 	sidebar := countCriticalIssues(scan)
@@ -145,7 +145,7 @@ func TestRepeatedProbeAndCrashLoopTransitionsForOneWorkload(t *testing.T) {
 		now := time.Now()
 		scan := scanWith(now, []analyzer.StalePod{crashPod(pod, status)})
 		state.lastPersistedAt = time.Time{} // let every pass persist
-		persistAnalysis(state, scan, now)
+		persistAnalysis(state, scan, now, alwaysTrusted)
 
 		if live := countCriticalIssues(scan); live != 1 {
 			t.Fatalf("transition %d: live critical findings = %d, want exactly 1", i, live)
@@ -180,10 +180,10 @@ func TestRetainedIncidentIsNotLiveAndIsNotResolvedImmediately(t *testing.T) {
 	pod := "checkout-5d8f7c9b6-xk2lp"
 
 	with := scanWith(time.Now(), []analyzer.StalePod{crashPod(pod, "CrashLoopBackOff")})
-	persistAnalysis(state, with, time.Now())
+	persistAnalysis(state, with, time.Now(), alwaysTrusted)
 	without := scanWith(time.Now(), nil)
 	state.lastPersistedAt = time.Time{}
-	persistAnalysis(state, without, time.Now())
+	persistAnalysis(state, without, time.Now(), alwaysTrusted)
 
 	if live := countCriticalIssues(without); live != 0 {
 		t.Fatalf("live critical = %d after the finding disappeared", live)

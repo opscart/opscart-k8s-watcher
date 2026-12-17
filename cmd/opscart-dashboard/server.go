@@ -18,6 +18,7 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awspricing "github.com/aws/aws-sdk-go-v2/service/pricing"
+	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/billing"
@@ -96,6 +97,7 @@ type server struct {
 	logsEnabled             bool
 	kubeClientFor           kubeClientFactory
 	clientRetry             clientRetry
+	liveness                acquisition.Liveness // zero uses the defaults
 	podLogReader            podLogReaderFunc
 	investigationMu         sync.RWMutex
 	latestInvestigation     investigationObservation

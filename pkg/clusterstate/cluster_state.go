@@ -38,11 +38,12 @@ import (
 type ClusterState struct {
 	mu sync.Mutex
 
-	clusterID      string
-	generation     uint64
-	acquisition    AcquisitionState
-	resources      ClusterResources
-	resourceStates map[ResourceKind]ResourceState
+	clusterID        string
+	generation       uint64
+	acquisition      AcquisitionState
+	acquisitionSince time.Time
+	resources        ClusterResources
+	resourceStates   map[ResourceKind]ResourceState
 
 	// latest is the most recently published snapshot, and publications
 	// signals that it changed — see Latest and Publications. Together they
@@ -101,6 +102,9 @@ func (s *ClusterState) SetAcquisitionState(state AcquisitionState) (changed bool
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	changed = s.acquisition != state
+	if changed {
+		s.acquisitionSince = time.Now()
+	}
 	s.acquisition = state
 	return changed
 }
@@ -142,12 +146,13 @@ func (s *ClusterState) Publish() *ClusterSnapshot {
 	}
 
 	snapshot := &ClusterSnapshot{
-		clusterID:      s.clusterID,
-		generation:     s.generation,
-		publishedAt:    time.Now(),
-		acquisition:    s.acquisition,
-		resources:      s.resources,
-		resourceStates: states,
+		clusterID:        s.clusterID,
+		generation:       s.generation,
+		publishedAt:      time.Now(),
+		acquisition:      s.acquisition,
+		acquisitionSince: s.acquisitionSince,
+		resources:        s.resources,
+		resourceStates:   states,
 	}
 	s.latest = snapshot
 

@@ -79,15 +79,20 @@ func (s *dashboardState) availability(now time.Time) clusterAvailability {
 	}
 
 	failure := initFailure
+	var latest *clusterstate.ClusterSnapshot
 	if rt != nil {
 		if f := rt.Failure(); f != acquisition.FailureNone {
 			failure = f
 		}
+		latest = rt.ClusterState().Latest()
 	}
 
 	if scan != nil {
 		if at.IsZero() || now.Sub(at) > staleAfter || failure != acquisition.FailureNone {
 			return clusterAvailability{State: availStale, Reason: failureLabel(failure), LastScan: at}
+		}
+		if latest != nil && !analyzedSinceTrusted(latest, at) {
+			return clusterAvailability{State: availStale, Reason: failureLabel(acquisition.FailureUnknown), LastScan: at}
 		}
 		return clusterAvailability{State: availReporting, LastScan: at}
 	}
@@ -99,6 +104,14 @@ func (s *dashboardState) availability(now time.Time) clusterAvailability {
 	default:
 		return clusterAvailability{State: availConnecting}
 	}
+}
+
+// analyzedSinceTrusted reports whether the scan completed at at reflects the
+// cluster's current trustworthy acquisition. A scan finished before
+// acquisition last became trustworthy predates a recovery: it stays last
+// known until an analysis of the recovered state completes.
+func analyzedSinceTrusted(latest *clusterstate.ClusterSnapshot, at time.Time) bool {
+	return latest.Trustworthy() && !at.Before(latest.AcquisitionSince())
 }
 
 // setRuntime publishes a successfully constructed runtime and its
