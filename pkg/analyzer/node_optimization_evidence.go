@@ -20,6 +20,23 @@ type NodeOptimizationSchedulingNode struct {
 	Taints        []corev1.Taint
 	Unschedulable bool
 	Topology      NodeOptimizationTopology
+
+	// Readiness is the status of the Node's Ready condition: True, False or
+	// Unknown. It is empty when the Node reports no Ready condition, or
+	// reports contradictory ones, so missing evidence is never read as Ready.
+	Readiness corev1.ConditionStatus
+	// PodCapacity is Status.Allocatable[pods]. It is valid only when
+	// PodCapacityReason is empty; a missing, zero or non-integer count is
+	// never treated as unlimited.
+	PodCapacity       int64
+	PodCapacityReason string
+}
+
+// acceptsNewPods reports whether the Node may receive a relocated Pod:
+// Ready=True and not cordoned. Taints are evaluated separately per Pod, so a
+// NotReady Node without the lifecycle taint is still excluded here.
+func (node NodeOptimizationSchedulingNode) acceptsNewPods() bool {
+	return node.Readiness == corev1.ConditionTrue && !node.Unschedulable
 }
 
 // NodeOptimizationTopology is normalized, snapshot-derived topology evidence.
@@ -186,7 +203,11 @@ func BuildNodeOptimizationSchedulingEvidence(
 			Taints:        append([]corev1.Taint(nil), node.Spec.Taints...),
 			Unschedulable: node.Spec.Unschedulable,
 			Topology:      topology,
+			Readiness:     nodeReadiness(node),
 		}
+		scheduling := result.Nodes[info.Name]
+		scheduling.PodCapacity, scheduling.PodCapacityReason = nodeAllocatablePodCapacity(node)
+		result.Nodes[info.Name] = scheduling
 	}
 
 	hostnameNodes := make(map[string][]string)
@@ -238,6 +259,45 @@ func BuildNodeOptimizationSchedulingEvidence(
 	sort.Strings(result.Warnings)
 	sort.Strings(result.TopologyWarnings)
 	return result
+}
+
+// nodeReadiness returns the Node's Ready condition status, or "" when the
+// condition is absent, repeated with different statuses, or not one of the
+// three statuses Kubernetes defines.
+func nodeReadiness(node corev1.Node) corev1.ConditionStatus {
+	var readiness corev1.ConditionStatus
+	for _, condition := range node.Status.Conditions {
+		if condition.Type != corev1.NodeReady {
+			continue
+		}
+		switch condition.Status {
+		case corev1.ConditionTrue, corev1.ConditionFalse, corev1.ConditionUnknown:
+		default:
+			return ""
+		}
+		if readiness != "" && readiness != condition.Status {
+			return ""
+		}
+		readiness = condition.Status
+	}
+	return readiness
+}
+
+// nodeAllocatablePodCapacity reads Status.Allocatable[pods]. Kubelets always
+// report a positive integer, so anything else is invalid evidence.
+func nodeAllocatablePodCapacity(node corev1.Node) (int64, string) {
+	quantity, ok := node.Status.Allocatable[corev1.ResourcePods]
+	if !ok {
+		return 0, "allocatable pods is not reported"
+	}
+	count, exact := quantity.AsInt64()
+	if !exact {
+		return 0, fmt.Sprintf("allocatable pods %q is not an integer count", quantity.String())
+	}
+	if count <= 0 {
+		return 0, fmt.Sprintf("allocatable pods %d is not positive", count)
+	}
+	return count, ""
 }
 
 func normalizedNodeOptimizationTopology(info models.NodeInfo, node corev1.Node) (NodeOptimizationTopology, []string) {

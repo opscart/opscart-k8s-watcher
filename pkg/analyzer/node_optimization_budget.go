@@ -156,11 +156,16 @@ func budgetExceededPoolResult(nodeCount, podCount int, work NodeOptimizationSimu
 // nodeOptimizationPoolSimulation is one pool's N-1 simulation input, collected
 // while scenarios are built so that the budget can be divided across pools.
 type nodeOptimizationPoolSimulation struct {
-	key       CostPoolKey
-	nodeNames []string
-	cpuMilli  int64
-	memBytes  int64
-	pods      []NodeOptimizationPodInput
+	key         CostPoolKey
+	nodeNames   []string
+	cpuMilli    int64
+	memBytes    int64
+	podCapacity int64
+	pods        []NodeOptimizationPodInput
+	// fixedLoads and unavailableNodes are keyed by pool node name; see
+	// NodeOptimizationInput.
+	fixedLoads       map[string]nodeOptimizationNodeLoad
+	unavailableNodes map[string]struct{}
 }
 
 type nodeOptimizationPoolOutcome struct {
@@ -201,14 +206,7 @@ func simulateNodeOptimizationPools(
 			budget:    budget,
 			allowance: budget.remaining() / int64(len(order)-position),
 		}
-		removed, candidates, result, work := simulateNMinusOneNodeRemoval(
-			pool.key,
-			pool.nodeNames,
-			pool.cpuMilli,
-			pool.memBytes,
-			pool.pods,
-			meter,
-		)
+		removed, candidates, result, work := simulateNMinusOneNodeRemoval(pool, meter)
 		outcomes[poolIndex] = nodeOptimizationPoolOutcome{
 			removedNodeName:    removed,
 			candidateNodeNames: candidates,

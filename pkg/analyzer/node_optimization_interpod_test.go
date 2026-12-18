@@ -128,7 +128,8 @@ func TestNodeOptimizationResidentOnlyAntiAffinity(t *testing.T) {
 		}
 	})
 
-	t.Run("cross-pool resident blocks when the other zone lacks capacity", func(t *testing.T) {
+	// The greedy failure is reported, but it is not a proof (REL-1A F-03).
+	t.Run("cross-pool resident rejection without zone capacity is inconclusive", func(t *testing.T) {
 		cluster := zonedUserPool()
 		cluster.add("node-s", "systempool", "worker-s", "zone-b")
 		pods := []corev1.Pod{interPodGuardPod("infra", "guard", "node-s", corev1.LabelTopologyZone)}
@@ -137,8 +138,8 @@ func TestNodeOptimizationResidentOnlyAntiAffinity(t *testing.T) {
 		}
 		_, recommendations := cluster.run(t, pods)
 		got := recommendationForPool(t, recommendations, "userpool")
-		if got.Status != NodeOptimizationRecommendationBlocked {
-			t.Fatalf("status = %s, blockers %#v; want BLOCKED", got.Status, got.Blockers)
+		if got.Status != NodeOptimizationRecommendationPartial {
+			t.Fatalf("status = %s, blockers %#v; want PARTIAL", got.Status, got.Blockers)
 		}
 		if len(got.Blockers) == 0 || got.Blockers[0].Code != "required_pod_anti_affinity_conflict" ||
 			!strings.Contains(got.Blockers[0].Message, "resident pod infra/guard required anti-affinity rejects") {
@@ -221,7 +222,7 @@ func TestNodeOptimizationPlacedPodRejectsLaterPod(t *testing.T) {
 }
 
 func TestNodeOptimizationIncomingInterPodRules(t *testing.T) {
-	t.Run("required anti-affinity replicas cannot share hostnames", func(t *testing.T) {
+	t.Run("required anti-affinity replicas that cannot share hostnames are inconclusive", func(t *testing.T) {
 		cluster := zonedUserPool()
 		selector := &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}
 		pods := []corev1.Pod{
@@ -231,8 +232,8 @@ func TestNodeOptimizationIncomingInterPodRules(t *testing.T) {
 		}
 		_, recommendations := cluster.run(t, pods)
 		got := recommendationForPool(t, recommendations, "userpool")
-		if got.Status != NodeOptimizationRecommendationBlocked || got.Blockers[0].Code != "required_pod_anti_affinity_conflict" {
-			t.Fatalf("recommendation = %s %#v, want BLOCKED by anti-affinity", got.Status, got.Blockers)
+		if got.Status != NodeOptimizationRecommendationPartial || got.Blockers[0].Code != "required_pod_anti_affinity_conflict" {
+			t.Fatalf("recommendation = %s %#v, want PARTIAL with the anti-affinity diagnostic", got.Status, got.Blockers)
 		}
 	})
 

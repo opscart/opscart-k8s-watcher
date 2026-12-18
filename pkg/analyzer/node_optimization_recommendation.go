@@ -27,7 +27,10 @@ const (
 	// was proved under the supported model. It does not authorize execution.
 	NodeOptimizationRecommendationSimulationPassed NodeOptimizationRecommendationStatus = "SIMULATION_PASSED"
 	// NodeOptimizationRecommendationBlocked means sufficient supported evidence
-	// proved that a hard modeled constraint is not satisfied.
+	// proved that a hard modeled constraint is not satisfied: an aggregate
+	// capacity shortfall, a Pod larger than every node it may use, or a Pod on
+	// the removed node with no eligible destination. A failed placement
+	// attempt alone never yields BLOCKED.
 	NodeOptimizationRecommendationBlocked NodeOptimizationRecommendationStatus = "BLOCKED"
 	// NodeOptimizationRecommendationPartial means incomplete or unsupported
 	// evidence prevented either a positive proof or a supported hard rejection.
@@ -108,8 +111,13 @@ type NodeOptimizationRecommendation struct {
 	PodsConsidered int
 	PodsAssigned   int
 
+	// Retained capacity is usable capacity: the free CPU, memory and Pod
+	// slots of the UsableCandidateNodeCount retained nodes that are Ready,
+	// not cordoned, and eligible for at least one considered Pod.
+	UsableCandidateNodeCount      int
 	RetainedCPUCapacityMilli      int64
 	RetainedMemoryCapacityBytes   int64
+	RetainedPodCapacity           int64
 	AggregateCPURequestedMilli    int64
 	AggregateMemoryRequestedBytes int64
 	CPUHeadroomMilli              int64
@@ -235,8 +243,10 @@ func recommendationFromScenario(
 		CurrentNodeCount:              simulation.CurrentNodes,
 		CandidateNodeCount:            simulation.CandidateNodes,
 		PodsConsidered:                simulation.TotalPodCount,
+		UsableCandidateNodeCount:      simulation.UsableCandidateNodes,
 		RetainedCPUCapacityMilli:      simulation.CandidateCPUCapacityMilli,
 		RetainedMemoryCapacityBytes:   simulation.CandidateMemoryCapacityBytes,
+		RetainedPodCapacity:           simulation.CandidatePodCapacity,
 		AggregateCPURequestedMilli:    simulation.TotalCPURequestMilli,
 		AggregateMemoryRequestedBytes: simulation.TotalMemoryRequestBytes,
 		CPUHeadroomMilli:              simulation.CPUHeadroomMilli,
@@ -288,7 +298,9 @@ func recommendationFromScenario(
 		memoryRemaining, memoryOK := checkedSubInt64(simulation.CandidateMemoryCapacityBytes, simulation.TotalMemoryRequestBytes)
 		cpuPercent, cpuPercentOK := checkedHeadroomPercent(cpuRemaining, simulation.CandidateCPUCapacityMilli)
 		memoryPercent, memoryPercentOK := checkedHeadroomPercent(memoryRemaining, simulation.CandidateMemoryCapacityBytes)
-		if !cpuOK || !memoryOK || cpuRemaining < 0 || memoryRemaining < 0 || !cpuPercentOK || !memoryPercentOK ||
+		podsRemaining, podsOK := checkedSubInt64(simulation.CandidatePodCapacity, int64(simulation.TotalPodCount))
+		if !cpuOK || !memoryOK || !podsOK || cpuRemaining < 0 || memoryRemaining < 0 || podsRemaining < 0 ||
+			!cpuPercentOK || !memoryPercentOK ||
 			cpuRemaining != simulation.CPUHeadroomMilli || memoryRemaining != simulation.MemoryHeadroomBytes {
 			recommendation.Status = NodeOptimizationRecommendationPartial
 			recommendation.Summary = "Scheduling feasibility could not be proved because headroom evidence was inconsistent."
@@ -303,12 +315,17 @@ func recommendationFromScenario(
 		recommendation.Summary = "Scheduling feasibility proved under the supported model."
 		recommendation.Assignments = assignments
 		recommendation.PodsAssigned = len(assignments)
-		recommendation.CPUHeadroomPercent = &cpuPercent
-		recommendation.MemoryHeadroomPercent = &memoryPercent
+		// No usable capacity leaves the percentage undefined, not zero.
+		if simulation.CandidateCPUCapacityMilli > 0 {
+			recommendation.CPUHeadroomPercent = &cpuPercent
+		}
+		if simulation.CandidateMemoryCapacityBytes > 0 {
+			recommendation.MemoryHeadroomPercent = &memoryPercent
+		}
 		return recommendation
 	}
 
-	if simulation.Status == NodeOptimizationPlacementNotFound && onlyHeuristicPlacementFailure(simulation.Blockers) {
+	if !nodeOptimizationResultIsProof(simulation) {
 		recommendation.Status = NodeOptimizationRecommendationPartial
 		recommendation.Summary = "The deterministic placement heuristic could not prove or reject this candidate."
 		return recommendation
@@ -503,7 +520,13 @@ func nodeOptimizationRecommendationEvidence(summary NodeOptimizationSnapshotSumm
 	return evidence
 }
 
+// checkedHeadroomPercent accepts zero capacity only with zero headroom, the
+// state of a fit with nothing to place and nowhere usable to place it; the
+// caller then reports no percentage.
 func checkedHeadroomPercent(headroom, capacity int64) (float64, bool) {
+	if capacity == 0 && headroom == 0 {
+		return 0, true
+	}
 	if headroom < 0 || capacity <= 0 || headroom > capacity {
 		return 0, false
 	}
@@ -601,7 +624,9 @@ func recommendationReasonCode(raw string) string {
 		return "insufficient_cpu"
 	case "aggregate_memory_capacity":
 		return "insufficient_memory"
-	case "pod_exceeds_single_node":
+	case "aggregate_pod_capacity":
+		return "insufficient_pod_slots"
+	case "pod_exceeds_single_node", "pod_exceeds_eligible_node_capacity":
 		return "pod_exceeds_node_capacity"
 	case "no_eligible_candidate_nodes":
 		return "no_eligible_destination"
@@ -633,7 +658,22 @@ func recommendationEvidenceReasons(warnings []string) []NodeOptimizationRecommen
 	return reasons
 }
 
+// nodeOptimizationStableEvidenceCodes are emitted in parentheses by the
+// snapshot builder and take precedence over keyword classification.
+var nodeOptimizationStableEvidenceCodes = []string{
+	nodeOptimizationReasonReadinessUnknown,
+	nodeOptimizationReasonPodCapacityUnknown,
+	nodeOptimizationReasonPodCapacityInconsistent,
+	nodeOptimizationReasonStaticPodUnverified,
+	nodeOptimizationReasonSchedulingEvidenceRequired,
+}
+
 func recommendationEvidenceReasonCode(warning string) string {
+	for _, code := range nodeOptimizationStableEvidenceCodes {
+		if strings.Contains(warning, "("+code+")") {
+			return code
+		}
+	}
 	normalized := strings.ToLower(warning)
 	switch {
 	case strings.Contains(normalized, "persistentvolumeclaim"),
@@ -653,18 +693,6 @@ func recommendationEvidenceReasonCode(warning string) string {
 	default:
 		return "incomplete_or_unsupported_evidence"
 	}
-}
-
-func onlyHeuristicPlacementFailure(blockers []NodeOptimizationBlocker) bool {
-	if len(blockers) == 0 {
-		return false
-	}
-	for _, blocker := range blockers {
-		if blocker.Reason != "heuristic_placement_failed" {
-			return false
-		}
-	}
-	return true
 }
 
 func sortRecommendationReasons(reasons []NodeOptimizationRecommendationReason) {

@@ -21,6 +21,7 @@ func TestSimulateSameShapeNodeCountFits(t *testing.T) {
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    4000,
 		NodeMemoryCapacityBytes: 8 * 1024,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Namespace: "payments", Name: "api-a", CPURequestMilli: 2000, MemoryRequestBytes: 2 * 1024},
 			{Namespace: "payments", Name: "api-b", CPURequestMilli: 1500, MemoryRequestBytes: 3 * 1024},
@@ -50,6 +51,7 @@ func TestSimulateSameShapeNodeCountBlocksAggregateCPU(t *testing.T) {
 		CandidateNodes:          6,
 		NodeCPUCapacityMilli:    1000,
 		NodeMemoryCapacityBytes: 1024,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "a", CPURequestMilli: 1000, MemoryRequestBytes: 100},
 			{Name: "b", CPURequestMilli: 1000, MemoryRequestBytes: 100},
@@ -83,6 +85,7 @@ func TestSimulateSameShapeNodeCountBlocksAggregateMemory(t *testing.T) {
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    4000,
 		NodeMemoryCapacityBytes: 1000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "a", CPURequestMilli: 500, MemoryRequestBytes: 900},
 			{Name: "b", CPURequestMilli: 500, MemoryRequestBytes: 900},
@@ -109,6 +112,7 @@ func TestSimulateSameShapeNodeCountExactBoundaryFits(t *testing.T) {
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    2000,
 		NodeMemoryCapacityBytes: 2000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "a", CPURequestMilli: 2000, MemoryRequestBytes: 1000},
 			{Name: "b", CPURequestMilli: 2000, MemoryRequestBytes: 1000},
@@ -133,6 +137,7 @@ func TestSimulateSameShapeNodeCountFragmentationReturnsPlacementNotFound(t *test
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    4000,
 		NodeMemoryCapacityBytes: 4000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "large-a", CPURequestMilli: 3000, MemoryRequestBytes: 1000},
 			{Name: "large-b", CPURequestMilli: 3000, MemoryRequestBytes: 1000},
@@ -162,6 +167,7 @@ func TestSimulateSameShapeNodeCountRejectsPodLargerThanNode(t *testing.T) {
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    2000,
 		NodeMemoryCapacityBytes: 2000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Namespace: "batch", Name: "oversized", CPURequestMilli: 2500, MemoryRequestBytes: 1000},
 		},
@@ -183,6 +189,7 @@ func TestSimulateSameShapeNodeCountIsDeterministicAcrossInputOrder(t *testing.T)
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    4000,
 		NodeMemoryCapacityBytes: 4000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Namespace: "a", Name: "one", CPURequestMilli: 1800, MemoryRequestBytes: 800},
 			{Namespace: "b", Name: "two", CPURequestMilli: 1200, MemoryRequestBytes: 1600},
@@ -217,6 +224,7 @@ func TestSimulateSameShapeNodeCountRejectsInvalidInput(t *testing.T) {
 				CandidateNodes:          1,
 				NodeCPUCapacityMilli:    1000,
 				NodeMemoryCapacityBytes: 1000,
+				NodePodCapacity:         110,
 			},
 		},
 		{
@@ -226,6 +234,7 @@ func TestSimulateSameShapeNodeCountRejectsInvalidInput(t *testing.T) {
 				CandidateNodes:          0,
 				NodeCPUCapacityMilli:    1000,
 				NodeMemoryCapacityBytes: 1000,
+				NodePodCapacity:         110,
 			},
 		},
 		{
@@ -235,6 +244,7 @@ func TestSimulateSameShapeNodeCountRejectsInvalidInput(t *testing.T) {
 				CandidateNodes:          1,
 				NodeCPUCapacityMilli:    0,
 				NodeMemoryCapacityBytes: 1000,
+				NodePodCapacity:         110,
 			},
 		},
 		{
@@ -244,6 +254,7 @@ func TestSimulateSameShapeNodeCountRejectsInvalidInput(t *testing.T) {
 				CandidateNodes:          1,
 				NodeCPUCapacityMilli:    1000,
 				NodeMemoryCapacityBytes: 0,
+				NodePodCapacity:         110,
 			},
 		},
 		{
@@ -253,6 +264,7 @@ func TestSimulateSameShapeNodeCountRejectsInvalidInput(t *testing.T) {
 				CandidateNodes:          1,
 				NodeCPUCapacityMilli:    1000,
 				NodeMemoryCapacityBytes: 1000,
+				NodePodCapacity:         110,
 				Pods: []NodeOptimizationPodInput{
 					{Name: "bad", CPURequestMilli: -1},
 				},
@@ -297,14 +309,14 @@ func TestBuildNMinusOneNodeOptimizationScenariosAreDeterministicAcrossSnapshotOr
 		reversedPods[i], reversedPods[j] = reversedPods[j], reversedPods[i]
 	}
 
-	forward := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
-	reversed := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(reversedNodes, reversedPods)
+	forward := buildOptimizationScenarios(nodeInfos, pods)
+	reversed := buildOptimizationScenarios(reversedNodes, reversedPods)
 	if !reflect.DeepEqual(forward, reversed) {
 		t.Fatalf("snapshot order changed scenarios:\nforward=%#v\nreversed=%#v", forward, reversed)
 	}
 }
 
-func TestBuildNMinusOneNodeOptimizationScenariosFromSnapshots(t *testing.T) {
+func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnUnresolvedDemand(t *testing.T) {
 	nodeInfos := []models.NodeInfo{
 		{Name: "user-0", NodePool: "userpool", VMSize: "Standard_D4s_v3", Region: "centralus", OS: "linux", Priority: "Regular", Provider: "azure", Architecture: "amd64", CPUCapacity: 4, MemGBCapacity: 8},
 		{Name: "user-1", NodePool: "userpool", VMSize: "Standard_D4s_v3", Region: "centralus", OS: "linux", Priority: "Regular", Provider: "azure", Architecture: "amd64", CPUCapacity: 4, MemGBCapacity: 8},
@@ -320,7 +332,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosFromSnapshots(t *testing.T) {
 		optimizationTestPod("apps", "unbound", "", corev1.PodPending, "500m", "1Gi"),
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	got := buildOptimizationScenarios(nodeInfos, pods)
 
 	if len(got.Scenarios) != 0 {
 		t.Fatalf("scenario count = %d, want 0 because unresolved Pending demand must fail closed", len(got.Scenarios))
@@ -351,7 +363,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsInconsistentPoolCapacity(t 
 		{Name: "node-b", NodePool: "userpool", VMSize: "Standard_D4s_v3", Region: "centralus", OS: "linux", Priority: "Regular", Provider: "azure", Architecture: "amd64", CPUCapacity: 3.5, MemGBCapacity: 8},
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, nil)
+	got := buildOptimizationScenarios(nodeInfos, nil)
 
 	if len(got.Scenarios) != 0 {
 		t.Fatalf("scenario count = %d, want 0", len(got.Scenarios))
@@ -403,7 +415,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosModelsDaemonSetAsPerNodeOverhead
 		optimizationTestPod("apps", "api-b", "node-1", corev1.PodRunning, "2500m", "2Gi"),
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	got := buildOptimizationScenarios(nodeInfos, pods)
 
 	if len(got.Scenarios) != 1 {
 		t.Fatalf("scenario count = %d, want 1; warnings=%v", len(got.Scenarios), got.Warnings)
@@ -443,7 +455,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosDaemonSetOverheadCanBlockReducti
 		optimizationTestPod("apps", "api-c", "node-2", corev1.PodRunning, "1000m", "1Gi"),
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	got := buildOptimizationScenarios(nodeInfos, pods)
 
 	if len(got.Scenarios) != 1 {
 		t.Fatalf("scenario count = %d, want 1; warnings=%v", len(got.Scenarios), got.Warnings)
@@ -470,7 +482,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsPartialDaemonSetScope(t *te
 		optimizationTestDaemonSetPod("kube-system", "agent-b", "node-1", "500m", "1Gi"),
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	got := buildOptimizationScenarios(nodeInfos, pods)
 
 	if len(got.Scenarios) != 0 {
 		t.Fatalf("scenario count = %d, want 0", len(got.Scenarios))
@@ -496,7 +508,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiresDistinctDaemonSetNodeCov
 		optimizationTestDaemonSetPod("kube-system", "agent-c", "node-1", "500m", "1Gi"),
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	got := buildOptimizationScenarios(nodeInfos, pods)
 
 	if len(got.Scenarios) != 0 {
 		t.Fatalf("scenario count = %d, want 0", len(got.Scenarios))
@@ -520,7 +532,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsInconsistentDaemonSetReques
 		optimizationTestDaemonSetPod("kube-system", "agent-b", "node-1", "750m", "1Gi"),
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	got := buildOptimizationScenarios(nodeInfos, pods)
 
 	if len(got.Scenarios) != 0 {
 		t.Fatalf("scenario count = %d, want 0", len(got.Scenarios))
@@ -546,6 +558,61 @@ func optimizationTestDaemonSetPod(namespace, name, nodeName, cpu, memory string)
 		},
 	}
 	return pod
+}
+
+// optimizationTestPodCapacity is a common kubelet max-pods default.
+const optimizationTestPodCapacity = 110
+
+// withOptimizationNodeStatus gives synthetic Nodes the status every kubelet
+// reports: a Ready=True condition and an allocatable Pod count. A fixture that
+// already sets either keeps its own value, so readiness and Pod-capacity tests
+// control their evidence explicitly. Inputs are not modified.
+func withOptimizationNodeStatus(nodes []corev1.Node) []corev1.Node {
+	out := make([]corev1.Node, len(nodes))
+	for i, node := range nodes {
+		node = *node.DeepCopy()
+		hasReady := false
+		for _, condition := range node.Status.Conditions {
+			hasReady = hasReady || condition.Type == corev1.NodeReady
+		}
+		if !hasReady {
+			node.Status.Conditions = append(node.Status.Conditions, corev1.NodeCondition{
+				Type: corev1.NodeReady, Status: corev1.ConditionTrue,
+			})
+		}
+		if _, ok := node.Status.Allocatable[corev1.ResourcePods]; !ok {
+			if node.Status.Allocatable == nil {
+				node.Status.Allocatable = corev1.ResourceList{}
+			}
+			node.Status.Allocatable[corev1.ResourcePods] = *resource.NewQuantity(optimizationTestPodCapacity, resource.DecimalSI)
+		}
+		out[i] = node
+	}
+	return out
+}
+
+func optimizationSchedulingEvidence(nodeInfos []models.NodeInfo, nodes []corev1.Node) NodeOptimizationSchedulingEvidence {
+	return BuildNodeOptimizationSchedulingEvidence(nodeInfos, withOptimizationNodeStatus(nodes))
+}
+
+// optimizationNodesFor returns one Ready Kubernetes Node per NodeInfo, for
+// tests whose subject is not Node-level scheduling evidence.
+func optimizationNodesFor(nodeInfos []models.NodeInfo) []corev1.Node {
+	nodes := make([]corev1.Node, 0, len(nodeInfos))
+	for _, info := range nodeInfos {
+		nodes = append(nodes, corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: info.Name}})
+	}
+	return withOptimizationNodeStatus(nodes)
+}
+
+// buildOptimizationScenarios runs the scheduling-evidence pipeline with
+// realistic Nodes for each NodeInfo; it replaces the evidence-free builder,
+// which no longer simulates because readiness and Pod capacity come only from
+// Kubernetes Nodes.
+func buildOptimizationScenarios(nodeInfos []models.NodeInfo, pods []corev1.Pod) NodeOptimizationSnapshotSummary {
+	return BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
+		nodeInfos, pods, BuildNodeOptimizationSchedulingEvidence(nodeInfos, optimizationNodesFor(nodeInfos)),
+	)
 }
 
 func optimizationNodeInfos(count int) []models.NodeInfo {
@@ -574,7 +641,7 @@ func TestBuildNodeOptimizationRecommendationsSimulationPassed(t *testing.T) {
 		optimizationTestPod("jobs", "worker", "node-1", corev1.PodRunning, "500m", "512Mi"),
 	}
 
-	summary := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	summary := buildOptimizationScenarios(nodeInfos, pods)
 	got := BuildNodeOptimizationRecommendations(summary, pods)
 
 	if len(got) != 1 {
@@ -626,9 +693,11 @@ func TestBuildNodeOptimizationRecommendationsSimulationPassed(t *testing.T) {
 		t.Fatalf("MemoryHeadroomPercent = %v, want 90.625", recommendation.MemoryHeadroomPercent)
 	}
 	wantChecks := []NodeOptimizationVerifiedCheck{
+		NodeOptimizationCheckCordonState,
 		NodeOptimizationCheckCPUCapacity,
 		NodeOptimizationCheckMemoryCapacity,
 		NodeOptimizationCheckPodResourceRequests,
+		NodeOptimizationCheckTaintsTolerations,
 	}
 	if !reflect.DeepEqual(recommendation.VerifiedChecks, wantChecks) {
 		t.Fatalf("VerifiedChecks = %#v, want %#v", recommendation.VerifiedChecks, wantChecks)
@@ -695,16 +764,24 @@ func TestNodeOptimizationScenarioVerifiedChecksReflectEvaluatedConstraints(t *te
 	}
 }
 
+// Only proof statuses become BLOCKED. A greedy dead end on affinity,
+// anti-affinity or topology spread keeps its diagnostic code but is PARTIAL
+// (REL-1A F-03).
 func TestBuildNodeOptimizationRecommendationsClassifiesSupportedBlockers(t *testing.T) {
 	tests := []struct {
-		name     string
-		status   NodeOptimizationStatus
-		raw      string
-		wantCode string
+		name       string
+		status     NodeOptimizationStatus
+		raw        string
+		wantCode   string
+		wantStatus NodeOptimizationRecommendationStatus
 	}{
-		{name: "insufficient CPU", status: NodeOptimizationBlockedAggregate, raw: "aggregate_cpu_capacity", wantCode: "insufficient_cpu"},
-		{name: "required anti-affinity", status: NodeOptimizationPlacementNotFound, raw: "required_pod_anti_affinity", wantCode: "required_pod_anti_affinity_conflict"},
-		{name: "topology spread", status: NodeOptimizationPlacementNotFound, raw: "topology_spread_constraint", wantCode: "topology_spread_conflict"},
+		{name: "insufficient CPU", status: NodeOptimizationBlockedAggregate, raw: "aggregate_cpu_capacity", wantCode: "insufficient_cpu", wantStatus: NodeOptimizationRecommendationBlocked},
+		{name: "insufficient Pod slots", status: NodeOptimizationBlockedAggregate, raw: "aggregate_pod_capacity", wantCode: "insufficient_pod_slots", wantStatus: NodeOptimizationRecommendationBlocked},
+		{name: "Pod exceeds eligible free capacity", status: NodeOptimizationBlockedPodSize, raw: "pod_exceeds_eligible_node_capacity", wantCode: "pod_exceeds_node_capacity", wantStatus: NodeOptimizationRecommendationBlocked},
+		{name: "required anti-affinity", status: NodeOptimizationPlacementNotFound, raw: "required_pod_anti_affinity", wantCode: "required_pod_anti_affinity_conflict", wantStatus: NodeOptimizationRecommendationPartial},
+		{name: "required affinity", status: NodeOptimizationPlacementNotFound, raw: "required_pod_affinity", wantCode: "required_pod_affinity_unsatisfied", wantStatus: NodeOptimizationRecommendationPartial},
+		{name: "topology spread", status: NodeOptimizationPlacementNotFound, raw: "topology_spread_constraint", wantCode: "topology_spread_conflict", wantStatus: NodeOptimizationRecommendationPartial},
+		{name: "unproven eligibility", status: NodeOptimizationPlacementNotFound, raw: "no_eligible_candidate_nodes", wantCode: "no_eligible_destination", wantStatus: NodeOptimizationRecommendationPartial},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -720,8 +797,8 @@ func TestBuildNodeOptimizationRecommendationsClassifiesSupportedBlockers(t *test
 				},
 			}}}
 			got := BuildNodeOptimizationRecommendations(summary, nil)
-			if len(got) != 1 || got[0].Status != NodeOptimizationRecommendationBlocked {
-				t.Fatalf("recommendations = %#v, want one BLOCKED result", got)
+			if len(got) != 1 || got[0].Status != tt.wantStatus {
+				t.Fatalf("recommendations = %#v, want one %s result", got, tt.wantStatus)
 			}
 			if len(got[0].Blockers) != 1 || got[0].Blockers[0].Code != tt.wantCode || got[0].Blockers[0].Pod != "apps/api" || got[0].Blockers[0].Node != "node-0" {
 				t.Fatalf("blockers = %#v, want code %q with Pod/node identity", got[0].Blockers, tt.wantCode)
@@ -803,7 +880,7 @@ func TestBuildNodeOptimizationRecommendationsNeverPassesWithIncompleteScenarioEv
 	pods := []corev1.Pod{
 		optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "500m", "256Mi"),
 	}
-	summary := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	summary := buildOptimizationScenarios(nodeInfos, pods)
 	if len(summary.Scenarios) != 1 || !summary.Scenarios[0].Simulation.PlacementFound {
 		t.Fatalf("precondition summary = %#v, want one positive simulation", summary)
 	}
@@ -886,13 +963,13 @@ func TestBuildNodeOptimizationRecommendationsDeterministicAcrossSnapshotOrder(t 
 		optimizationTestPod("alpha", "api", "node-0", corev1.PodRunning, "1000m", "1Gi"),
 	}
 	forward := BuildNodeOptimizationRecommendations(
-		BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods),
+		buildOptimizationScenarios(nodeInfos, pods),
 		pods,
 	)
 	reversedNodes := []models.NodeInfo{nodeInfos[2], nodeInfos[1], nodeInfos[0]}
 	reversedPods := []corev1.Pod{pods[1], pods[0]}
 	reversed := BuildNodeOptimizationRecommendations(
-		BuildNMinusOneNodeOptimizationScenariosFromSnapshots(reversedNodes, reversedPods),
+		buildOptimizationScenarios(reversedNodes, reversedPods),
 		reversedPods,
 	)
 
@@ -902,7 +979,7 @@ func TestBuildNodeOptimizationRecommendationsDeterministicAcrossSnapshotOrder(t 
 }
 
 func TestBuildNodeOptimizationRecommendationsLegacyObservationIsReadOnly(t *testing.T) {
-	summary := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(optimizationNodeInfos(1), nil)
+	summary := buildOptimizationScenarios(optimizationNodeInfos(1), nil)
 	got := BuildNodeOptimizationRecommendations(summary, nil)
 	if len(got) != 1 || got[0].Status != NodeOptimizationRecommendationObservation {
 		t.Fatalf("recommendations = %#v, want one OBSERVATION", got)
@@ -946,7 +1023,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnDuplicateNodeInfoId
 func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnDuplicatePodIdentity(t *testing.T) {
 	nodeInfos := optimizationNodeInfos(2)
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "1000m", "1Gi")
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, []corev1.Pod{pod, pod})
+	got := buildOptimizationScenarios(nodeInfos, []corev1.Pod{pod, pod})
 
 	if len(got.Scenarios) != 0 || !got.EvidenceIncomplete || got.DuplicatePodCount != 1 {
 		t.Fatalf("scenarios=%d EvidenceIncomplete=%v DuplicatePodCount=%d, want 0/true/1",
@@ -957,7 +1034,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnDuplicatePodIdentit
 func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnUnresolvedPendingPod(t *testing.T) {
 	nodeInfos := optimizationNodeInfos(2)
 	pod := optimizationTestPod("apps", "pending", "", corev1.PodPending, "1000m", "1Gi")
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, []corev1.Pod{pod})
+	got := buildOptimizationScenarios(nodeInfos, []corev1.Pod{pod})
 
 	if len(got.Scenarios) != 0 || !got.EvidenceIncomplete || got.UnresolvedPodCount != 1 {
 		t.Fatalf("scenarios=%d EvidenceIncomplete=%v UnresolvedPodCount=%d, want 0/true/1",
@@ -968,7 +1045,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnUnresolvedPendingPo
 func TestBuildNMinusOneNodeOptimizationScenariosCarriesBoundUnknownPhaseWarningAsCaveat(t *testing.T) {
 	nodeInfos := optimizationNodeInfos(2)
 	pod := optimizationTestPod("apps", "unknown", "node-0", corev1.PodUnknown, "1000m", "1Gi")
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, []corev1.Pod{pod})
+	got := buildOptimizationScenarios(nodeInfos, []corev1.Pod{pod})
 
 	if len(got.Scenarios) != 1 {
 		t.Fatalf("scenario count = %d, want 1; warnings=%v", len(got.Scenarios), got.Warnings)
@@ -1004,7 +1081,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSameNameDifferentUIDDaemonSetsDo
 		Controller: &controller,
 	}}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(
+	got := buildOptimizationScenarios(
 		nodeInfos,
 		[]corev1.Pod{oldPod, newPod},
 	)
@@ -1043,8 +1120,8 @@ func TestBuildNMinusOneNodeOptimizationScenariosWarningsDeterministicAcrossDaemo
 		makeDaemonPod("a-agent", "node-0", "uid-a"),
 	}
 
-	gotA := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
-	gotB := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, []corev1.Pod{pods[1], pods[0]})
+	gotA := buildOptimizationScenarios(nodeInfos, pods)
+	gotB := buildOptimizationScenarios(nodeInfos, []corev1.Pod{pods[1], pods[0]})
 
 	if !reflect.DeepEqual(gotA.Warnings, gotB.Warnings) {
 		t.Fatalf("warnings differ by Pod order:\nA=%#v\nB=%#v", gotA.Warnings, gotB.Warnings)
@@ -1057,6 +1134,7 @@ func TestSimulateSameShapeNodeCountInvalidPodSelectionDeterministicAcrossInputOr
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    4000,
 		NodeMemoryCapacityBytes: 8 * 1024 * 1024 * 1024,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Namespace: "z", Name: "negative-z", CPURequestMilli: -1, MemoryRequestBytes: 1},
 			{Namespace: "a", Name: "negative-a", CPURequestMilli: 1, MemoryRequestBytes: -1},
@@ -1087,6 +1165,7 @@ func TestSimulateSameShapeNodeCountOversizedPodSelectionAndTotalsDeterministicAc
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    4000,
 		NodeMemoryCapacityBytes: 8 * 1024 * 1024 * 1024,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Namespace: "z", Name: "too-big-z", CPURequestMilli: 5000, MemoryRequestBytes: 1024},
 			{Namespace: "a", Name: "too-big-a", CPURequestMilli: 4500, MemoryRequestBytes: 2048},
@@ -1156,7 +1235,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsInvalidNodeCapacity(t *te
 			nodeInfos := optimizationNodeInfos(2)
 			tt.mutate(&nodeInfos[0])
 
-			got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, nil)
+			got := buildOptimizationScenarios(nodeInfos, nil)
 
 			if !got.EvidenceIncomplete || len(got.Scenarios) != 0 {
 				t.Fatalf("summary = %#v, want incomplete evidence and no scenario", got)
@@ -1199,6 +1278,7 @@ func TestSimulateSameShapeNodeCountRejectsAggregateRequestOverflow(t *testing.T)
 				CandidateNodes:          1,
 				NodeCPUCapacityMilli:    math.MaxInt64,
 				NodeMemoryCapacityBytes: math.MaxInt64,
+				NodePodCapacity:         110,
 				Pods:                    tt.pods,
 			})
 
@@ -1230,6 +1310,7 @@ func TestSimulateSameShapeNodeCountRejectsCandidateCapacityOverflow(t *testing.T
 				CandidateNodes:          2,
 				NodeCPUCapacityMilli:    tt.cpu,
 				NodeMemoryCapacityBytes: tt.memory,
+				NodePodCapacity:         110,
 			})
 
 			if got.Status != NodeOptimizationInvalidInput || got.PlacementFound {
@@ -1245,7 +1326,7 @@ func TestSimulateSameShapeNodeCountRejectsCandidateCapacityOverflow(t *testing.T
 func TestBuildNMinusOneNodeOptimizationScenariosRejectsPodRequestOverflow(t *testing.T) {
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "9223372036854776", "1Gi")
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(optimizationNodeInfos(2), []corev1.Pod{pod})
+	got := buildOptimizationScenarios(optimizationNodeInfos(2), []corev1.Pod{pod})
 
 	if !got.EvidenceIncomplete || len(got.Scenarios) != 0 {
 		t.Fatalf("summary = %#v, want incomplete evidence and no scenario", got)
@@ -1265,7 +1346,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsEffectivePodRequestAdditi
 		}},
 	})
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(optimizationNodeInfos(2), []corev1.Pod{pod})
+	got := buildOptimizationScenarios(optimizationNodeInfos(2), []corev1.Pod{pod})
 
 	if !got.EvidenceIncomplete || len(got.Scenarios) != 0 {
 		t.Fatalf("summary = %#v, want incomplete evidence and no scenario", got)
@@ -1299,7 +1380,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsNegativeAndOverheadReques
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(optimizationNodeInfos(2), []corev1.Pod{tt.pod})
+			got := buildOptimizationScenarios(optimizationNodeInfos(2), []corev1.Pod{tt.pod})
 
 			if !got.EvidenceIncomplete || len(got.Scenarios) != 0 {
 				t.Fatalf("summary = %#v, want incomplete evidence and no scenario", got)
@@ -1331,7 +1412,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsDaemonSetOverheadOverflow
 		}
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	got := buildOptimizationScenarios(nodeInfos, pods)
 
 	if !got.EvidenceIncomplete || len(got.Scenarios) != 0 || got.SkippedPoolCount != 1 {
 		t.Fatalf("summary = %#v, want one fail-closed skipped pool", got)
@@ -1355,7 +1436,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsDaemonSetOverheadExceedin
 		pods = append(pods, pod)
 	}
 
-	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(optimizationNodeInfos(2), pods)
+	got := buildOptimizationScenarios(optimizationNodeInfos(2), pods)
 
 	if !got.EvidenceIncomplete || len(got.Scenarios) != 0 || got.SkippedPoolCount != 1 {
 		t.Fatalf("summary = %#v, want one fail-closed skipped pool", got)
@@ -1386,8 +1467,8 @@ func TestBuildNMinusOneNodeOptimizationScenariosInvalidNumericDiagnosticsAreDete
 	})
 	pods := []corev1.Pod{cpuPod, memoryPod}
 
-	forward := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
-	reversed := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(
+	forward := buildOptimizationScenarios(nodeInfos, pods)
+	reversed := buildOptimizationScenarios(
 		[]models.NodeInfo{nodeInfos[3], nodeInfos[2], nodeInfos[1], nodeInfos[0]},
 		[]corev1.Pod{pods[1], pods[0]},
 	)
@@ -1404,15 +1485,15 @@ func TestInvalidNumericSimulatorInputsNeverProducePlacement(t *testing.T) {
 	tests := []NodeOptimizationInput{
 		{
 			CurrentNodes: 2, CandidateNodes: 1,
-			NodeCPUCapacityMilli: -1, NodeMemoryCapacityBytes: 1,
+			NodeCPUCapacityMilli: -1, NodeMemoryCapacityBytes: 1, NodePodCapacity: 110,
 		},
 		{
 			CurrentNodes: 3, CandidateNodes: 2,
-			NodeCPUCapacityMilli: math.MaxInt64, NodeMemoryCapacityBytes: 1,
+			NodeCPUCapacityMilli: math.MaxInt64, NodeMemoryCapacityBytes: 1, NodePodCapacity: 110,
 		},
 		{
 			CurrentNodes: 2, CandidateNodes: 1,
-			NodeCPUCapacityMilli: math.MaxInt64, NodeMemoryCapacityBytes: math.MaxInt64,
+			NodeCPUCapacityMilli: math.MaxInt64, NodeMemoryCapacityBytes: math.MaxInt64, NodePodCapacity: 110,
 			Pods: []NodeOptimizationPodInput{
 				{Name: "a", CPURequestMilli: math.MaxInt64},
 				{Name: "b", CPURequestMilli: 1},

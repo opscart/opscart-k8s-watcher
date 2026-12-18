@@ -15,9 +15,10 @@ const unlimitedTestWork = int64(1) << 50
 
 func budgetTestPool(name string, nodeCount, podCount int, cpuMilli int64) nodeOptimizationPoolSimulation {
 	pool := nodeOptimizationPoolSimulation{
-		key:      CostPoolKey{PoolName: name},
-		cpuMilli: 4000,
-		memBytes: 8 << 30,
+		key:         CostPoolKey{PoolName: name},
+		cpuMilli:    4000,
+		memBytes:    8 << 30,
+		podCapacity: 110,
 	}
 	for i := 0; i < nodeCount; i++ {
 		pool.nodeNames = append(pool.nodeNames, fmt.Sprintf("%s-n%02d", name, i))
@@ -100,6 +101,7 @@ func TestNodeOptimizationBudgetStopsInsideAttempt(t *testing.T) {
 		CandidateNodes:          2,
 		NodeCPUCapacityMilli:    4000,
 		NodeMemoryCapacityBytes: 8 << 30,
+		NodePodCapacity:         110,
 		CandidateNodeNames:      []string{"p-n01", "p-n02"},
 		removedNodeName:         "p-n00",
 		Pods:                    pods,
