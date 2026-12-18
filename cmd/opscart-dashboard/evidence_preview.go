@@ -112,7 +112,7 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 	}
 	request := capture.Request
 	request.IncidentInvestigation = srv.incidentEvidenceEnabled
-	request.Evidence = append(cloneEvidenceItems(capture.Request.Evidence), collected...)
+	request.Evidence = mergeIncidentEvidence(capture.Request.Evidence, collected)
 	if !srv.permitsAIRequest(request) {
 		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
 		return

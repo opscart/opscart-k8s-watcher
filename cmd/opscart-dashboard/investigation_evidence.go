@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -368,7 +367,7 @@ func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, k
 	var items []aianalysis.EvidenceItem
 	for _, ev := range list.Items {
 		ref := ev.InvolvedObject
-		if ref.Name != name || ref.Kind != kind || (uid != "" && string(ref.UID) != uid) {
+		if (ref.Namespace != "" && ref.Namespace != ns) || ref.Name != name || ref.Kind != kind || (uid != "" && string(ref.UID) != uid) {
 			continue
 		}
 		if ev.Type != corev1.EventTypeWarning && ev.Reason != "Killing" {
@@ -390,7 +389,11 @@ func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, k
 		if strings.Contains(lower, "unbound immediate persistentvolumeclaims") {
 			details += "; scheduler_blocker=unbound_pvc"
 		}
-		items = append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceEvent, Summary: kind + " event", Details: details + "; count=" + strconv.FormatInt(int64(ev.Count), 10)})
+		items = append(items, aianalysis.EvidenceItem{
+			Type: aianalysis.EvidenceEvent, Summary: kind + " event",
+			Details:     details + "; count=" + warRoomAIEventCount(&ev),
+			PodEventKey: podEventKey(&ev, uid),
+		})
 		if len(items) == max {
 			break
 		}

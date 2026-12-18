@@ -185,13 +185,13 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 			items = srv.collectInvestigationEvidence(r.Context(), cluster, scan, capture)
 		}
 		capture.Request.IncidentInvestigation = true
-		capture.Request.Evidence = append(cloneEvidenceItems(capture.Request.Evidence), items...)
+		capture.Request.Evidence = mergeIncidentEvidence(capture.Request.Evidence, items)
 		if _, err := validateAndEncodeWarRoomAIRequest(capture.Request); err != nil {
 			writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
 			return
 		}
 		stable := capture.Request
-		stable.Evidence = append(cloneEvidenceItems(capture.StableEvidence), items...)
+		stable.Evidence = mergeIncidentEvidence(capture.StableEvidence, items)
 		encoded, err := validateAndEncodeWarRoomAIRequest(stable)
 		if err != nil {
 			writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))

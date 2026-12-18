@@ -58,7 +58,7 @@ func previewPodUID(scan *clusterScan, capture warRoomAICapture) string {
 
 // evidence returns the items in citation order.
 func (s *evidenceSnapshot) evidence() []aianalysis.EvidenceItem {
-	return append(cloneEvidenceItems(s.baseRequest.Evidence), s.collected...)
+	return mergeIncidentEvidence(s.baseRequest.Evidence, s.collected)
 }
 
 type evidenceSnapshotStore struct {

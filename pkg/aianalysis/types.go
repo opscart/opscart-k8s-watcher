@@ -43,6 +43,9 @@ type EvidenceItem struct {
 	// ContainerOutput is local provenance, never a provider field. Unknown provenance
 	// does not grant permission to transmit a typed log item.
 	ContainerOutput bool `json:"-"`
+	// PodEventKey matches scan and live observations within one request only.
+	// Local provenance, excluded from the provider payload and stable hash.
+	PodEventKey string `json:"-"`
 }
 
 // AnalysisRequest contains only the issue identity and evidence eligible for
