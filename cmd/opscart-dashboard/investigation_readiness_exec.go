@@ -73,6 +73,8 @@ type readinessRun struct {
 	outcome     collectOutcome // empty when no read was proposed
 	discarded   bool           // a completed read was not accepted
 	unsupported int            // signals dropped as unsupported
+	late        int            // signals dropped as stamped after the attempt
+	omitted     int            // records the classifier could not classify
 	usage       readinessUsage
 	observedAt  time.Time // pod status collection by acquisition
 	attemptedAt time.Time
@@ -283,7 +285,7 @@ func (x *readinessExecution) collect(ctx context.Context) (currentLogResult, rea
 	x.run.attemptedAt = x.deps.clock()
 	before := x.budget.usage().Requests
 	result := reader.currentLog(readCtx, currentLogRequest{namespace: x.pin.namespace,
-		pod: x.pin.pod, container: x.pin.container.name, maxBytes: maxBytes})
+		pod: x.pin.pod, container: x.pin.container.name, maxBytes: maxBytes, attemptedAt: x.run.attemptedAt})
 	// Never expose a reader-supplied string on a rejected or interrupted path.
 	valid := result.valid(maxBytes)
 	x.run.outcome = collectFailed
@@ -295,6 +297,10 @@ func (x *readinessExecution) collect(ctx context.Context) (currentLogResult, rea
 	if stop := interrupted(ctx); stop != "" {
 		if stop == stopCanceled {
 			x.run.outcome = collectCanceled
+		}
+		// Bytes consumed before the interruption still count.
+		if result.bytes > 0 && result.bytes <= maxBytes {
+			x.budget.chargeBytes(result.bytes)
 		}
 		x.run.discarded = true
 		return none, stop
@@ -357,8 +363,12 @@ func (x *readinessExecution) accept(ctx context.Context, proj *readinessProjecti
 		x.run.discarded = true
 		return stop
 	}
-	findings, unsupported := result.findings(x.pin, x.run.attemptedAt)
-	x.run.unsupported = unsupported
+	taken := make(map[string]bool, len(x.req.logs))
+	for _, f := range x.req.logs {
+		taken[f.id] = true
+	}
+	findings, drops := result.findings(x.pin, x.run.attemptedAt, taken)
+	x.run.unsupported, x.run.late, x.run.omitted = drops.unsupported, drops.late, result.omitted
 	if len(findings) == 0 {
 		return stopNoEvidence
 	}

@@ -10,12 +10,13 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/kube/azureauth"
 	"github.com/opscart/opscart-k8s-watcher/pkg/kube/clientconfig"
 	"github.com/spf13/cobra"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-func dashboardClusters(cmd *cobra.Command) ([]string, kubeClientFactory, error) {
+// dashboardClusters returns the configured cluster names and, for a
+// --clusters-config file, the config resolver every client is built from.
+func dashboardClusters(cmd *cobra.Command) ([]string, kubeConfigResolver, error) {
 	if !cmd.Flags().Changed("clusters-config") {
 		return parseClusterList(), nil, nil
 	}
@@ -37,7 +38,7 @@ func dashboardClusters(cmd *cobra.Command) ([]string, kubeClientFactory, error) 
 		specs[spec.Name] = spec
 	}
 	source := &sharedAKSCredential{}
-	return names, configuredClients(specs, source.get), nil
+	return names, configuredConfigs(specs, source.get), nil
 }
 
 // Initialize on first use so other authentication modes work independently.
@@ -61,7 +62,13 @@ func (c *sharedAKSCredential) get() (clientconfig.TokenSource, error) {
 }
 
 func configuredClients(specs map[string]clientconfig.Spec, source func() (clientconfig.TokenSource, error)) kubeClientFactory {
-	return func(name string, counters *apiCounters) (kubernetes.Interface, error) {
+	return configuredConfigs(specs, source).clients()
+}
+
+// configuredConfigs resolves a fresh rest.Config for a configured cluster
+// alias, the same way for every client built from it.
+func configuredConfigs(specs map[string]clientconfig.Spec, source func() (clientconfig.TokenSource, error)) kubeConfigResolver {
+	return func(name string) (*rest.Config, error) {
 		spec, ok := specs[name]
 		if !ok {
 			return nil, errors.New("unknown cluster")
@@ -95,11 +102,7 @@ func configuredClients(specs map[string]clientconfig.Spec, source func() (client
 		if err != nil {
 			return nil, err
 		}
-		client, err := dashboardClient(cfg, counters)
-		if err != nil {
-			return nil, err
-		}
-		return client, nil
+		return cfg, nil
 	}
 }
 

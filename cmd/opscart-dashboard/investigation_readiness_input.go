@@ -49,8 +49,9 @@ type readinessRequest struct {
 	logs        []logFinding
 }
 
-// logFinding is structured evidence a log classifier has already produced.
-// No collector produces it yet. lineAt is the original line's own timestamp
+// logFinding is structured evidence a log classifier has already produced:
+// a caller's prior finding, or the executor's own from an accepted read
+// (currentLogResult.findings). lineAt is the original line's own timestamp
 // (zero when the line had none); attemptedAt is when the read was attempted.
 // containerID is the run the reader confirmed, never copied from current
 // status. expiry is only what the classifier found stated; a 401 alone never

@@ -68,7 +68,7 @@ func TestReadinessExecCollectsOnce(t *testing.T) {
 		}
 	}
 	req := h.reader.logReqs[0]
-	if req != (currentLogRequest{namespace: rNamespace, pod: rPod, container: "app", maxBytes: 256 << 10}) {
+	if req != (currentLogRequest{namespace: rNamespace, pod: rPod, container: "app", maxBytes: 256 << 10, attemptedAt: rat(61)}) {
 		t.Fatalf("log request %#v", req)
 	}
 	if h.reader.contexts[0] != rCluster {

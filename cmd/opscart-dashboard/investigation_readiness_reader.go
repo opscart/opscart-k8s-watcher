@@ -60,6 +60,7 @@ type livePod struct {
 type currentLogRequest struct {
 	namespace, pod, container string
 	maxBytes                  int64
+	attemptedAt               time.Time
 }
 
 // collectOutcome is the result of the one current log read. The executor
@@ -81,10 +82,13 @@ const (
 // readinessMaxSignals bounds the structured findings of one read.
 const readinessMaxSignals = 16
 
+// omitted counts records the classifier could not classify safely and
+// signals beyond readinessMaxSignals; any makes coverage partial.
 type currentLogResult struct {
 	outcome collectOutcome
 	bytes   int64
 	signals []logSignal
+	omitted int
 }
 
 // logSignal is one structured finding a classifier produced from the read.
@@ -124,17 +128,17 @@ func (r currentLogResult) requiresAttempt() bool {
 
 // valid rejects a result outside the reader contract: an unknown or
 // executor-owned outcome, bytes beyond the request, too many signals, or
-// signals from a read that produced no lines.
+// signals or omissions from a read that produced no lines.
 func (r currentLogResult) valid(maxBytes int64) bool {
 	switch r.outcome {
 	case collectLines, collectTruncated:
-		if r.bytes == 0 {
+		if r.bytes == 0 || r.omitted < 0 {
 			return false
 		}
 	case collectEmpty:
-		return r.bytes == 0 && len(r.signals) == 0 && maxBytes >= 0
+		return r.bytes == 0 && len(r.signals) == 0 && r.omitted == 0 && maxBytes >= 0
 	case collectUnsupported, collectDenied, collectTimeout, collectFailed:
-		if len(r.signals) > 0 {
+		if len(r.signals) > 0 || r.omitted != 0 {
 			return false
 		}
 	default:
@@ -149,35 +153,63 @@ const (
 	execSignalPrefix = "exec-signal-"
 )
 
+// signalDrops counts signals of an accepted read that were not admitted.
+type signalDrops struct {
+	unsupported int // unknown kind or expiry
+	late        int // stamped after the attempt
+}
+
 // findings binds an accepted read to the pinned target: the run that the
 // pre-read and post-read verifications both confirmed. Nothing is copied
 // from the reader's own report of identity, and nothing is invented: the
 // episode is the pinned one, unknown if the incident history is unknown.
 // The unnamed context is bound explicitly. Unsupported signals are counted
 // and dropped.
-func (r currentLogResult) findings(pin readinessPin, attemptedAt time.Time) ([]logFinding, int) {
+//
+// Cutoff: the read is attempted at attemptedAt and may still receive lines
+// written while it streams. A line stamped after attemptedAt is dropped and
+// counted as late rather than admitted with a time beyond its collection.
+// A slow node clock can place a later record before this cutoff. This
+// timestamp comparison is not a causal guarantee. IDs avoid every ID in
+// taken, the findings the caller already holds.
+func (r currentLogResult) findings(pin readinessPin, attemptedAt time.Time, taken map[string]bool) ([]logFinding, signalDrops) {
+	var drops signalDrops
 	outcome, ok := r.outcome.readOutcome()
 	if !ok {
-		return nil, 0
+		return nil, drops
 	}
 	base := logFinding{currentContext: pin.context == "", cluster: pin.context,
 		namespace: pin.namespace, podUID: pin.podUID, container: pin.container.name,
 		containerID: pin.container.containerID, episode: pin.episode, attemptedAt: attemptedAt}
 	read := base
-	read.id, read.kind, read.outcome = execReadID, investigation.KindLogRead, outcome
+	read.id, read.kind, read.outcome = uniqueID(execReadID, taken), investigation.KindLogRead, outcome
 	out := []logFinding{read}
-	unsupported := 0
 	for i, s := range r.signals {
-		if s.kind != investigation.KindTokenFailure || !knownExpiry(s.expiry) {
-			unsupported++
+		switch {
+		case s.kind != investigation.KindTokenFailure || !knownExpiry(s.expiry):
+			drops.unsupported++
+			continue
+		case s.lineAt.After(attemptedAt):
+			drops.late++
 			continue
 		}
 		f := base
-		f.id, f.kind = execSignalPrefix+strconv.Itoa(i), investigation.KindTokenFailure
+		f.id, f.kind = uniqueID(execSignalPrefix+strconv.Itoa(i), taken), investigation.KindTokenFailure
 		f.lineAt, f.status, f.expiry = s.lineAt, s.status, s.expiry
 		out = append(out, f)
 	}
-	return out, unsupported
+	return out, drops
+}
+
+// uniqueID returns id, or id with the first free numeric suffix, and marks
+// it taken.
+func uniqueID(id string, taken map[string]bool) string {
+	candidate := id
+	for n := 2; taken[candidate]; n++ {
+		candidate = id + "." + strconv.Itoa(n)
+	}
+	taken[candidate] = true
+	return candidate
 }
 
 func knownExpiry(e investigation.Expiry) bool {

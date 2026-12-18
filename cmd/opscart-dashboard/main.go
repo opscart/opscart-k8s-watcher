@@ -110,7 +110,7 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("AI configuration: %w", err)
 	}
-	cl, factory, err := dashboardClusters(cmd)
+	cl, resolver, err := dashboardClusters(cmd)
 	if err != nil {
 		return err
 	}
@@ -145,8 +145,9 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 		}
 	}()
 	srv := newServer(cl, db, retentionDays, dbPersistent)
-	if factory != nil {
-		srv.kubeClientFor = factory
+	if resolver != nil {
+		srv.kubeConfigFor = resolver
+		srv.kubeClientFor = resolver.clients()
 		contexts, err := dashboardKubectlContexts(cmd, cl)
 		if err != nil {
 			return err

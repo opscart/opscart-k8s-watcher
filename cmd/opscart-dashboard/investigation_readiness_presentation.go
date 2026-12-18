@@ -23,11 +23,16 @@ type readinessPresentation struct {
 	Observations []presentedObservation `json:"observations"`
 	Gaps         []string               `json:"gaps"`
 	Unsupported  int                    `json:"unsupported_signals,omitempty"`
-	Coverage     presentedCoverage      `json:"coverage"`
-	Usage        readinessUsage         `json:"usage"`
-	ObservedAt   *time.Time             `json:"observed_at,omitempty"`
-	AttemptedAt  *time.Time             `json:"attempted_at,omitempty"`
-	CollectedAt  *time.Time             `json:"collected_at,omitempty"`
+	Late         int                    `json:"late_signals,omitempty"`
+	Omitted      int                    `json:"omitted_records,omitempty"`
+	// Partial is set when an accepted read was truncated at its byte limit
+	// or left records or signals out.
+	Partial     bool              `json:"partial_coverage"`
+	Coverage    presentedCoverage `json:"coverage"`
+	Usage       readinessUsage    `json:"usage"`
+	ObservedAt  *time.Time        `json:"observed_at,omitempty"`
+	AttemptedAt *time.Time        `json:"attempted_at,omitempty"`
+	CollectedAt *time.Time        `json:"collected_at,omitempty"`
 }
 
 type presentedObservation struct {
@@ -55,7 +60,9 @@ type presentedCoverage struct {
 func (r readinessRun) presentation() readinessPresentation {
 	out := readinessPresentation{Stop: string(r.stop), Mismatch: string(r.mismatch),
 		Read: string(r.outcome), Discarded: r.discarded, Reassessed: r.final != nil,
-		Unsupported: r.unsupported, Usage: r.usage, Observations: []presentedObservation{},
+		Unsupported: r.unsupported, Late: r.late, Omitted: r.omitted,
+		Partial: !r.discarded && (r.outcome == collectTruncated || r.omitted > 0 || r.late > 0),
+		Usage:   r.usage, Observations: []presentedObservation{},
 		Gaps: []string{}, ObservedAt: knownTime(r.observedAt),
 		AttemptedAt: knownTime(r.attemptedAt), CollectedAt: knownTime(r.collectedAt)}
 	e := r.report.excluded

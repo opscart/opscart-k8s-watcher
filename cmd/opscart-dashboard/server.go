@@ -96,6 +96,7 @@ type server struct {
 	incidentEvidenceEnabled bool
 	logsEnabled             bool
 	kubeClientFor           kubeClientFactory
+	kubeConfigFor           kubeConfigResolver // the config source of kubeClientFor
 	clientRetry             clientRetry
 	liveness                acquisition.Liveness // zero uses the defaults
 	podLogReader            podLogReaderFunc
@@ -158,6 +159,7 @@ func newServer(clusterList []string, db store.Store, retentionDays int, dbPersis
 		kubeClientFor: func(ctx string, localCounters *apiCounters) (kubernetes.Interface, error) {
 			return kubeClientWithCounters(ctx, localCounters)
 		},
+		kubeConfigFor:            kubeConfigFor,
 		podLogReader:             readPodLogs,
 		aiLogSignalsPreviewCache: newAILogSignalsPreviewCache(aiLogSignalsPreviewCacheCapacity, aiLogSignalsPreviewTTL, time.Now),
 		aiOperationCooldown:      newAIOperationCooldown(aiOperationCooldownWindow, time.Now),
