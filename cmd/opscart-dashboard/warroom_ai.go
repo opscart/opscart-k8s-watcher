@@ -167,7 +167,7 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 	if snapshotID != "" {
 		var found bool
 		snapshot, found = srv.evidenceSnapshots().get(snapshotID, cluster, selector)
-		if !found || snapshot.incident != srv.incidentEvidenceEnabled || !snapshot.matches(scan, capture) {
+		if !found || snapshot.incident != srv.incidentEvidenceEnabled || snapshot.logTransmission != srv.logTransmission || !srv.permitsAIRequest(aianalysis.AnalysisRequest{IncidentInvestigation: snapshot.incident, Evidence: snapshot.evidence()}) || !snapshot.matches(scan, capture) {
 			writeWarRoomAIErrorWithReason(w, http.StatusConflict, "evidence_preview_expired",
 				"The preview expired or the target changed. Preview the evidence again.")
 			return
@@ -200,7 +200,7 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		digest := sha256.Sum256(encoded)
 		capture.Hash = hex.EncodeToString(digest[:])
 	}
-	if _, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && !regenerate && (current || !srv.incidentEvidenceEnabled) {
+	if entry, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && srv.permitsCachedAI(entry) && !regenerate && (current || !srv.incidentEvidenceEnabled) {
 		status := "stale"
 		message := "New evidence is available; regenerate to analyze it."
 		if current {
@@ -218,9 +218,11 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	response, err := srv.aiProvider.Analyze(r.Context(), capture.Request)
+	response, err := srv.analyzeWithPolicy(r.Context(), capture.Request)
 	if err != nil {
 		switch {
+		case errors.Is(err, errAILogTransmissionBlocked):
+			writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
 		case errors.Is(err, context.Canceled):
 			writeWarRoomAIError(w, http.StatusRequestTimeout, "AI analysis was canceled")
 		case errors.Is(err, context.DeadlineExceeded):
@@ -258,10 +260,12 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 	entry := warRoomAICacheEntry{
 		ClusterKey: cluster, Selector: selector, EvidenceHash: capture.Hash, BaseEvidenceHash: baseHash,
 		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
-		Provider: srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
+		IncidentEvidence: capture.Request.IncidentInvestigation,
+		Provider:         srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
 		EvidenceCaptured: evidenceCaptured, SnapshotID: usedSnapshot, GeneratedAt: generatedAt, Response: *response,
 		Evidence:          capture.Request.Evidence,
 		BaseCapture:       capture,
+		resolvedPodUID:    previewPodUID(scan, capture),
 		ResolvedNamespace: resolvedNamespace, ResolvedPodName: resolvedPod,
 		ResolvedContainerName: resolvedContainer, ResolvedIssueType: resolvedIssueType,
 	}

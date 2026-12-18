@@ -26,6 +26,9 @@
 # Option A uses an internal gateway implementing the OpenAI Responses API.
 # Use a DNS name covered by its certificate and a CA trusted by the dashboard.
 # Verify where the gateway forwards requests before enabling incident evidence.
+logs:
+  transmission: "off" # set "signals" or "excerpts" only with explicit approval
+
 ai:
   enabled: true
   provider: openai

@@ -94,6 +94,7 @@ type server struct {
 	snapshots               *evidenceSnapshotStore
 	backgroundWG            sync.WaitGroup
 	incidentEvidenceEnabled bool
+	logTransmission         aianalysis.LogTransmission
 	logsEnabled             bool
 	kubeClientFor           kubeClientFactory
 	clientRetry             clientRetry

@@ -43,6 +43,10 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 	if !srv.requireReportingClusterForAI(w, cluster) {
 		return
 	}
+	if !srv.permitsLogSignals() {
+		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
+		return
+	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/x-www-form-urlencoded" {
 		writeWarRoomAIError(w, http.StatusUnsupportedMediaType, "use application/x-www-form-urlencoded")
@@ -61,7 +65,7 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 	previewID := r.PostForm.Get("preview_id")
 
 	previewEntry, found := srv.aiLogSignalsPreviewCache.get(previewID)
-	if !found || previewEntry.ClusterKey != cluster || previewEntry.Selector != selector {
+	if !found || previewEntry.ClusterKey != cluster || previewEntry.Selector != selector || previewEntry.LogTransmission != srv.logTransmission {
 		log.Printf("[%s] ai refinement: rejected reason=%s", displayName(cluster), aiReasonPreviewExpired)
 		writeWarRoomAIErrorWithReason(w, http.StatusGone, aiReasonPreviewExpired, "the evidence preview has expired; request a new preview")
 		return
@@ -106,9 +110,14 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 	}
 
 	capture := previewEntry.Base
+	uid := previewPodUID(scan, capture)
+	if previewEntry.Target.podUID == "" || (uid != "" || !gap) && uid != previewEntry.Target.podUID {
+		writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonIssueChanged, "The pod changed. Request a new preview.")
+		return
+	}
 	if gap {
 		entry, ok := srv.aiRuntime.cache.latest(cluster, selector)
-		if !ok || entry.RuntimeKey != srv.aiRuntime.key() || entry.BaseEvidenceHash != capture.Hash ||
+		if !ok || entry.resolvedPodUID != previewEntry.Target.podUID || entry.RuntimeKey != srv.aiRuntime.key() || !srv.permitsCachedAI(entry) || entry.BaseEvidenceHash != capture.Hash ||
 			entry.IssueIdentity != selection.Identity || entry.ResolvedNamespace != previewEntry.Target.Namespace ||
 			entry.ResolvedPodName != previewEntry.Target.PodName || entry.ResolvedContainerName != previewEntry.Target.ContainerName {
 			writeWarRoomAIErrorWithReason(w, http.StatusGone, aiReasonAnalysisContextExpired, "This investigation context expired. Return to War Room and reopen the current issue.")
@@ -128,7 +137,7 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, found, current := srv.aiRuntime.cache.get(cluster, selector, refined.Hash, srv.aiRuntime.key()); found && current {
+	if entry, found, current := srv.aiRuntime.cache.get(cluster, selector, refined.Hash, srv.aiRuntime.key()); found && current && entry.resolvedPodUID == previewEntry.Target.podUID && srv.permitsCachedAI(entry) {
 		log.Printf("[%s] ai refinement: completed cache_hit=true", displayName(cluster))
 		writeWarRoomAIJSON(w, http.StatusOK, warRoomAIAPIResponse{Status: "cached", Message: "The current refined analysis is already available."})
 		return
@@ -144,7 +153,7 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 	// canceling only stops that waiter from watching, never the shared
 	// call or any other waiter.
 	resolvedTarget := previewEntry.Target
-	resultChan := srv.aiRefineGroup.DoChan(aiRefineSingleFlightKey(cluster, selector, refined.Hash), func() (any, error) {
+	resultChan := srv.aiRefineGroup.DoChan(aiRefineSingleFlightKey(cluster, selector, refined.Hash+"\x00"+resolvedTarget.podUID), func() (any, error) {
 		return srv.performAIRefine(cluster, selector, selection.Identity, capture, refined, resolvedTarget), nil
 	})
 	select {
@@ -173,13 +182,13 @@ type aiRefineOutcome struct {
 
 // aiRefineSingleFlightKey identifies one unit of shareable refine work.
 // Two requests join the same in-flight call only when both the selector
-// and the stable refined-evidence hash match exactly.
+// and the refined hash including the local target UID match exactly.
 func aiRefineSingleFlightKey(cluster, selector, evidenceHash string) string {
 	return cluster + "\x00" + selector + "\x00" + evidenceHash
 }
 
 // performAIRefine is the shared unit of work behind aiRefineGroup: exactly
-// one call runs per distinct (cluster, selector, evidenceHash) at a time,
+// one call runs per distinct cluster, selector, hash and pod UID at a time,
 // regardless of how many HTTP requests joined it. It deliberately never
 // uses any single request's context: the provider call runs under a
 // server-owned context bounded only by srv.aiTimeout
@@ -209,6 +218,7 @@ func aiRefineSingleFlightKey(cluster, selector, evidenceHash string) string {
 // path does via aiLogSignalsResolvedTarget — refining an analysis keeps
 // its fallback-resolution context just as fresh as generating one does.
 type aiRefineResolvedTarget struct {
+	podUID        string
 	Namespace     string
 	PodName       string
 	ContainerName string
@@ -229,9 +239,11 @@ func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base
 	log.Printf("[%s] ai refinement: started", displayName(cluster))
 	sharedCtx, cancel := context.WithTimeout(context.Background(), srv.aiTimeout)
 	defer cancel()
-	response, err := srv.aiProvider.Analyze(sharedCtx, refined.Request)
+	response, err := srv.analyzeWithPolicy(sharedCtx, refined.Request)
 	if err != nil {
 		switch {
+		case errors.Is(err, errAILogTransmissionBlocked):
+			return aiRefineOutcome{httpStatus: http.StatusForbidden, status: "error", message: errAILogTransmissionBlocked.Error()}
 		case errors.Is(err, context.Canceled):
 			log.Printf("[%s] ai refinement: failed reason=%s", displayName(cluster), aiReasonCanceled)
 			return aiRefineOutcome{httpStatus: http.StatusRequestTimeout, status: "error", message: "AI analysis was canceled", reason: aiReasonCanceled}
@@ -254,10 +266,12 @@ func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base
 	entry := warRoomAICacheEntry{
 		ClusterKey: cluster, Selector: selector, EvidenceHash: refined.Hash, BaseEvidenceHash: base.Hash,
 		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: issueIdentity,
-		Provider: srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
+		IncidentEvidence: refined.Request.IncidentInvestigation,
+		Provider:         srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
 		EvidenceCaptured: refined.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(), Response: *response,
 		Evidence: refined.Request.Evidence, Refined: true,
 		BaseCapture:       base,
+		resolvedPodUID:    resolvedTarget.podUID,
 		ResolvedNamespace: resolvedTarget.Namespace, ResolvedPodName: resolvedTarget.PodName,
 		ResolvedContainerName: resolvedTarget.ContainerName, ResolvedIssueType: resolvedTarget.IssueType,
 	}

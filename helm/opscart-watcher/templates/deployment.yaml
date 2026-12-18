@@ -29,6 +29,16 @@
   {{- end -}}
 {{- end -}}
 {{- $ai := merge (dict) .Values.ai (dict "authMode" "api-key") -}}
+{{- $logs := .Values.logs | default dict -}}
+{{- $transmission := "off" -}}
+{{- if hasKey $logs "transmission" -}}{{- $transmission = get $logs "transmission" -}}{{- end -}}
+{{- if not (kindIs "string" $transmission) -}}
+  {{- fail "logs.transmission must be a quoted string: off, signals, or excerpts" -}}
+{{- end -}}
+{{- if eq $transmission "" -}}{{- $transmission = "off" -}}{{- end -}}
+{{- if not (has $transmission (list "off" "signals" "excerpts")) -}}
+  {{- fail "logs.transmission must be off, signals, or excerpts" -}}
+{{- end -}}
 {{- $identity := and $ai.enabled (eq $ai.authMode "workload-identity") -}}
 {{- if $ai.enabled -}}
   {{- if not (has $ai.provider (list "openai" "azure-foundry")) -}}
@@ -117,6 +127,8 @@ spec:
               value: {{ .Values.retentionDays | quote }}
             - name: OPSCART_LOGS_ENABLED
               value: {{ .Values.logs.enabled | quote }}
+            - name: OPSCART_AI_LOG_TRANSMISSION
+              value: {{ $transmission | quote }}
             - name: OPSCART_AUTH_SECRET_NAME
               value: {{ include "opscart-watcher.authSecretName" . | quote }}
             {{- if .Values.ai.enabled }}

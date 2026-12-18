@@ -161,7 +161,11 @@ sends only the sanitized evidence assembled by OpsCart. It does not send
 Secrets, environment variables, raw Kubernetes objects, or raw logs, and it
 does not execute cluster actions.
 
-Set `ai.incidentEvidence=true` (or `OPSCART_AI_INCIDENT_EVIDENCE=true` for the local dashboard) to collect incident-specific evidence on the first investigation. When log access is enabled, this mode can send sanitized log excerpts to the configured provider and keep the supplied evidence in the temporary in-process analysis cache. Review your provider and log-sharing policy before enabling it. The dashboard only proposes changes; it makes no workload mutations.
+Local log viewing is controlled by `logs.enabled` and its existing RBAC and authentication. AI log sharing is separately controlled by the quoted string `logs.transmission` (`OPSCART_AI_LOG_TRANSMISSION` locally). The default `"off"` sends no log-derived data to any provider. `"signals"` allows only operator-initiated structured signal refinement. `"excerpts"` also permits bounded sanitized excerpts in incident investigations when `ai.incidentEvidence=true`. No mode shares logs when `logs.enabled=false`.
+
+To use **Investigate deeper** for structured signals, leave `ai.incidentEvidence=false` and enable `logs.enabled` with transmission set to `"signals"` or `"excerpts"`. The incident-evidence UI hides that separate refinement action. With incident evidence enabled and transmission set to `"signals"`, the initial investigation sends no log content. Local review of container logs remains independent of the transmission setting.
+
+Upgrades with no transmission setting remain `"off"`, even if incident evidence was already enabled. To restore structured signals, explicitly set `logs.transmission="signals"`. To restore incident excerpts, explicitly set `logs.transmission="excerpts"` and `ai.incidentEvidence=true`. For a local dashboard, set `OPSCART_AI_LOG_TRANSMISSION=signals` or `excerpts` and, for excerpts, `OPSCART_AI_INCIDENT_EVIDENCE=true`. Restart the dashboard after changing the setting. The dashboard only proposes changes; it makes no workload mutations.
 
 Use an approved HTTPS endpoint. The dashboard rejects plaintext HTTP for
 remote providers at startup, including in-cluster services. If your inference
@@ -282,8 +286,9 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 | `persistence.storageClassName` | `""` | StorageClass (empty = cluster default) |
 | `persistence.existingClaim` | `""` | Use a pre-created PVC |
 | `logs.enabled` | `true` | Enable bounded, non-persistent current/previous container log preview |
+| `logs.transmission` | `"off"` | Maximum AI log sharing: `"off"`, `"signals"`, or `"excerpts"` |
 | `ai.enabled` | `false` | Enable manual AI analysis |
-| `ai.incidentEvidence` | `false` | Enable incident-specific collection and sanitized excerpt transmission |
+| `ai.incidentEvidence` | `false` | Enable incident-specific evidence; excerpts also require explicit `logs.transmission="excerpts"` |
 | `rbac.create` | `true` | Create host ClusterRole and binding |
 | `tolerations` | `[]` | Pod scheduling tolerations |
 | `podLabels` | `{}` | Extra pod labels. Chart selectors and required identity labels take precedence |

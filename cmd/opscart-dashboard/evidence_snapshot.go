@@ -26,6 +26,7 @@ type evidenceSnapshot struct {
 	podUID                string
 	disclosure            aianalysis.RequestPreview
 	incident              bool
+	logTransmission       aianalysis.LogTransmission
 	baseRequest           aianalysis.AnalysisRequest
 	stableBase            []aianalysis.EvidenceItem
 	collected             []aianalysis.EvidenceItem // pod state, events and the log excerpt

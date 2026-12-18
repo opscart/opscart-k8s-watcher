@@ -7,6 +7,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 )
 
 const (
@@ -30,8 +32,9 @@ const (
 // analysis capture and server-resolved identity. It contains no log bytes
 // or log-derived free-form strings.
 type aiLogSignalsPreviewEntry struct {
-	ClusterKey string
-	Selector   string
+	LogTransmission aianalysis.LogTransmission
+	ClusterKey      string
+	Selector        string
 	// EpisodeKey ties this preview to one incident occurrence (fingerprint
 	// + reopen count) so a preview from a since-resolved-and-reopened
 	// incident can never be redeemed at refine time.

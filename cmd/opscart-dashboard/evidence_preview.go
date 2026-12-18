@@ -72,9 +72,13 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		writeWarRoomAIError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
-
 	if !srv.incidentEvidenceEnabled && (focus.Container != "" || focus.Run != "") {
 		writeWarRoomAIError(w, http.StatusBadRequest, "scan previews do not accept log selections")
+		return
+	}
+
+	if (focus.Container != "" || focus.Run != "") && !srv.permitsLogExcerpts() {
+		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
 		return
 	}
 	if !srv.requireReportingClusterForAI(w, cluster) {
@@ -109,6 +113,10 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 	request := capture.Request
 	request.IncidentInvestigation = srv.incidentEvidenceEnabled
 	request.Evidence = append(cloneEvidenceItems(capture.Request.Evidence), collected...)
+	if !srv.permitsAIRequest(request) {
+		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
+		return
+	}
 	if _, err := validateAndEncodeWarRoomAIRequest(request); err != nil {
 		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
 		return
@@ -119,7 +127,7 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	snapshot := &evidenceSnapshot{
-		disclosure: disclosure, incident: srv.incidentEvidenceEnabled,
+		disclosure: disclosure, incident: srv.incidentEvidenceEnabled, logTransmission: srv.logTransmission,
 		cluster: cluster, selector: selector, baseHash: capture.Hash,
 		baseRequest: capture.Request, podUID: previewPodUID(scan, capture),
 		stableBase: cloneEvidenceItems(capture.StableEvidence),

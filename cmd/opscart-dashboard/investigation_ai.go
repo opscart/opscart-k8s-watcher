@@ -18,6 +18,7 @@ import (
 // handleInvestigationAIPage.
 type investigationAIPageData struct {
 	IncidentEvidenceEnabled bool
+	LogExcerptsAllowed      bool
 	investigationSidebarFields
 	investigationTabs
 
@@ -209,7 +210,7 @@ func (srv *server) handleInvestigationAIPage(w http.ResponseWriter, r *http.Requ
 	if id := r.URL.Query().Get("snapshot"); id != "" && data.CanGenerate {
 		// A snapshot the shown result was generated from is listed with that result,
 		// not offered again as a preview.
-		if snapshot, found := srv.evidenceSnapshots().get(id, cluster, selector); found && id != data.GenerationSnapshot {
+		if snapshot, found := srv.evidenceSnapshots().get(id, cluster, selector); found && id != data.GenerationSnapshot && snapshot.logTransmission == srv.logTransmission && srv.permitsAIRequest(aianalysis.AnalysisRequest{IncidentInvestigation: snapshot.incident, Evidence: snapshot.evidence()}) {
 			data.Previewed = newPreviewedEvidence(snapshot)
 		}
 	}
@@ -228,6 +229,7 @@ func (srv *server) buildInvestigationAIPageData(scan *clusterScan, cluster, sele
 		investigationSidebarFields: srv.buildInvestigationSidebar(cluster, scan, from),
 		investigationTabs:          tabs,
 		IncidentEvidenceEnabled:    srv.incidentEvidenceEnabled,
+		LogExcerptsAllowed:         srv.permitsLogExcerpts(),
 		Selector:                   selector,
 		Endpoint:                   warRoomAIEndpoint(cluster),
 		EvidencePreviewEndpoint:    evidencePreviewEndpoint(cluster),
@@ -274,6 +276,9 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 	}
 
 	entry, hasEntry := srv.aiRuntime.cache.latest(cluster, selector)
+	if hasEntry && !srv.permitsCachedAI(entry) {
+		hasEntry = false
+	}
 	selection, err := findWarRoomAISelection(scan, cluster, srv.db, selector)
 	if err != nil {
 		if hasEntry {
@@ -286,7 +291,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 					data.Message = warRoomAIRefinedDisclosure
 					data.CurrentEvidence = cloneEvidenceItems(entry.BaseCapture.Request.Evidence)
 					data.EvidenceTabHref = investigationEvidenceHref(entry.BaseCapture.Selection.Issue, cluster, from)
-					if srv.logsEnabled && !srv.incidentEvidenceEnabled {
+					if srv.permitsLogSignals() && !srv.incidentEvidenceEnabled {
 						data.CanInvestigateDeeper = true
 					}
 					return data
@@ -336,7 +341,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 		}
 		data.CanGenerate = true
 		data.Regenerate = true
-		if srv.logsEnabled && !srv.incidentEvidenceEnabled {
+		if srv.permitsLogSignals() && !srv.incidentEvidenceEnabled {
 			if _, _, _, err := resolveAILogSignalsTargetWithFallback(scan, cluster, srv.db, selector, srv.aiRuntime.cache); err == nil {
 				data.CanInvestigateDeeper = true
 			}

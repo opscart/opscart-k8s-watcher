@@ -4,7 +4,9 @@ Use AI Analysis from the War Room or an incident’s investigation page to diagn
 
 ## Enable incident evidence
 
-AI is disabled by default. Enable AI and configure the provider and model. For incident-specific evidence, also enable `ai.incidentEvidence` in Helm or set `OPSCART_AI_INCIDENT_EVIDENCE=true` for a local dashboard. Container log access must be enabled to include excerpts. See the [Helm setup and configuration values](../helm/opscart-watcher/README.md#ai-analysis).
+AI is disabled by default. Enable AI and configure the provider and model. Local log viewing remains available with `logs.enabled=true`, including when AI sharing is off or AI is disabled. AI log transmission is off by default for every provider, including private models. To allow only structured signal refinement, set quoted Helm `logs.transmission: "signals"` or `OPSCART_AI_LOG_TRANSMISSION=signals`. To allow incident excerpts, set `logs.transmission: "excerpts"` (or the environment equivalent), enable `ai.incidentEvidence`, and keep `logs.enabled=true`. Unset or blank means off. Restart after a change. Upgrades do not infer sharing permission from legacy settings; explicitly choose either mode to restore it. See the [Helm setup and configuration values](../helm/opscart-watcher/README.md#ai-analysis).
+
+To use **Investigate deeper** for structured signals, leave `ai.incidentEvidence=false` and enable `logs.enabled` with transmission set to `"signals"` or `"excerpts"`. The incident-evidence UI hides that separate refinement action. With incident evidence enabled and transmission set to `"signals"`, the initial investigation sends no log content. Local review of container logs remains independent of the transmission setting.
 
 ## Provider transport
 
@@ -42,7 +44,7 @@ and regeneration. The separate log-signal refinement flow has its own controls.
 ## Inspect and send incident evidence
 
 1. Open **Evidence → Container Logs**. Select the application or init container and choose **Current** or **Previous**. Previous logs depend on a prior container run still being available.
-2. Use **Load logs** to inspect the raw Kubernetes response locally. Use **Evidence to send** to see the sanitized snapshot, including pod state, relevant events, and the selected log excerpt when available. Previewing makes no AI request.
+2. Use **Load logs** to inspect the raw Kubernetes response locally. When excerpt transmission is enabled, use **Evidence to send** to see the sanitized snapshot, including pod state, relevant events, and the selected log excerpt when available. With sharing off, the AI preview contains non-log evidence only. Previewing makes no AI request.
 3. Open **AI Analysis** and choose **Investigate** to send the previewed snapshot. OpsCart reuses that snapshot even if the container restarts. If the snapshot expires, capture another preview. You can also start an investigation directly and let OpsCart select the container and run.
 4. Read the **Finding**, **Next check** or **Remediation**, and **Verify**. Expand **View evidence used** to inspect the numbered observations cited in the result. A later preview is identified separately from the evidence used for the displayed finding.
 

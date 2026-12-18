@@ -188,7 +188,7 @@ func aiLogSignalsResolvedTarget(scan *clusterScan, cluster string, db store.Stor
 }
 
 // aiLogSignalsIncidentEpisode ties a preview to the specific incident
-// occurrence it was captured for — a fingerprint plus its reopen count —
+// occurrence it was captured for using first detection and reopen count
 // so a preview from a since-resolved-and-reopened incident (a new episode
 // of the same fingerprint) can never be redeemed at refine time.
 func aiLogSignalsIncidentEpisode(db store.Store, cluster string, selection warRoomAISelection) (string, error) {
@@ -196,7 +196,11 @@ func aiLogSignalsIncidentEpisode(db store.Store, cluster string, selection warRo
 	if err != nil {
 		return "", errAILogSignalsHistoryUnavailable
 	}
-	return fmt.Sprintf("%s\x00%d", selection.Fingerprint, incident.ReopenCount), nil
+	return signalEpisodeKey(selection.Fingerprint, incident.FirstSeen, incident.ReopenCount), nil
+}
+
+func signalEpisodeKey(fingerprint string, first time.Time, reopens int) string {
+	return fmt.Sprintf("%s\x00%s\x00%d", fingerprint, first.UTC().Format(time.RFC3339Nano), reopens)
 }
 
 // aiLogSignalsErrorResponse maps a resolution error to an HTTP status, a
@@ -262,13 +266,16 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		writeWarRoomAIError(w, http.StatusServiceUnavailable, "AI analysis is disabled")
 		return
 	}
-	if !srv.logsEnabled {
-		writeWarRoomAIError(w, http.StatusNotFound, "container log preview is disabled")
+	if !srv.permitsLogSignals() {
+		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
 		return
 	}
 	cluster, ok := srv.warRoomCluster(r)
 	if !ok {
 		writeWarRoomAIError(w, http.StatusBadRequest, "unknown cluster")
+		return
+	}
+	if !srv.requireReportingClusterForAI(w, cluster) {
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -312,7 +319,26 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	log.Printf("[%s] ai log signals: resolved source=%s", displayName(cluster), source)
-
+	var cachedEpisode string
+	expectedUID := previewPodUID(scan, warRoomAICapture{Selection: selection})
+	if source == aiLogSignalsSourceCachedContext {
+		entry, found := srv.aiRuntime.cache.latest(cluster, selector)
+		if !found || (expectedUID != "" && expectedUID != entry.resolvedPodUID) || entry.RuntimeKey != srv.aiRuntime.key() || !srv.permitsCachedAI(entry) {
+			writeWarRoomAIErrorWithReason(w, http.StatusGone, aiReasonAnalysisContextExpired, "This investigation context expired. Return to War Room and reopen the current issue.")
+			return
+		}
+		expectedUID = entry.resolvedPodUID
+		base := entry.BaseCapture
+		if base.Hash == "" || base.Hash != entry.BaseEvidenceHash || base.Selection.Selector != selector {
+			writeWarRoomAIErrorWithReason(w, http.StatusGone, aiReasonAnalysisContextExpired, "The investigation context expired.")
+			return
+		}
+		cachedEpisode = signalEpisodeKey(base.Selection.Fingerprint, base.Request.FirstDetected, base.Request.ReopenCount)
+	}
+	if expectedUID == "" {
+		writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonIssueChanged, "Pod identity unavailable. Request a new preview.")
+		return
+	}
 	episodeKey, err := aiLogSignalsIncidentEpisode(srv.db, cluster, selection)
 	if err != nil {
 		status, reason, message := aiLogSignalsErrorResponse(err)
@@ -321,6 +347,10 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if cachedEpisode != "" && episodeKey != cachedEpisode {
+		writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonIssueChanged, "The incident changed. Reopen the current issue.")
+		return
+	}
 	clientset, err := srv.kubeClientFor(cluster, nil)
 	if err != nil {
 		log.Printf("[%s] ai log signals: kube client unavailable", displayName(cluster))
@@ -348,6 +378,10 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if string(pod.UID) != expectedUID {
+		writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonIssueChanged, "The pod changed. Request a new preview.")
+		return
+	}
 	// containerName came only from resolveAILogSignalsTargetWithFallback
 	// (either the current snapshot or the cached generated-analysis
 	// context) — never from the browser — and the search below never
@@ -385,6 +419,9 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		LimitBytes: int64Pointer(investigationLogMaxBytes),
 		Timestamps: true,
 	}
+	if !srv.requireReportingClusterForAI(w, cluster) {
+		return
+	}
 	logBytes, err := srv.podLogReader(requestCtx, clientset, selection.Issue.Namespace, selection.Issue.Resource, options)
 	if err != nil {
 		if requestCtx.Err() == context.DeadlineExceeded {
@@ -410,7 +447,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		var base warRoomAICapture
 		if source == aiLogSignalsSourceCachedContext {
 			entry, ok := srv.aiRuntime.cache.latest(cluster, selector)
-			if !ok || entry.BaseCapture.Hash == "" || entry.BaseCapture.Hash != entry.BaseEvidenceHash || entry.RuntimeKey != srv.aiRuntime.key() {
+			if !ok || entry.resolvedPodUID != expectedUID || entry.BaseCapture.Hash == "" || entry.BaseCapture.Hash != entry.BaseEvidenceHash || entry.RuntimeKey != srv.aiRuntime.key() || !srv.permitsCachedAI(entry) {
 				writeWarRoomAIErrorWithReason(w, http.StatusGone, aiReasonAnalysisContextExpired, "This investigation context expired. Return to War Room and reopen the current issue.")
 				return
 			}
@@ -428,9 +465,10 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 			}
 		}
 		previewID, err = srv.aiLogSignalsPreviewCache.put(aiLogSignalsPreviewEntry{
-			ClusterKey: cluster, Selector: selector, EpisodeKey: episodeKey,
+			LogTransmission: srv.logTransmission,
+			ClusterKey:      cluster, Selector: selector, EpisodeKey: episodeKey,
 			Container: containerName, Preview: preview, Base: base,
-			Target: aiRefineResolvedTarget{Namespace: selection.Issue.Namespace, PodName: selection.Issue.Resource,
+			Target: aiRefineResolvedTarget{podUID: expectedUID, Namespace: selection.Issue.Namespace, PodName: selection.Issue.Resource,
 				ContainerName: containerName, IssueType: store.CanonicalIssueType(selection.Issue.Type)},
 		})
 		if err != nil {

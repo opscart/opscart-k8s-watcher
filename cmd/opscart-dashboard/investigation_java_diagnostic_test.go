@@ -48,6 +48,7 @@ func firstInvestigationRequest(t *testing.T, previous bool, raw string) aianalys
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv, _, _ := newAILogSignalsTestServer("prod", scan, db, provider, pod)
 	srv.incidentEvidenceEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionExcerpts
 	srv.podLogReader = func(_ context.Context, _ kubernetes.Interface, _, _ string, opts *corev1.PodLogOptions) ([]byte, error) {
 		if opts.Previous != previous || !opts.Timestamps || *opts.TailLines != investigationLogTailLines || *opts.LimitBytes != investigationLogMaxBytes {
 			t.Fatalf("unexpected log options %+v", opts)

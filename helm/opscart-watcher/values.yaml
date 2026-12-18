@@ -42,6 +42,7 @@ logs:
   # Live, bounded current/previous container log preview on Investigation pages.
   # Set false to disable the preview and remove pods/log RBAC.
   enabled: true
+  transmission: "off" # AI maximum: off, signals, or excerpts; independent of local viewing
 
 ai:
   # Manual War Room AI analysis only; no analysis is triggered automatically.

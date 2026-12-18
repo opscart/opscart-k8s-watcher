@@ -1103,7 +1103,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	populateInvestigationLogContainers(&data, pod)
 	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 &&
 		isActiveInvestigationTarget(scan, namespace, podName, issueType)
-	data.EvidencePreviewAvailable = data.LogsAvailable && srv.incidentEvidenceEnabled && srv.aiProvider != nil &&
+	data.EvidencePreviewAvailable = data.LogsAvailable && srv.permitsLogExcerpts() && srv.aiProvider != nil &&
 		data.AIAvailable && data.IssueSelector != ""
 	data.EvidencePreviewEndpoint = evidencePreviewEndpoint(ctx)
 

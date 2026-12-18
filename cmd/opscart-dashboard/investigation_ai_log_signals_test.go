@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -39,6 +41,7 @@ func TestInvestigationAIShowsInvestigateDeeperOnlyWhenEligible(t *testing.T) {
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv := newWarRoomAITestServer([]string{"prod"}, map[string]*clusterScan{"prod": scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	srv.kubeClientFor = func(string, *apiCounters) (kubernetes.Interface, error) {
 		t.Fatal("rendering the AI tab must never call Kubernetes")
 		return nil, nil
@@ -92,6 +95,7 @@ func TestInvestigationAIPreviewDialogUsesAccurateContainerRoleWording(t *testing
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv := newWarRoomAITestServer([]string{"prod"}, map[string]*clusterScan{"prod": scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	selection := collectWarRoomAISelections(scan, "prod", db)[0]
 	capture, err := captureWarRoomAIEvidence(scan, "prod", db, selection)
 	if err != nil {
@@ -134,6 +138,7 @@ func TestInvestigationAIPreviewDialogStructuralFixes(t *testing.T) {
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv := newWarRoomAITestServer([]string{"prod"}, map[string]*clusterScan{"prod": scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	selection := collectWarRoomAISelections(scan, "prod", db)[0]
 	capture, err := captureWarRoomAIEvidence(scan, "prod", db, selection)
 	if err != nil {

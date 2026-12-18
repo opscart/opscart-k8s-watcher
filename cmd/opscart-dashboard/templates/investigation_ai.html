@@ -225,7 +225,7 @@
     <div
       id="ai-message"
       class="{{if and .Refined (eq .Status "GENERATED")}}ai-refined-note{{else}}ai-message{{end}}">
-      {{if eq .Status "STALE"}}{{.StaleReason}}{{else if and .IncidentEvidenceEnabled .CanGenerate}}{{if not .Result}}Investigate sends workload evidence and available sanitized log excerpts to your configured AI provider.{{end}}{{else}}{{.Message}}{{end}}
+      {{if eq .Status "STALE"}}{{.StaleReason}}{{else if and .IncidentEvidenceEnabled .CanGenerate}}{{if not .Result}}{{if .LogExcerptsAllowed}}Investigate sends workload evidence and available sanitized log excerpts to your configured AI provider.{{else}}Investigate sends Kubernetes evidence. AI log sharing is disabled by server policy; local log viewing remains available.{{end}}{{end}}{{else}}{{.Message}}{{end}}
     </div>
 
     {{if or .EvidenceCaptured .GeneratedAt .Provider}}

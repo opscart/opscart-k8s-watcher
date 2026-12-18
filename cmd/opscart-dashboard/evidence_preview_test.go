@@ -43,6 +43,7 @@ func newEvidenceHarnessFor(t *testing.T, scan *clusterScan, db warRoomAITestStor
 	h := &evidenceHarness{provider: &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}, log: initialLog}
 	h.srv, _, h.client = newAILogSignalsTestServer("prod", scan, db, h.provider, pod)
 	h.srv.incidentEvidenceEnabled = true
+	h.srv.logTransmission = aianalysis.LogTransmissionExcerpts
 	h.srv.podLogReader = func(_ context.Context, _ kubernetes.Interface, _, _ string, opts *corev1.PodLogOptions) ([]byte, error) {
 		h.reads++
 		h.options = append(h.options, *opts)
@@ -316,8 +317,7 @@ func TestEvidencePreviewExcludesPEMRegionAndKeepsTheFailureAfterIt(t *testing.T)
 	}
 }
 
-// An unreadable log is evidence of that fact, not an error response, and is never
-// replaced by another run.
+// Disabled log viewing does not produce log-derived availability evidence.
 func TestEvidencePreviewReportsUnavailableLogs(t *testing.T) {
 	h := newEvidenceHarness(t, "")
 	h.srv.logsEnabled = false
@@ -328,8 +328,8 @@ func TestEvidencePreviewReportsUnavailableLogs(t *testing.T) {
 			found = true
 		}
 	}
-	if !found || h.reads != 0 {
-		t.Errorf("disabled logs not reported (reads=%d): %+v", h.reads, preview.Items)
+	if found || h.reads != 0 {
+		t.Errorf("disabled logs leaked availability (reads=%d): %+v", h.reads, preview.Items)
 	}
 }
 
