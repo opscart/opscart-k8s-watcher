@@ -256,6 +256,12 @@ func recommendationFromScenario(
 		return recommendation
 	}
 
+	if simulation.Status == NodeOptimizationBudgetExceeded {
+		recommendation.Status = NodeOptimizationRecommendationPartial
+		recommendation.Summary = "Scheduling feasibility could not be proved or rejected because the simulation work budget was exhausted before evaluation completed."
+		return recommendation
+	}
+
 	if simulation.PlacementFound {
 		if simulation.Status != NodeOptimizationFit || len(simulation.Blockers) != 0 {
 			recommendation.Status = NodeOptimizationRecommendationPartial

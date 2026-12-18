@@ -23,6 +23,10 @@ const (
 	NodeOptimizationBlockedEligibility NodeOptimizationStatus = "blocked_no_eligible_nodes"
 	NodeOptimizationPlacementNotFound  NodeOptimizationStatus = "placement_not_found"
 	NodeOptimizationInvalidInput       NodeOptimizationStatus = "invalid_input"
+	// NodeOptimizationBudgetExceeded means the simulation stopped before it
+	// could find a fit or evaluate every removal candidate. It is never a fit
+	// and never a proof that no fit exists.
+	NodeOptimizationBudgetExceeded NodeOptimizationStatus = "budget_exceeded"
 )
 
 // NodeOptimizationPodInput is the scheduler-independent Pod demand consumed by
@@ -139,6 +143,8 @@ type NodeOptimizationSnapshotSummary struct {
 	UnscopedEvidenceIncomplete    bool
 	SkippedPoolCount              int
 	Warnings                      []string
+	// SimulationBudget is the work budget this pass's simulations shared.
+	SimulationBudget NodeOptimizationSimulationBudget
 }
 
 // NodeOptimizationPoolEvidence records incomplete or unsupported evidence for
@@ -172,6 +178,8 @@ type NodeOptimizationScenario struct {
 	// positive recommendation exposes exactly one assignment per movable Pod.
 	movablePodKeys []string
 	Simulation     NodeOptimizationResult
+	// Work is the simulation work this scenario consumed from the pass budget.
+	Work NodeOptimizationSimulationWork
 }
 
 // BuildNMinusOneNodeOptimizationScenariosFromSnapshots constructs one same-shape
@@ -183,7 +191,7 @@ func BuildNMinusOneNodeOptimizationScenariosFromSnapshots(
 	nodeInfos []models.NodeInfo,
 	pods []corev1.Pod,
 ) NodeOptimizationSnapshotSummary {
-	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, nil, nil)
+	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, nil, nil, newNodeOptimizationWorkBudget(nodeOptimizationDefaultWorkLimit))
 }
 
 // BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence adds
@@ -194,7 +202,7 @@ func BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 	pods []corev1.Pod,
 	evidence NodeOptimizationSchedulingEvidence,
 ) NodeOptimizationSnapshotSummary {
-	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &evidence, nil)
+	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &evidence, nil, newNodeOptimizationWorkBudget(nodeOptimizationDefaultWorkLimit))
 }
 
 // BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence adds
@@ -206,7 +214,7 @@ func BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence(
 	schedulingEvidence NodeOptimizationSchedulingEvidence,
 	storageEvidence NodeOptimizationStorageEvidence,
 ) NodeOptimizationSnapshotSummary {
-	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &schedulingEvidence, &storageEvidence)
+	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &schedulingEvidence, &storageEvidence, newNodeOptimizationWorkBudget(nodeOptimizationDefaultWorkLimit))
 }
 
 func buildNMinusOneNodeOptimizationScenarios(
@@ -214,6 +222,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 	pods []corev1.Pod,
 	evidence *NodeOptimizationSchedulingEvidence,
 	storageEvidence *NodeOptimizationStorageEvidence,
+	budget *nodeOptimizationWorkBudget,
 ) (summary NodeOptimizationSnapshotSummary) {
 	type poolSnapshot struct {
 		key       CostPoolKey
@@ -704,6 +713,18 @@ func buildNMinusOneNodeOptimizationScenarios(
 		movablePodsByPool[key] = append(movablePodsByPool[key], pod)
 	}
 
+	// Cluster scheduling nodes are the same for every pool and Pod of this
+	// pass; consumers copy what they keep.
+	var clusterSchedulingNodes []NodeOptimizationSchedulingNode
+	if evidence != nil {
+		clusterSchedulingNodes = allSchedulingNodes(*evidence)
+	}
+
+	// Scenarios are built in pool order, and their simulations run afterwards
+	// against one budget for the whole pass (node_optimization_budget.go).
+	var scenarios []NodeOptimizationScenario
+	var simulations []nodeOptimizationPoolSimulation
+
 	keys := make([]CostPoolKey, 0, len(pools))
 	for key := range pools {
 		keys = append(keys, key)
@@ -784,7 +805,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 				continue
 			}
 			interPodAffinityState := buildNodeOptimizationInterPodAffinityState(
-				allSchedulingNodes(*evidence),
+				clusterSchedulingNodes,
 				eligibleTopologyPods,
 				movablePodsByPool[key],
 			)
@@ -823,7 +844,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 
 				topologyConstraints, topologyReason := buildNodeOptimizationTopologySpreadConstraints(
 					pod,
-					allSchedulingNodes(*evidence),
+					clusterSchedulingNodes,
 					eligibleTopologyPods,
 					movablePodsByPool[key],
 				)
@@ -1064,22 +1085,20 @@ func buildNMinusOneNodeOptimizationScenarios(
 			continue
 		}
 
-		removedNodeName, candidateNodeNames, simulation := simulateNMinusOneNodeRemoval(
-			key,
-			pool.nodeNames,
-			usableCPUPerNode,
-			usableMemPerNode,
-			scenarioPods,
-		)
+		simulations = append(simulations, nodeOptimizationPoolSimulation{
+			key:       key,
+			nodeNames: pool.nodeNames,
+			cpuMilli:  usableCPUPerNode,
+			memBytes:  usableMemPerNode,
+			pods:      scenarioPods,
+		})
 
 		caveats := append([]string(nil), schedulingCaveats...)
 		caveats = append(caveats, eligibilityWarningsByPool[key]...)
 		sort.Strings(caveats)
 
-		summary.Scenarios = append(summary.Scenarios, NodeOptimizationScenario{
+		scenarios = append(scenarios, NodeOptimizationScenario{
 			PoolKey:                     key,
-			RemovedNodeName:             removedNodeName,
-			CandidateNodeNames:          append([]string(nil), candidateNodeNames...),
 			EligiblePodCount:            len(scenarioPods),
 			DaemonSetCount:              daemonSetCount,
 			DaemonSetCPUPerNodeMilli:    daemonCPUPerNode,
@@ -1087,9 +1106,23 @@ func buildNMinusOneNodeOptimizationScenarios(
 			SchedulingCaveats:           caveats,
 			VerifiedChecks:              nodeOptimizationScenarioVerifiedChecks(movablePodsByPool[key], evidence != nil, storageEvidence != nil, daemonSetCount),
 			movablePodKeys:              nodeOptimizationMovablePodKeys(movablePodsByPool[key]),
-			Simulation:                  simulation,
 		})
 	}
+
+	outcomes := simulateNodeOptimizationPools(simulations, budget)
+	for i, outcome := range outcomes {
+		scenario := scenarios[i]
+		scenario.RemovedNodeName = outcome.removedNodeName
+		scenario.CandidateNodeNames = append([]string(nil), outcome.candidateNodeNames...)
+		scenario.Simulation = outcome.result
+		scenario.Work = outcome.work
+		if outcome.work.BudgetExceeded {
+			summary.SimulationBudget.BudgetExceededPoolCount++
+		}
+		summary.Scenarios = append(summary.Scenarios, scenario)
+	}
+	summary.SimulationBudget.WorkLimit = budget.limit
+	summary.SimulationBudget.WorkUsed = budget.used
 
 	return summary
 }

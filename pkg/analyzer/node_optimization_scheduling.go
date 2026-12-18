@@ -504,6 +504,11 @@ func hardTaintsForNode(node NodeOptimizationSchedulingNode) []corev1.Taint {
 			Effect: taint.Effect,
 		})
 	}
+	if len(taints) < 2 {
+		// Nothing to order; sort.Slice would still allocate for every
+		// (Pod, node) eligibility check.
+		return taints
+	}
 	sort.Slice(taints, func(i, j int) bool {
 		if taints[i].Key != taints[j].Key {
 			return taints[i].Key < taints[j].Key
