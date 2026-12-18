@@ -175,9 +175,23 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 
 	if oversizedPod != nil {
 		result.Status = NodeOptimizationBlockedPodSize
+		var shortfalls []NodeOptimizationShortfall
+		if oversizedPod.CPURequestMilli > input.NodeCPUCapacityMilli {
+			shortfalls = append(shortfalls, NodeOptimizationShortfall{
+				Resource: "cpu_milli", Requested: oversizedPod.CPURequestMilli, Available: input.NodeCPUCapacityMilli,
+				Amount: oversizedPod.CPURequestMilli - input.NodeCPUCapacityMilli,
+			})
+		}
+		if oversizedPod.MemoryRequestBytes > input.NodeMemoryCapacityBytes {
+			shortfalls = append(shortfalls, NodeOptimizationShortfall{
+				Resource: "memory_bytes", Requested: oversizedPod.MemoryRequestBytes, Available: input.NodeMemoryCapacityBytes,
+				Amount: oversizedPod.MemoryRequestBytes - input.NodeMemoryCapacityBytes,
+			})
+		}
 		result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
-			Reason: "pod_exceeds_single_node",
-			Pod:    podDisplayName(*oversizedPod),
+			Reason:     "pod_exceeds_single_node",
+			Pod:        podDisplayName(*oversizedPod),
+			Shortfalls: shortfalls,
 			Message: fmt.Sprintf(
 				"pod requires %dm CPU and %d bytes memory; one candidate node provides %dm CPU and %d bytes memory",
 				oversizedPod.CPURequestMilli,
@@ -788,17 +802,32 @@ func podDisplayName(pod NodeOptimizationPodInput) string {
 // meter bounds the whole pool: when it is exhausted before a fit is found, the
 // pool result is budget-exceeded for the first node, because unevaluated
 // candidates may still fit.
+//
+// Every candidate gets a compact attempt record: its status and first blocker
+// when evaluated, otherwise why it was not run. Only the selected result
+// keeps placements, so retained memory stays linear in the node count.
 func simulateNMinusOneNodeRemoval(
 	pool nodeOptimizationPoolSimulation,
 	meter *nodeOptimizationWorkMeter,
-) (string, []string, NodeOptimizationResult, NodeOptimizationSimulationWork) {
+) nodeOptimizationPoolOutcome {
 	pods := pool.pods
 	nodes := append([]string(nil), pool.nodeNames...)
 	sort.Strings(nodes)
 	work := NodeOptimizationSimulationWork{CandidateCount: len(nodes)}
-	finish := func() NodeOptimizationSimulationWork {
+	attempts := make([]nodeOptimizationCandidateAttempt, len(nodes))
+	for i, name := range nodes {
+		attempts[i].node = name
+	}
+	finish := func(removed string, candidates []string, result NodeOptimizationResult, unevaluated NodeOptimizationNotEvaluatedReason) nodeOptimizationPoolOutcome {
 		work.WorkUnits, work.WorkAllowance = meter.usage()
-		return work
+		markUnevaluatedCandidates(attempts, unevaluated)
+		return nodeOptimizationPoolOutcome{
+			removedNodeName:    removed,
+			candidateNodeNames: candidates,
+			result:             result,
+			work:               work,
+			attempts:           attempts,
+		}
 	}
 
 	// Attempts run one at a time and no result retains its input Pods, so the
@@ -878,11 +907,12 @@ func simulateNMinusOneNodeRemoval(
 			break
 		}
 		work.CandidatesEvaluated++
+		attempts[removedIndex] = newNodeOptimizationCandidateAttempt(removedNodeName, result)
 		if removedIndex == 0 {
 			firstResult = result
 		}
 		if result.PlacementFound {
-			return removedNodeName, candidateNodeNames, result, finish()
+			return finish(removedNodeName, candidateNodeNames, result, NodeOptimizationNotEvaluatedFeasibleFound)
 		}
 		if unprovenIndex < 0 && !nodeOptimizationResultIsProof(result) {
 			unprovenIndex = removedIndex
@@ -892,10 +922,10 @@ func simulateNMinusOneNodeRemoval(
 	}
 
 	if work.BudgetExceeded {
-		return firstRemoved, firstCandidates, budgetExceededPoolResult(len(nodes), len(pods), work), finish()
+		return finish(firstRemoved, firstCandidates, budgetExceededPoolResult(len(nodes), len(pods), work), NodeOptimizationNotEvaluatedBudgetExhausted)
 	}
 	if unprovenIndex >= 0 {
-		return nodes[unprovenIndex], unprovenCandidates, unprovenResult, finish()
+		return finish(nodes[unprovenIndex], unprovenCandidates, unprovenResult, "")
 	}
-	return firstRemoved, firstCandidates, firstResult, finish()
+	return finish(firstRemoved, firstCandidates, firstResult, "")
 }

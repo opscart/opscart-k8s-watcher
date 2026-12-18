@@ -102,6 +102,8 @@ type NodeOptimizationBlocker struct {
 	Reason  string
 	Pod     string
 	Message string
+	// Shortfalls are exact quantities for capacity blockers; nil otherwise.
+	Shortfalls []NodeOptimizationShortfall
 }
 
 // NodeOptimizationResult is the deterministic result of a same-shape
@@ -166,6 +168,11 @@ type NodeOptimizationSnapshotSummary struct {
 	Warnings                      []string
 	// SimulationBudget is the work budget this pass's simulations shared.
 	SimulationBudget NodeOptimizationSimulationBudget
+	// SingleNodePools have no N-1 candidate; they are reported, not dropped.
+	SingleNodePools []NodeOptimizationSingleNodePool
+	// Snapshot identifies the acquisition snapshot the inputs came from. The
+	// builder cannot observe it; callers that know it set it.
+	Snapshot NodeOptimizationSnapshotMetadata
 }
 
 // NodeOptimizationPoolEvidence records incomplete or unsupported evidence for
@@ -181,6 +188,8 @@ type NodeOptimizationPoolEvidence struct {
 	DuplicateNodeCount            int
 	UnsupportedConstraintPodCount int
 	Warnings                      []string
+	// NodeNames lists a skipped pool's nodes, none of which was evaluated.
+	NodeNames []string
 }
 
 // NodeOptimizationScenario is one N-1 same-shape pool simulation derived from
@@ -201,6 +210,11 @@ type NodeOptimizationScenario struct {
 	Simulation     NodeOptimizationResult
 	// Work is the simulation work this scenario consumed from the pass budget.
 	Work NodeOptimizationSimulationWork
+	// CandidateOutcomes has one entry per pool node in name order.
+	CandidateOutcomes []NodeOptimizationCandidateOutcome
+	// Disclosure and FixedOverhead describe the selected candidate.
+	Disclosure    NodeOptimizationCandidateDisclosure
+	FixedOverhead NodeOptimizationFixedOverhead
 }
 
 // BuildNMinusOneNodeOptimizationScenariosFromSnapshots constructs one same-shape
@@ -293,6 +307,17 @@ func buildNMinusOneNodeOptimizationScenarios(
 	knownNodes := make(map[string]struct{}, len(nodeInfos))
 	nodeKeys := make(map[string]*CostPoolKey, len(nodeInfos))
 	pools := make(map[CostPoolKey]*poolSnapshot)
+	// Skipped pools list their nodes so each can be reported as a candidate
+	// not evaluated for lack of evidence. This runs before the deferred sort
+	// above copies the pool evidence.
+	defer func() {
+		for key, scoped := range poolEvidenceByKey {
+			if pool := pools[key]; pool != nil && scoped.Skipped {
+				scoped.NodeNames = append([]string(nil), pool.nodeNames...)
+				sort.Strings(scoped.NodeNames)
+			}
+		}
+	}()
 
 	nodeNameCounts := make(map[string]int, len(nodeInfos))
 	for _, info := range nodeInfos {
@@ -428,6 +453,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 	daemonSetsByPool := make(map[CostPoolKey]map[daemonSetKey]*daemonSetObservation)
 	unsupportedConstraintsByPool := make(map[CostPoolKey][]string)
 	staticLoadsByPool := make(map[CostPoolKey]map[string]nodeOptimizationNodeLoad)
+	staticPodsByPool := make(map[CostPoolKey]map[string][]string)
 
 	podNameCounts := make(map[string]int, len(pods))
 	persistentVolumeClaimPodCounts := make(map[string]int)
@@ -652,6 +678,12 @@ func buildNMinusOneNodeOptimizationScenarios(
 				continue
 			}
 			loads[input.NodeName] = load
+			names := staticPodsByPool[key]
+			if names == nil {
+				names = make(map[string][]string)
+				staticPodsByPool[key] = names
+			}
+			names[input.NodeName] = append(names[input.NodeName], input.Namespace+"/"+input.PodName)
 			continue
 		}
 
@@ -856,6 +888,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 		var schedulingCaveats []string
 		var podCapacity int64
 		var unavailable map[string]struct{}
+		var nodeStates map[string]nodeOptimizationNodeState
 		scenarioPods := append([]NodeOptimizationPodInput(nil), podsByPool[key]...)
 		if evidence != nil {
 			nodes := schedulingNodesForPool(*evidence, key)
@@ -884,6 +917,10 @@ func buildNMinusOneNodeOptimizationScenarios(
 			}
 			podCapacity = capacity
 			unavailable = unavailableNodeNames(nodes)
+			nodeStates = make(map[string]nodeOptimizationNodeState, len(nodes))
+			for _, node := range nodes {
+				nodeStates[node.Name] = nodeOptimizationNodeState{readiness: node.Readiness, unschedulable: node.Unschedulable}
+			}
 			// Relocated Pods may only go to nodes that accept new Pods;
 			// DaemonSet overhead below is still checked against every node.
 			destinationNodes := availableSchedulingNodes(nodes)
@@ -1063,6 +1100,9 @@ func buildNMinusOneNodeOptimizationScenarios(
 			continue
 		}
 		if pool.nodeCount < 2 {
+			summary.SingleNodePools = append(summary.SingleNodePools, NodeOptimizationSingleNodePool{
+				PoolKey: key, NodeName: pool.nodeNames[0],
+			})
 			continue
 		}
 
@@ -1211,6 +1251,8 @@ func buildNMinusOneNodeOptimizationScenarios(
 			pods:             scenarioPods,
 			fixedLoads:       staticLoadsByPool[key],
 			unavailableNodes: unavailable,
+			nodeStates:       nodeStates,
+			staticPods:       staticPodsByPool[key],
 		})
 
 		caveats := append([]string(nil), schedulingCaveats...)
@@ -1224,7 +1266,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 			DaemonSetCPUPerNodeMilli:    daemonCPUPerNode,
 			DaemonSetMemoryPerNodeBytes: daemonMemPerNode,
 			SchedulingCaveats:           caveats,
-			VerifiedChecks:              nodeOptimizationScenarioVerifiedChecks(movablePodsByPool[key], evidence != nil, storageEvidence != nil, daemonSetCount),
+			VerifiedChecks:              nodeOptimizationScenarioVerifiedChecks(movablePodsByPool[key], evidence != nil, storageEvidence != nil, daemonSetCount, len(staticPodsByPool[key]) > 0),
 			movablePodKeys:              nodeOptimizationMovablePodKeys(movablePodsByPool[key]),
 		})
 	}
@@ -1232,10 +1274,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 	outcomes := simulateNodeOptimizationPools(simulations, budget)
 	for i, outcome := range outcomes {
 		scenario := scenarios[i]
-		scenario.RemovedNodeName = outcome.removedNodeName
-		scenario.CandidateNodeNames = append([]string(nil), outcome.candidateNodeNames...)
-		scenario.Simulation = outcome.result
-		scenario.Work = outcome.work
+		finishNodeOptimizationScenario(&scenario, outcome, simulations[i])
 		if outcome.work.BudgetExceeded {
 			summary.SimulationBudget.BudgetExceededPoolCount++
 		}

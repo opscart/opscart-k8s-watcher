@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -554,7 +555,7 @@ func TestNodeOptimizationPage_LargeReasonListGroupedWithExactTotal(t *testing.T)
 	if !strings.Contains(card, `href="/node-optimization/evidence?cluster=prod-eastus&amp;pool=gpu-workers"`) {
 		t.Error("expected the compact main page to link to the pool evidence drill-down")
 	}
-	evidence, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "gpu-workers")
+	evidence, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "gpu-workers", "")
 	if !found || !strings.Contains(evidence, "pod-37") {
 		t.Error("expected raw per-Pod evidence on the dedicated evidence page")
 	}
@@ -642,7 +643,7 @@ func TestNodeOptimizationPage_ConcatenatedEvidenceGroupedPerPool(t *testing.T) {
 			t.Errorf("pool %d rendered the raw recommendation Summary", index)
 		}
 
-		evidence, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, poolName)
+		evidence, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, poolName, "")
 		if !found {
 			t.Fatalf("pool %d evidence page did not resolve %q", index, poolName)
 		}
@@ -726,7 +727,7 @@ func TestNodeOptimizationEvidencePage_InvalidAndZeroEvidence(t *testing.T) {
 	t.Run("known pool with zero evidence renders calmly", func(t *testing.T) {
 		rec := observationRecommendation("empty-pool")
 		rec.Blockers = nil
-		out, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "empty-pool")
+		out, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "empty-pool", "")
 		if !found {
 			t.Fatal("known zero-evidence pool was not found")
 		}
@@ -792,5 +793,33 @@ func TestOptimizationsPage_StillRendersAlongsideNodeOptimization(t *testing.T) {
 	}
 	if !strings.Contains(out, "<html") {
 		t.Error("expected /optimizations to render a full HTML page")
+	}
+}
+
+// Pools sharing a display name link to, and open, their own evidence through
+// the stable pool ID.
+func TestNodeOptimizationEvidencePage_DuplicatePoolNamesUsePoolID(t *testing.T) {
+	first := partialRecommendation()
+	first.PoolKey = analyzer.CostPoolKey{PoolName: "workers", InstanceType: "small"}
+	first.PoolID = analyzer.NodeOptimizationPoolID(first.PoolKey)
+	first.Blockers = []analyzer.NodeOptimizationRecommendationReason{{Code: "incomplete_scheduling_evidence", Message: "first pool evidence"}}
+	second := partialRecommendation()
+	second.PoolKey = analyzer.CostPoolKey{PoolName: "workers", InstanceType: "large"}
+	second.PoolID = analyzer.NodeOptimizationPoolID(second.PoolKey)
+	second.Blockers = []analyzer.NodeOptimizationRecommendationReason{{Code: "incomplete_scheduling_evidence", Message: "second pool evidence"}}
+	scan := scanWithRecommendations(first, second)
+
+	page := renderNodeOptimizationPage(scan, "prod-eastus", []string{"prod-eastus"})
+	for _, rec := range []analyzer.NodeOptimizationRecommendation{first, second} {
+		if !strings.Contains(page, "pool_id="+url.QueryEscape(rec.PoolID)) {
+			t.Errorf("page missing evidence link for pool ID %q", rec.PoolID)
+		}
+	}
+	evidence, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, "workers", second.PoolID)
+	if !found || !strings.Contains(evidence, "second pool evidence") || strings.Contains(evidence, "first pool evidence") {
+		t.Fatal("expected the pool ID to select the second pool's evidence")
+	}
+	if _, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, "workers", "unknown"); found {
+		t.Fatal("an unknown pool ID must not fall back to another pool's evidence")
 	}
 }

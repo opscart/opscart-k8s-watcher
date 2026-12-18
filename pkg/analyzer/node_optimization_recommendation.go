@@ -23,8 +23,10 @@ const (
 	// NodeOptimizationRecommendationPreCheckPassed means supported evidence and
 	// input checks passed, but a complete placement proof is not yet present.
 	NodeOptimizationRecommendationPreCheckPassed NodeOptimizationRecommendationStatus = "PRE_CHECK_PASSED"
-	// NodeOptimizationRecommendationSimulationPassed means scheduling feasibility
-	// was proved under the supported model. It does not authorize execution.
+	// NodeOptimizationRecommendationSimulationPassed means the modeled movable
+	// Pods fit on the retained nodes under the modeled constraints when all of
+	// them are redistributed together. It is not a drain plan and does not
+	// authorize execution.
 	NodeOptimizationRecommendationSimulationPassed NodeOptimizationRecommendationStatus = "SIMULATION_PASSED"
 	// NodeOptimizationRecommendationBlocked means sufficient supported evidence
 	// proved that a hard modeled constraint is not satisfied: an aggregate
@@ -37,8 +39,10 @@ const (
 	NodeOptimizationRecommendationPartial NodeOptimizationRecommendationStatus = "PARTIAL"
 )
 
-// NodeOptimizationVerifiedCheck is a stable identifier for a check the
-// snapshot builder actually evaluated for a scenario.
+// NodeOptimizationVerifiedCheck is a stable identifier for a modeled check.
+// A scenario lists the checks that apply to it; a recommendation's
+// VerifiedChecks lists only those that passed, and CheckResults gives every
+// applicable check its outcome.
 type NodeOptimizationVerifiedCheck string
 
 const (
@@ -54,6 +58,14 @@ const (
 	NodeOptimizationCheckRequiredPodAffinity     NodeOptimizationVerifiedCheck = "required_pod_affinity"
 	NodeOptimizationCheckRequiredPodAntiAffinity NodeOptimizationVerifiedCheck = "required_pod_anti_affinity"
 	NodeOptimizationCheckPersistentVolume        NodeOptimizationVerifiedCheck = "pvc_pv_storage_topology"
+	NodeOptimizationCheckAllocatablePodLimits    NodeOptimizationVerifiedCheck = "allocatable_pod_limits"
+	NodeOptimizationCheckNodeReadiness           NodeOptimizationVerifiedCheck = "node_readiness"
+	NodeOptimizationCheckStaticPods              NodeOptimizationVerifiedCheck = "static_pod_handling"
+	NodeOptimizationCheckUsableCapacity          NodeOptimizationVerifiedCheck = "usable_capacity"
+	// NodeOptimizationCheckSupportedSemantics records whether every
+	// scheduling rule the pool's Pods use is modeled. It appears only in
+	// CheckResults.
+	NodeOptimizationCheckSupportedSemantics NodeOptimizationVerifiedCheck = "supported_scheduling_semantics"
 )
 
 // NodeOptimizationRecommendationAssignment is auditable placement evidence for
@@ -74,6 +86,9 @@ type NodeOptimizationRecommendationReason struct {
 	Node      string
 	Message   string
 	RawReason string
+	// Shortfalls are the exact quantities behind a capacity blocker, when
+	// the simulation computed them. Other blockers have none.
+	Shortfalls []NodeOptimizationShortfall
 }
 
 // NodeOptimizationRecommendationEvidence summarizes either pool-scoped or
@@ -97,8 +112,9 @@ type NodeOptimizationRecommendationEvidence struct {
 
 // NodeOptimizationRecommendation is a read-only explanation of one evaluated
 // scenario, or an aggregate observation/partial result when no scenario exists.
-// SIMULATION_PASSED means scheduling feasibility was proved under the supported
-// model. It never means that immediate drain, eviction, or deletion is safe.
+// SIMULATION_PASSED means the modeled workloads fit under the modeled
+// constraints. It never means that immediate drain, eviction, or deletion is
+// safe.
 type NodeOptimizationRecommendation struct {
 	Status  NodeOptimizationRecommendationStatus
 	Summary string
@@ -135,6 +151,32 @@ type NodeOptimizationRecommendation struct {
 	// SnapshotEvidence is scan-wide health context. Only Evidence and genuinely
 	// unscoped corruption participate in this pool recommendation's status.
 	SnapshotEvidence NodeOptimizationRecommendationEvidence
+
+	// The fields below are the structured evidence contract. Classification
+	// and ProofKind are what a consumer renders; Status is kept for existing
+	// consumers. See node_optimization_outcome.go.
+	PoolID         string
+	Classification NodeOptimizationClassification
+	ProofKind      NodeOptimizationProofKind
+	ProofScope     NodeOptimizationProofScope
+	Model          NodeOptimizationSimulationModel
+	// CandidateOutcomes has one entry per pool node; EvaluatedCandidateCount
+	// of TotalCandidateCount were run before a fit, the end of the
+	// candidates, or budget exhaustion stopped the loop.
+	CandidateOutcomes       []NodeOptimizationCandidateOutcome
+	EvaluatedCandidateCount int
+	TotalCandidateCount     int
+	BudgetExhausted         bool
+	// PodSlotsRequested is the movable Pod count. PodSlotHeadroom is
+	// RetainedPodCapacity minus that count, nil when capacity was not
+	// computed.
+	PodSlotsRequested int64
+	PodSlotHeadroom   *int64
+	FixedOverhead     NodeOptimizationFixedOverhead
+	Disclosure        NodeOptimizationCandidateDisclosure
+	// CheckResults gives every applicable check its outcome. VerifiedChecks
+	// lists only the checks that passed.
+	CheckResults []NodeOptimizationCheckResult
 }
 
 var nodeOptimizationNotEvaluated = []string{
@@ -143,6 +185,7 @@ var nodeOptimizationNotEvaluated = []string{
 	"CSI volume attach or detach execution",
 	"drain or eviction execution",
 	"PodDisruptionBudget and disruption timing",
+	"runtime resource consumption (requests are modeled, not observed usage)",
 }
 
 // BuildNodeOptimizationRecommendations converts simulator output into a stable
@@ -188,35 +231,62 @@ func BuildNodeOptimizationRecommendations(
 			})
 		}
 		sortRecommendationReasons(blockers)
+		candidates := skippedPoolCandidateOutcomes(scoped.NodeNames)
 		recommendations = append(recommendations, NodeOptimizationRecommendation{
-			Status:           NodeOptimizationRecommendationPartial,
-			Summary:          "Scheduling feasibility could not be proved or rejected because required pool evidence or semantics were incomplete.",
-			PoolKey:          scoped.PoolKey,
-			Blockers:         blockers,
-			NotEvaluated:     nodeOptimizationNotEvaluatedList(),
-			Evidence:         evidence,
-			SnapshotEvidence: snapshotEvidence,
+			Status:              NodeOptimizationRecommendationPartial,
+			Summary:             "Scheduling feasibility could not be proved or rejected because required pool evidence or semantics were incomplete.",
+			PoolKey:             scoped.PoolKey,
+			Blockers:            blockers,
+			NotEvaluated:        nodeOptimizationNotEvaluatedList(),
+			Evidence:            evidence,
+			SnapshotEvidence:    snapshotEvidence,
+			PoolID:              NodeOptimizationPoolID(scoped.PoolKey),
+			Classification:      NodeOptimizationClassificationInsufficientEvidence,
+			CandidateOutcomes:   candidates,
+			TotalCandidateCount: len(candidates),
+			CheckResults:        nodeOptimizationCheckResults(nil, NodeOptimizationClassificationInsufficientEvidence, blockers),
 		})
 		evaluatedPools[scoped.PoolKey] = struct{}{}
 	}
 
+	for _, pool := range summary.SingleNodePools {
+		if _, evaluated := evaluatedPools[pool.PoolKey]; evaluated {
+			continue
+		}
+		evidence, found := poolEvidence[pool.PoolKey]
+		if !found {
+			evidence = completeNodeOptimizationPoolRecommendationEvidence()
+		}
+		recommendations = append(recommendations, singleNodePoolRecommendation(pool, evidence, snapshotEvidence))
+		evaluatedPools[pool.PoolKey] = struct{}{}
+	}
+
 	if len(recommendations) == 0 {
 		status := NodeOptimizationRecommendationObservation
+		classification := NodeOptimizationClassificationNoApplicableCandidate
 		summaryText := "No same-shape N-1 candidate was evaluated."
 		var blockers []NodeOptimizationRecommendationReason
 		if summary.UnscopedEvidenceIncomplete || !snapshotEvidence.Complete {
 			status = NodeOptimizationRecommendationPartial
+			classification = NodeOptimizationClassificationInsufficientEvidence
 			summaryText = "Scheduling feasibility could not be proved or rejected because required evidence or semantics were incomplete."
 			blockers = recommendationEvidenceReasons(snapshotEvidence.Warnings)
 		}
 		recommendations = append(recommendations, NodeOptimizationRecommendation{
 			Status:           status,
+			Classification:   classification,
 			Summary:          summaryText,
 			Blockers:         blockers,
 			NotEvaluated:     nodeOptimizationNotEvaluatedList(),
 			Evidence:         snapshotEvidence,
 			SnapshotEvidence: snapshotEvidence,
+			CheckResults:     nodeOptimizationCheckResults(nil, classification, blockers),
 		})
+	}
+
+	model := nodeOptimizationSimulationModel(summary.Snapshot)
+	for i := range recommendations {
+		recommendations[i].Model = model
 	}
 
 	sort.Slice(recommendations, func(i, j int) bool {
@@ -229,6 +299,21 @@ func BuildNodeOptimizationRecommendations(
 }
 
 func recommendationFromScenario(
+	scenario NodeOptimizationScenario,
+	podSources map[string]string,
+	podSourceCounts map[string]int,
+	evidence NodeOptimizationRecommendationEvidence,
+	snapshotEvidence NodeOptimizationRecommendationEvidence,
+	partialEvidence bool,
+) NodeOptimizationRecommendation {
+	recommendation := recommendationStatusFromScenario(scenario, podSources, podSourceCounts, evidence, snapshotEvidence, partialEvidence)
+	applyNodeOptimizationScenarioContract(&recommendation, scenario, partialEvidence)
+	return recommendation
+}
+
+// recommendationStatusFromScenario decides Status, Summary, blockers and the
+// verified capacity figures from one scenario.
+func recommendationStatusFromScenario(
 	scenario NodeOptimizationScenario,
 	podSources map[string]string,
 	podSourceCounts map[string]int,
@@ -312,7 +397,7 @@ func recommendationFromScenario(
 		}
 
 		recommendation.Status = NodeOptimizationRecommendationSimulationPassed
-		recommendation.Summary = "Scheduling feasibility proved under the supported model."
+		recommendation.Summary = "The modeled workloads fit on the retained nodes under the modeled constraints when all modeled movable Pods are redistributed together. This is not a drain plan."
 		recommendation.Assignments = assignments
 		recommendation.PodsAssigned = len(assignments)
 		// No usable capacity leaves the percentage undefined, not zero.
@@ -332,7 +417,7 @@ func recommendationFromScenario(
 	}
 
 	recommendation.Status = NodeOptimizationRecommendationBlocked
-	recommendation.Summary = "The candidate does not satisfy a supported hard constraint under the modeled checks."
+	recommendation.Summary = "Every removal candidate is proven not to fit under the modeled constraints."
 	return recommendation
 }
 
@@ -557,6 +642,7 @@ func nodeOptimizationScenarioVerifiedChecks(
 	schedulingEvidenceAvailable bool,
 	storageEvidenceAvailable bool,
 	daemonSetCount int,
+	hasStaticPods bool,
 ) []NodeOptimizationVerifiedCheck {
 	checks := []NodeOptimizationVerifiedCheck{
 		NodeOptimizationCheckCPUCapacity,
@@ -567,7 +653,16 @@ func nodeOptimizationScenarioVerifiedChecks(
 		checks = append(checks, NodeOptimizationCheckDaemonSetOverhead)
 	}
 	if schedulingEvidenceAvailable {
-		checks = append(checks, NodeOptimizationCheckTaintsTolerations, NodeOptimizationCheckCordonState)
+		checks = append(checks,
+			NodeOptimizationCheckTaintsTolerations,
+			NodeOptimizationCheckCordonState,
+			NodeOptimizationCheckAllocatablePodLimits,
+			NodeOptimizationCheckNodeReadiness,
+			NodeOptimizationCheckUsableCapacity,
+		)
+	}
+	if hasStaticPods {
+		checks = append(checks, NodeOptimizationCheckStaticPods)
 	}
 	for _, pod := range pods {
 		if len(pod.Spec.NodeSelector) > 0 {
@@ -607,11 +702,12 @@ func normalizeSimulationBlockers(
 	reasons := make([]NodeOptimizationRecommendationReason, 0, len(blockers))
 	for _, blocker := range blockers {
 		reasons = append(reasons, NodeOptimizationRecommendationReason{
-			Code:      recommendationReasonCode(blocker.Reason),
-			Pod:       blocker.Pod,
-			Node:      removedNode,
-			Message:   blocker.Message,
-			RawReason: blocker.Reason,
+			Code:       recommendationReasonCode(blocker.Reason),
+			Pod:        blocker.Pod,
+			Node:       removedNode,
+			Message:    blocker.Message,
+			RawReason:  blocker.Reason,
+			Shortfalls: append([]NodeOptimizationShortfall(nil), blocker.Shortfalls...),
 		})
 	}
 	sortRecommendationReasons(reasons)

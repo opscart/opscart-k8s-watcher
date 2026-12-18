@@ -172,7 +172,7 @@ func aggregateCapacityBlockers(
 	if !ok {
 		return nil, nil, "staying Pod demand exceeds the int64 representable range"
 	}
-	check := func(reason, resource string, total, staying, available int64, unit string) {
+	check := func(reason, resource, shortfallResource string, total, staying, available int64, unit string) {
 		if total <= available {
 			return
 		}
@@ -182,6 +182,9 @@ func aggregateCapacityBlockers(
 				"pod %s requests total %d%s but usable candidate capacity is %d%s on %d of %d retained nodes",
 				resource, total, unit, available, unit, capacity.usableNodes, len(capacity.bins),
 			),
+			Shortfalls: []NodeOptimizationShortfall{{
+				Resource: shortfallResource, Requested: total, Available: available, Staying: staying, Amount: total - available,
+			}},
 		}
 		if total-staying > available {
 			proven = append(proven, blocker)
@@ -193,9 +196,9 @@ func aggregateCapacityBlockers(
 		)
 		unproven = append(unproven, blocker)
 	}
-	check("aggregate_cpu_capacity", "CPU", result.TotalCPURequestMilli, stayingCPU, capacity.cpuMilli, "m")
-	check("aggregate_memory_capacity", "memory", result.TotalMemoryRequestBytes, stayingMem, capacity.memBytes, " bytes")
-	check("aggregate_pod_capacity", "count", int64(len(pods)), stayingPods, capacity.pods, " Pods")
+	check("aggregate_cpu_capacity", "CPU", "cpu_milli", result.TotalCPURequestMilli, stayingCPU, capacity.cpuMilli, "m")
+	check("aggregate_memory_capacity", "memory", "memory_bytes", result.TotalMemoryRequestBytes, stayingMem, capacity.memBytes, " bytes")
+	check("aggregate_pod_capacity", "count", "pods", int64(len(pods)), stayingPods, capacity.pods, " Pods")
 	return proven, unproven, ""
 }
 

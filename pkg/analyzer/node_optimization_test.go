@@ -651,8 +651,8 @@ func TestBuildNodeOptimizationRecommendationsSimulationPassed(t *testing.T) {
 	if recommendation.Status != NodeOptimizationRecommendationSimulationPassed {
 		t.Fatalf("status = %q, want %q; blockers=%#v", recommendation.Status, NodeOptimizationRecommendationSimulationPassed, recommendation.Blockers)
 	}
-	if recommendation.Summary != "Scheduling feasibility proved under the supported model." {
-		t.Fatalf("summary = %q, want exact read-only proof wording", recommendation.Summary)
+	if recommendation.Summary != "The modeled workloads fit on the retained nodes under the modeled constraints when all modeled movable Pods are redistributed together. This is not a drain plan." {
+		t.Fatalf("summary = %q, want exact full-repack wording", recommendation.Summary)
 	}
 	if recommendation.CurrentNodeCount != 3 || recommendation.CandidateNodeCount != 2 {
 		t.Fatalf("node counts = %d/%d, want 3/2", recommendation.CurrentNodeCount, recommendation.CandidateNodeCount)
@@ -693,11 +693,14 @@ func TestBuildNodeOptimizationRecommendationsSimulationPassed(t *testing.T) {
 		t.Fatalf("MemoryHeadroomPercent = %v, want 90.625", recommendation.MemoryHeadroomPercent)
 	}
 	wantChecks := []NodeOptimizationVerifiedCheck{
+		NodeOptimizationCheckAllocatablePodLimits,
 		NodeOptimizationCheckCordonState,
 		NodeOptimizationCheckCPUCapacity,
 		NodeOptimizationCheckMemoryCapacity,
+		NodeOptimizationCheckNodeReadiness,
 		NodeOptimizationCheckPodResourceRequests,
 		NodeOptimizationCheckTaintsTolerations,
+		NodeOptimizationCheckUsableCapacity,
 	}
 	if !reflect.DeepEqual(recommendation.VerifiedChecks, wantChecks) {
 		t.Fatalf("VerifiedChecks = %#v, want %#v", recommendation.VerifiedChecks, wantChecks)
@@ -708,6 +711,7 @@ func TestBuildNodeOptimizationRecommendationsSimulationPassed(t *testing.T) {
 		"CSI volume attach or detach execution",
 		"drain or eviction execution",
 		"PodDisruptionBudget and disruption timing",
+		"runtime resource consumption (requests are modeled, not observed usage)",
 	}
 	if !reflect.DeepEqual(recommendation.NotEvaluated, wantNotEvaluated) {
 		t.Fatalf("NotEvaluated = %#v, want %#v", recommendation.NotEvaluated, wantNotEvaluated)
@@ -743,7 +747,7 @@ func TestNodeOptimizationScenarioVerifiedChecksReflectEvaluatedConstraints(t *te
 		VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}},
 	}}
 
-	got := nodeOptimizationScenarioVerifiedChecks([]corev1.Pod{pod}, true, true, 1)
+	got := nodeOptimizationScenarioVerifiedChecks([]corev1.Pod{pod}, true, true, 1, true)
 	want := []NodeOptimizationVerifiedCheck{
 		NodeOptimizationCheckCordonState,
 		NodeOptimizationCheckCPUCapacity,
@@ -757,6 +761,10 @@ func TestNodeOptimizationScenarioVerifiedChecksReflectEvaluatedConstraints(t *te
 		NodeOptimizationCheckRequiredPodAffinity,
 		NodeOptimizationCheckRequiredPodAntiAffinity,
 		NodeOptimizationCheckTaintsTolerations,
+		NodeOptimizationCheckAllocatablePodLimits,
+		NodeOptimizationCheckNodeReadiness,
+		NodeOptimizationCheckUsableCapacity,
+		NodeOptimizationCheckStaticPods,
 	}
 	sort.Slice(want, func(i, j int) bool { return want[i] < want[j] })
 	if !reflect.DeepEqual(got, want) {

@@ -101,7 +101,7 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 		scan.cisResult = &result
 	}
 
-	recommendations, savings := buildNodeOptimization(resources, report)
+	recommendations, savings := buildNodeOptimization(resources, report, nodeOptimizationSnapshotMetadata(snapshot))
 	scan.nodeOptimization = recommendations
 	scan.nodeOptimizationSavings = savings
 

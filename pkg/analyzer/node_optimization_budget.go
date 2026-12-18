@@ -166,6 +166,10 @@ type nodeOptimizationPoolSimulation struct {
 	// NodeOptimizationInput.
 	fixedLoads       map[string]nodeOptimizationNodeLoad
 	unavailableNodes map[string]struct{}
+	// nodeStates and staticPods are disclosure evidence, keyed by node name;
+	// the simulation itself does not read them.
+	nodeStates map[string]nodeOptimizationNodeState
+	staticPods map[string][]string
 }
 
 type nodeOptimizationPoolOutcome struct {
@@ -173,6 +177,7 @@ type nodeOptimizationPoolOutcome struct {
 	candidateNodeNames []string
 	result             NodeOptimizationResult
 	work               NodeOptimizationSimulationWork
+	attempts           []nodeOptimizationCandidateAttempt
 }
 
 // simulateNodeOptimizationPools runs every pool against one shared budget and
@@ -206,13 +211,7 @@ func simulateNodeOptimizationPools(
 			budget:    budget,
 			allowance: budget.remaining() / int64(len(order)-position),
 		}
-		removed, candidates, result, work := simulateNMinusOneNodeRemoval(pool, meter)
-		outcomes[poolIndex] = nodeOptimizationPoolOutcome{
-			removedNodeName:    removed,
-			candidateNodeNames: candidates,
-			result:             result,
-			work:               work,
-		}
+		outcomes[poolIndex] = simulateNMinusOneNodeRemoval(pool, meter)
 	}
 	return outcomes
 }

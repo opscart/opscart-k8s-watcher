@@ -57,7 +57,8 @@ func (srv *server) handleNodeOptimizationEvidencePage(w http.ResponseWriter, r *
 	scan := state.scan
 	state.mu.RUnlock()
 
-	body, found := renderNodeOptimizationEvidencePage(scan, ctx, srv.clusterList, r.URL.Query().Get("pool"))
+	query := r.URL.Query()
+	body, found := renderNodeOptimizationEvidencePage(scan, ctx, srv.clusterList, query.Get("pool"), query.Get("pool_id"))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if !found {
 		w.WriteHeader(http.StatusNotFound)
@@ -206,6 +207,10 @@ func renderNodeOptimizationPage(scan *clusterScan, activeCtx string, clusterList
 		}
 		view := buildNodeOptimizationPoolView(i, rec, projection)
 		query := url.Values{"pool": {view.PoolName}}
+		// pool_id keeps pools that share a display name distinguishable.
+		if rec.PoolID != "" {
+			query.Set("pool_id", rec.PoolID)
+		}
 		if activeCtx != "" {
 			query.Set("cluster", activeCtx)
 		}
@@ -271,6 +276,7 @@ func renderNodeOptimizationEvidencePage(
 	activeCtx string,
 	clusterList []string,
 	requestedPool string,
+	requestedPoolID string,
 ) (string, bool) {
 	clusterName := displayName(activeCtx)
 	if scan != nil && scan.report != nil {
@@ -296,8 +302,15 @@ func renderNodeOptimizationEvidencePage(
 	var recommendation *analyzer.NodeOptimizationRecommendation
 	if scan != nil {
 		for i := range scan.nodeOptimization {
-			if nodeOptimizationPoolDisplayName(scan.nodeOptimization[i].PoolKey) == requestedPool {
-				recommendation = &scan.nodeOptimization[i]
+			rec := &scan.nodeOptimization[i]
+			// A stable pool ID wins; the display name is the fallback for
+			// links that carry none.
+			matched := nodeOptimizationPoolDisplayName(rec.PoolKey) == requestedPool
+			if requestedPoolID != "" {
+				matched = rec.PoolID == requestedPoolID
+			}
+			if matched {
+				recommendation = rec
 				break
 			}
 		}
@@ -735,6 +748,10 @@ var nodeOptimizationCheckLabels = map[analyzer.NodeOptimizationVerifiedCheck]str
 	analyzer.NodeOptimizationCheckRequiredPodAffinity:     "Required Pod affinity",
 	analyzer.NodeOptimizationCheckRequiredPodAntiAffinity: "Required Pod anti-affinity",
 	analyzer.NodeOptimizationCheckPersistentVolume:        "PVC/PV storage topology",
+	analyzer.NodeOptimizationCheckAllocatablePodLimits:    "Allocatable Pod limits",
+	analyzer.NodeOptimizationCheckNodeReadiness:           "Node readiness",
+	analyzer.NodeOptimizationCheckStaticPods:              "Static Pod handling",
+	analyzer.NodeOptimizationCheckUsableCapacity:          "Usable capacity",
 }
 
 func nodeOptimizationCheckLabel(check analyzer.NodeOptimizationVerifiedCheck) string {
