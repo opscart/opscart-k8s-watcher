@@ -1,0 +1,164 @@
+package main
+
+import (
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
+)
+
+func capacityFixture(class analyzer.NodeOptimizationClassification, pool string) analyzer.NodeOptimizationRecommendation {
+	key := analyzer.CostPoolKey{PoolName: pool}
+	return analyzer.NodeOptimizationRecommendation{PoolKey: key, PoolID: analyzer.NodeOptimizationPoolID(key), Classification: class,
+		CurrentNodeCount: 3, TotalCandidateCount: 3, EvaluatedCandidateCount: 2, CandidateRemovedNode: "node-a", PodsAssigned: 2,
+		Model: analyzer.NodeOptimizationSimulationModel{Algorithm: analyzer.NodeOptimizationAlgorithm, AlgorithmVersion: analyzer.NodeOptimizationAlgorithmVersion,
+			Snapshot: analyzer.NodeOptimizationSnapshotMetadata{ClusterID: "one", Generation: 42, PublishedAt: time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)}},
+		CandidateOutcomes: []analyzer.NodeOptimizationCandidateOutcome{{Node: "node-a", Evaluated: true, Classification: class}, {Node: "node-b", Evaluated: true, Classification: class}, {Node: "node-c", Classification: analyzer.NodeOptimizationClassificationNotEvaluated, NotEvaluatedReason: analyzer.NodeOptimizationNotEvaluatedFeasibleFound}},
+	}
+}
+func TestCapacitySimulationClassifications(t *testing.T) {
+	cases := []struct {
+		class analyzer.NodeOptimizationClassification
+		label string
+	}{{"feasible", "Feasible"}, {"blocked", "Blocked"}, {"inconclusive", "Inconclusive"}, {"insufficient_evidence", "Insufficient evidence"}, {"no_applicable_candidate", "No candidate"}}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			rec := capacityFixture(tc.class, "workers")
+			if got := buildCapacityPool(rec, "one"); got.Label != tc.label || got.Tried != "2 of 3" {
+				t.Fatalf("unexpected view: %+v", got)
+			}
+		})
+	}
+}
+func TestCapacitySimulationShortfallsAndHeadroom(t *testing.T) {
+	rec := capacityFixture(analyzer.NodeOptimizationClassificationBlocked, "workers")
+	rec.ProofScope = analyzer.NodeOptimizationProofScopeAllCandidates
+	rec.Blockers = []analyzer.NodeOptimizationRecommendationReason{{Code: "aggregate", Shortfalls: []analyzer.NodeOptimizationShortfall{{Resource: "cpu_milli", Requested: 9000, Available: 8000, Amount: 1000}, {Resource: "memory_bytes", Requested: 12 << 30, Available: 10 << 30, Amount: 2 << 30}, {Resource: "pods", Requested: 83, Available: 80, Amount: 3}}}}
+	p := buildCapacityPool(rec, "one")
+	if len(p.Reasons[0].Shortfalls) != 3 || p.Reasons[0].Shortfalls[2].Amount != "3" || !strings.Contains(p.ProofScope, "every candidate") {
+		t.Fatalf("shortfall or scope missing: %+v", p)
+	}
+	h := capacityHeadroomView("CPU", 1000, 4000, "cpu_milli")
+	if h.Percent != "25" || !h.HasPercent || capacityHeadroomView("CPU", 0, 0, "cpu_milli").HasPercent {
+		t.Fatal("incorrect headroom denominator")
+	}
+}
+func TestCapacitySimulationPageEscapesAndScopes(t *testing.T) {
+	srv, _ := reviewServer(t, "one", "two")
+	rec := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, `<script>alert(1)</script>`)
+	rec.Assignments = []analyzer.NodeOptimizationRecommendationAssignment{{Namespace: "ns", PodName: "<img src=x>", SourceNode: "a", DestinationNode: "b"}}
+	scan := scanWithRecommendations(rec)
+	state := srv.getState("one")
+	state.mu.Lock()
+	state.scan = scan
+	state.mu.Unlock()
+	req := httptest.NewRequest("GET", "/infrastructure?tab=capacity&cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil)
+	out := httptest.NewRecorder()
+	srv.serveCapacitySimulation(out, req, "one", scan, false)
+	body := out.Body.String()
+	for _, s := range []string{"Pool consolidation", "Capacity simulation", "Generation: 42", "View all placements", "&lt;script&gt;"} {
+		if !strings.Contains(body, s) {
+			t.Errorf("missing %q", s)
+		}
+	}
+	if strings.Contains(body, "<script>alert(1)</script>") {
+		t.Fatal("unescaped pool name")
+	}
+	rec.Model.Snapshot.ClusterID = "two"
+	scan.nodeOptimization = []analyzer.NodeOptimizationRecommendation{rec}
+	out = httptest.NewRecorder()
+	srv.serveCapacitySimulation(out, req, "one", scan, false)
+	if strings.Contains(out.Body.String(), "View all placements") {
+		t.Fatal("cross-cluster result rendered")
+	}
+}
+func TestCapacityCandidateReasonsAndChecks(t *testing.T) {
+	if got := capacityCandidateReason(analyzer.NodeOptimizationCandidateOutcome{NotEvaluatedReason: analyzer.NodeOptimizationNotEvaluatedFeasibleFound}); got != "Stopped after first feasible candidate" {
+		t.Fatal(got)
+	}
+	if l, _ := capacityCheckOutcome(analyzer.NodeOptimizationCheckNotEvaluated); l != "Not evaluated" {
+		t.Fatal(l)
+	}
+}
+
+func TestCapacitySimulationWarningsAndCandidateIdentity(t *testing.T) {
+	a := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, "shared")
+	b := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, "shared")
+	b.PoolKey.Region = "other"
+	b.PoolID = analyzer.NodeOptimizationPoolID(b.PoolKey)
+	if buildCapacityPool(a, "one").ID == buildCapacityPool(b, "one").ID {
+		t.Fatal("duplicate display names share an expansion ID")
+	}
+	a.Disclosure.CandidateUnavailable = true
+	a.Disclosure.StaticPods = []string{"system/static"}
+	a.Disclosure.UnavailableRetainedNodes = []string{"retained-a"}
+	p := buildCapacityPool(a, "one")
+	if len(p.Warnings) != 3 || !strings.Contains(p.Warnings[0], "healthy node") || !strings.Contains(p.Warnings[1], "static Pods") {
+		t.Fatalf("missing prominent warnings: %+v", p.Warnings)
+	}
+}
+func TestCapacitySimulationBudgetAndChecks(t *testing.T) {
+	rec := capacityFixture(analyzer.NodeOptimizationClassificationInconclusive, "batch")
+	rec.BudgetExhausted = true
+	rec.CandidateOutcomes[2].NotEvaluatedReason = analyzer.NodeOptimizationNotEvaluatedBudgetExhausted
+	rec.CheckResults = []analyzer.NodeOptimizationCheckResult{{Check: analyzer.NodeOptimizationCheckCPUCapacity, Outcome: analyzer.NodeOptimizationCheckPassed}, {Check: analyzer.NodeOptimizationCheckTopologySpread, Outcome: analyzer.NodeOptimizationCheckNotEvaluated}, {Check: analyzer.NodeOptimizationCheckNodeSelector, Outcome: analyzer.NodeOptimizationCheckUnsupported}}
+	p := buildCapacityPool(rec, "one")
+	if p.Finding != "Simulation work budget reached" || p.Candidates[2].Explanation != "Simulation work budget reached" {
+		t.Fatalf("budget evidence missing: %+v", p)
+	}
+	if p.Checks[0].Icon != "✓" || p.Checks[1].Icon == "✓" || p.Checks[2].Icon == "✓" {
+		t.Fatalf("misleading check icons: %+v", p.Checks)
+	}
+	rec.Classification = analyzer.NodeOptimizationClassificationNoApplicableCandidate
+	rec.CurrentNodeCount = 1
+	if got := buildCapacityPool(rec, "one").Scenario; got != "1 node" {
+		t.Fatal(got)
+	}
+}
+func TestCapacityPlacementFragmentEscapesAndFilters(t *testing.T) {
+	srv, _ := reviewServer(t, "one")
+	rec := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, "apps")
+	rec.Assignments = []analyzer.NodeOptimizationRecommendationAssignment{{Namespace: "<script>", PodName: "pod", SourceNode: "a", DestinationNode: "b"}, {Namespace: "ns", PodName: "same", SourceNode: "b", DestinationNode: "b"}}
+	state := srv.getState("one")
+	state.mu.Lock()
+	state.scan = scanWithRecommendations(rec)
+	state.mu.Unlock()
+	req := httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil)
+	out := httptest.NewRecorder()
+	srv.handleCapacityPlacements(out, req)
+	body := out.Body.String()
+	if out.Code != 200 || !strings.Contains(body, `data-moved="true"`) || !strings.Contains(body, `data-moved="false"`) || !strings.Contains(body, "&lt;script&gt;") || strings.Contains(body, "<script>") {
+		t.Fatalf("bad placement fragment: %d %s", out.Code, body)
+	}
+	req = httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&pool_id=other", nil)
+	out = httptest.NewRecorder()
+	srv.handleCapacityPlacements(out, req)
+	if out.Code != 404 {
+		t.Fatalf("cross-pool lookup: %d", out.Code)
+	}
+}
+
+func TestCapacityCandidateFragmentScopesAndEscapes(t *testing.T) {
+	srv, _ := reviewServer(t, "one")
+	rec := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, "apps")
+	rec.CandidateOutcomes[0].Node = "<img src=x>"
+	state := srv.getState("one")
+	state.mu.Lock()
+	state.scan = scanWithRecommendations(rec)
+	state.mu.Unlock()
+	req := httptest.NewRequest("GET", "/infrastructure/capacity-candidates?cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil)
+	out := httptest.NewRecorder()
+	srv.handleCapacityCandidates(out, req)
+	if out.Code != 200 || !strings.Contains(out.Body.String(), "Stopped after first feasible candidate") || !strings.Contains(out.Body.String(), "&lt;img src=x&gt;") || strings.Contains(out.Body.String(), "<img src=x>") {
+		t.Fatalf("candidate fragment invalid: %d %s", out.Code, out.Body.String())
+	}
+	req = httptest.NewRequest("GET", "/infrastructure/capacity-candidates?cluster=one&pool_id=other", nil)
+	out = httptest.NewRecorder()
+	srv.handleCapacityCandidates(out, req)
+	if out.Code != 404 {
+		t.Fatalf("wrong pool accepted: %d", out.Code)
+	}
+}

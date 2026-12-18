@@ -55,6 +55,7 @@
     <div class="nd-tabs" role="group" aria-label="Node views">
       <a href="{{.NodesHref}}"{{if eq .Q.Tab "nodes"}} aria-current="page"{{end}}>Nodes <span>{{.Total}}</span></a>
       <a href="{{.PoolsHref}}"{{if eq .Q.Tab "pools"}} aria-current="page"{{end}}>Node pools <span>{{.PoolCnt}}</span></a>
+      <a href="{{.Q.CapacityHref}}">Capacity simulation</a>
     </div>
     <form class="nd-filters" method="get" action="/infrastructure" role="search">
       {{if .Q.AllScope}}<input type="hidden" name="scope" value="all">{{else if .Q.Cluster}}<input type="hidden" name="cluster" value="{{.Q.Cluster}}">{{end}}

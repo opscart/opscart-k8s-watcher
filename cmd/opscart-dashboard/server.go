@@ -340,6 +340,8 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/api/investigation/ai/refine", srv.handleAIRefine)
 	mux.HandleFunc("/warroom", srv.handleWarRoomPage)
 	mux.HandleFunc("/infrastructure", srv.handleInfrastructurePage)
+	mux.HandleFunc("/infrastructure/capacity-placements", srv.handleCapacityPlacements)
+	mux.HandleFunc("/infrastructure/capacity-candidates", srv.handleCapacityCandidates)
 	mux.HandleFunc("/infrastructure/node-pods", srv.handleNodePods)
 	mux.HandleFunc("/infrastructure/node-incidents", srv.handleNodeIncidents)
 	mux.HandleFunc("/namespaces", srv.handleNamespacesPage)

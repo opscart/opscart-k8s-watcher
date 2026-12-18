@@ -25,25 +25,9 @@ import (
 // exact counts are never altered.
 
 func (srv *server) handleNodeOptimizationPage(w http.ResponseWriter, r *http.Request) {
-	ctx := srv.activeCtx(r)
-	state := srv.getState(ctx)
-
-	state.mu.RLock()
-	scan := state.scan
-	state.mu.RUnlock()
-
-	if scan == nil {
-		if err := state.refresh(srv.clusterList); err != nil {
-			srv.writeUnavailable(w, r, ctx)
-			return
-		}
-		state.mu.RLock()
-		scan = state.scan
-		state.mu.RUnlock()
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, renderNodeOptimizationPage(scan, ctx, srv.clusterList))
+	q := r.URL.Query()
+	q.Set("tab", nodesTabCapacity)
+	http.Redirect(w, r, "/infrastructure?"+q.Encode(), http.StatusFound)
 }
 
 // handleNodeOptimizationEvidencePage renders a forensic drill-down from the

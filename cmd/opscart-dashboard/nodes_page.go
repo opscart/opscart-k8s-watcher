@@ -67,10 +67,22 @@ func (srv *server) handleInfrastructurePage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if allScope {
+		if values.Get("tab") == nodesTabCapacity {
+			srv.serveCapacitySimulation(w, r, "", nil, true)
+			return
+		}
 		srv.serveNodesAll(w, parseNodesQuery(values, true, ""))
 		return
 	}
 	ctx := srv.activeCtx(r)
+	if values.Get("tab") == nodesTabCapacity {
+		state := srv.getState(ctx)
+		state.mu.RLock()
+		scan := state.scan
+		state.mu.RUnlock()
+		srv.serveCapacitySimulation(w, r, ctx, scan, false)
+		return
+	}
 	state := srv.getState(ctx)
 	state.mu.RLock()
 	scan, at := state.scan, state.observation.CompletedAt

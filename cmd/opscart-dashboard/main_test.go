@@ -1361,7 +1361,7 @@ func TestSidebarTemplate_NewTaxonomyAndClusterPropagation(t *testing.T) {
 
 	labels := []string{
 		"Operations", "Overview", "War Room", "Incidents", "Nodes", "Namespaces",
-		"Efficiency", "Node Optimization", "Resource Efficiency",
+		"Efficiency", "Resource Efficiency",
 		"Risk", "Security", "System", "Diagnostics", "Settings",
 	}
 	last := -1
@@ -1378,7 +1378,7 @@ func TestSidebarTemplate_NewTaxonomyAndClusterPropagation(t *testing.T) {
 
 	for _, href := range []string{
 		data.DashHref, data.WrHref, data.IncidentsHref, data.InfraHref, data.NsHref,
-		data.OptHref, data.WasteHref, data.SecurityHref,
+		data.WasteHref, data.SecurityHref,
 		data.DiagnosticsHref, data.SettingsHref,
 	} {
 		if !strings.Contains(out, `href="`+href+`"`) {

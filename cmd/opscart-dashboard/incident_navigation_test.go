@@ -47,7 +47,7 @@ func TestIncidentNavigationLinksResolve(t *testing.T) {
 			ctx := displayName(clusters[0])
 			pages := []string{"/", "/?cluster=" + ctx, "/warroom?cluster=" + ctx,
 				"/infrastructure?cluster=" + ctx, "/namespaces?cluster=" + ctx,
-				"/security?cluster=" + ctx, "/node-optimization?cluster=" + ctx,
+				"/security?cluster=" + ctx, "/infrastructure?tab=capacity&cluster=" + ctx,
 				"/settings?cluster=" + ctx, "/incidents?cluster=" + ctx}
 			if len(clusters) > 1 {
 				pages = append(pages, "/fleet", "/infrastructure?scope=all",

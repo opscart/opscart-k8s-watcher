@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	nodesPageSize = 25
-	nodesTabNodes = "nodes"
-	nodesTabPools = "pools"
+	nodesPageSize    = 25
+	nodesTabNodes    = "nodes"
+	nodesTabPools    = "pools"
+	nodesTabCapacity = "capacity"
 )
 
 var (
@@ -42,6 +43,8 @@ func parseNodesQuery(v url.Values, allScope bool, cluster string) nodesQuery {
 	q := nodesQuery{AllScope: allScope, Cluster: cluster, Tab: nodesTabNodes, Page: 1, Dir: "asc"}
 	if v.Get("tab") == nodesTabPools {
 		q.Tab = nodesTabPools
+	} else if v.Get("tab") == nodesTabCapacity {
+		q.Tab = nodesTabCapacity
 	}
 	q.Search = strings.TrimSpace(v.Get("q"))
 	q.Pool = v.Get("pool")
@@ -116,6 +119,10 @@ func (q nodesQuery) Href() string {
 		return "/infrastructure?" + enc
 	}
 	return "/infrastructure"
+}
+
+func (q nodesQuery) CapacityHref() string {
+	return nodesQuery{AllScope: q.AllScope, Cluster: q.Cluster, Tab: nodesTabCapacity}.Href()
 }
 
 // SortHref toggles direction on the active column and otherwise sorts the

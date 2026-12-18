@@ -376,11 +376,11 @@ func TestNodeOptimizationPage_MultiplePoolsIndependent(t *testing.T) {
 	}
 }
 
-// 11. Cluster query propagation on Node Optimization links.
+// 11. The standalone sidebar entry is removed; the evidence link remains scoped.
 func TestNodeOptimizationPage_ClusterQueryPropagation(t *testing.T) {
 	out := renderNodeOptimizationPage(scanWithRecommendations(simulationPassedRecommendation()), "prod-eastus", []string{"prod-eastus"})
-	if !strings.Contains(out, `href="/node-optimization?cluster=prod-eastus"`) {
-		t.Error("expected the Node Optimization sidebar link to propagate the active cluster")
+	if !strings.Contains(out, `cluster=prod-eastus`) || strings.Contains(out, `> Node Optimization</a>`) {
+		t.Error("expected scoped evidence without the retired sidebar entry")
 	}
 }
 
