@@ -59,7 +59,9 @@ func liveNodeFixture(name string, cpuCores, memGB int64, labels map[string]strin
 			Allocatable: corev1.ResourceList{
 				corev1.ResourceCPU:    *resource.NewQuantity(cpuCores, resource.DecimalSI),
 				corev1.ResourceMemory: *resource.NewQuantity(memGB*1024*1024*1024, resource.BinarySI),
+				corev1.ResourcePods:   *resource.NewQuantity(110, resource.DecimalSI),
 			},
+			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
 		},
 	}
 }
