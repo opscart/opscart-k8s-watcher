@@ -246,7 +246,10 @@ func configuredProbe(pod *corev1.Pod, focus, kind string) (probeView, string) {
 		"Startup": spec.StartupProbe}[kind]
 	threshold := ""
 	if probe != nil && probe.FailureThreshold > 0 {
-		threshold = fmt.Sprintf("%d consecutive failures", probe.FailureThreshold)
+		threshold = fmt.Sprintf("%d consecutive failure", probe.FailureThreshold)
+		if probe.FailureThreshold != 1 {
+			threshold += "s"
+		}
 	}
 	return describeProbe(kind, probe), threshold
 }

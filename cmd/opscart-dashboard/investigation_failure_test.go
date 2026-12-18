@@ -104,6 +104,18 @@ func TestProbeFailureEvidence(t *testing.T) {
 		}
 	})
 
+	t.Run("failure threshold agrees in number", func(t *testing.T) {
+		for threshold, want := range map[int32]string{1: "1 consecutive failure", 2: "2 consecutive failures", 10: "10 consecutive failures", 0: ""} {
+			p := livenessPod()
+			p.Spec.Containers[0].LivenessProbe.FailureThreshold = threshold
+			events := []corev1.Event{kubeletPodEvent(p, "e1", "Unhealthy", "spec.containers{app}", liveness404, recent)}
+			ev := buildFailureEvidence(store.IssueProbeFailure, p, "app", events, true, evidenceNow)
+			if got := rowValue(ev.Rows, "Failure threshold"); got != want {
+				t.Errorf("threshold %d = %q, want %q", threshold, got, want)
+			}
+		}
+	})
+
 	t.Run("historical failure before the latest run keeps its time and is not headlined", func(t *testing.T) {
 		old := evidenceNow.Add(-3 * 24 * time.Hour)
 		events := []corev1.Event{kubeletPodEvent(pod, "e1", "Unhealthy", "spec.containers{app}", liveness404, old)}
@@ -261,7 +273,7 @@ func renderProbePage(t *testing.T, severity string, active bool) string {
 
 func TestInvestigationFailureSummaryPage(t *testing.T) {
 	body := renderProbePage(t, "high", true)
-	top := body[strings.Index(body, `class="inv-grid inv-top"`):strings.Index(body, `id="container-logs"`)]
+	top := body[strings.Index(body, `class="inv-top inv-stack"`):strings.Index(body, `id="container-logs"`)]
 
 	for _, want := range []string{
 		`<h2 id="inv-failure-title">Liveness probe returned HTTP 404</h2>`,

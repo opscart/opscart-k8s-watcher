@@ -26,6 +26,7 @@ const pods = {
   fraud: 'fraud-detection-6b7c8d9f5-vtrg5', deleted: 'billing-6f7d8c9b5-zz9qq',
   gateway: 'payments-gateway-7d9f8c6b4-m3n8p',
 };
+const incomplete = '/investigate?cluster=east&ns=reports&pod=report-builder-6c8d7f9b5-p7r2k&type=crash_loop';
 const inv = (pod, type, cluster = 'east') => `/investigate?cluster=${cluster}&ns=${NS}&pod=${pod}&type=${type}`;
 const checkout = inv(pods.checkout, 'crash_loop');
 
@@ -98,6 +99,22 @@ try {
       clip: { x: 0, y: full ? 0 : m.cssLayoutViewport.pageY, width, height, scale: 1 } });
     writeFileSync(join(shots, name + '.png'), Buffer.from(r.data, 'base64'));
   };
+  // The workload summary: the failure and the current observation, each full
+  // width at its natural height, the observation's labelled values in columns.
+  const summaryLayout = `(() => {
+    const top = document.querySelector('.inv-stack'), f = document.querySelector('.inv-failure'), o = document.querySelector('.inv-observe');
+    if (!top || !f || !o) return null;
+    const slack = p => { const kids = [...p.children].filter(c => c.getClientRects().length), last = kids.at(-1);
+      return Math.round(p.getBoundingClientRect().bottom - parseFloat(getComputedStyle(p).paddingBottom) - last.getBoundingClientRect().bottom - parseFloat(getComputedStyle(last).marginBottom)); };
+    const t = top.getBoundingClientRect(), fr = f.getBoundingClientRect(), or = o.getBoundingClientRect();
+    const cells = [...o.querySelectorAll('.inv-rows > .inv-row')].map(r => r.getBoundingClientRect());
+    return { full: Math.abs(fr.width - t.width) <= 1 && Math.abs(or.width - t.width) <= 1, stacked: or.top >= fr.bottom,
+      slack: [slack(f), slack(o)], cols: new Set(cells.map(c => Math.round(c.left))).size, cells: cells.length,
+      tallest: Math.round(Math.max(...cells.map(c => c.height))),
+      fixed: [f, o].some(p => p.style.height || !['auto', '0px'].includes(getComputedStyle(p).minHeight)) };
+  })()`;
+  // Natural height: no more than a few pixels between a panel's content and its edge.
+  const natural = l => l && l.full && l.stacked && !l.fixed && l.slack.every(g => g >= -1 && g <= 4) && l.tallest <= 90;
   const rows = `Object.fromEntries([...document.querySelectorAll('.inv-row')].map(r =>
     [r.children[0].textContent.trim(), r.children[1].textContent.trim()]))`;
   const logRequests = () => requests.filter(p => p === '/api/investigation/logs').length;
@@ -146,6 +163,20 @@ try {
     s.headline === 'Kubernetes is delaying the next restart' && /previous run ended with Error · exit code 1/.test(s.facts) &&
     !/because|caused|root cause|payments\.base-url/i.test(s.facts), s.facts);
   check('no log request on page load', logRequests() === 0, String(logRequests()));
+  s = await js(`const c = document.querySelectorAll('.inv-check'), check = c[0], top = document.querySelector('.inv-top');
+    const logs = document.querySelector('.inv-logs'), r = check.getBoundingClientRect(), t = top.getBoundingClientRect();
+    const [g, m] = [check.querySelector('.inv-check-guide'), check.querySelector('.inv-check-cmd')].map(e => e?.getBoundingClientRect());
+    return { count: c.length, full: Math.abs(r.width - t.width) <= 1, below: r.top >= t.bottom,
+      beforeLogs: !!(check.compareDocumentPosition(logs) & Node.DOCUMENT_POSITION_FOLLOWING),
+      title: check.querySelector('h2').textContent, guide: g && g.width > 0, cols: g && m && Math.abs(g.top - m.top) < 40 && m.left > g.right,
+      jump: check.querySelector('[data-log-jump]')?.textContent.trim(), cmd: check.querySelector('.inv-copy')?.dataset.copy,
+      inCards: top.querySelectorAll('[data-log-jump]').length + [...top.querySelectorAll('h2,h3')].filter(h => /Recommended check/.test(h.textContent)).length };`);
+  check('recommended check is one full-width section below both cards, above logs', s.count === 1 && s.full && s.below && s.beforeLogs &&
+    s.title === 'Recommended check' && s.inCards === 0, JSON.stringify(s));
+  check('recommended check puts guidance and its command in two desktop columns', s.cols &&
+    s.cmd === `kubectl logs ${pods.checkout} -n payments --previous` && /previous/i.test(s.jump || ''), JSON.stringify(s));
+  s = await js(`return [...document.querySelectorAll('.inv-top .inv-copy, .inv-check .inv-copy')].map(b => b.dataset.copy);`);
+  check('each command appears once across the summary and recommended check', new Set(s).size === s.length && s.length >= 2, JSON.stringify(s));
 
   // ── Previous logs, safe rendering, search, wrap, expand ──
   requests.length = 0;
@@ -153,10 +184,10 @@ try {
     container: document.getElementById('inv-log-container').value };`);
   check('selected container defaults to the previous run when it restarted',
     s.source === 'previous' && s.container === 'app', JSON.stringify(s));
-  await js(`document.querySelector('[data-log-jump]').click();`);
+  await js(`document.querySelector('.inv-check [data-log-jump]').click();`);
   await until(`document.getElementById('inv-log-status').dataset.state === 'loaded'`);
   s = await js(`return ${viewer};`);
-  check('summary link loads the previous run', s.lines.length === 8 && /BeanCreationException/.test(s.lines.join('\n')),
+  check('recommended check link loads the previous run', s.lines.length === 8 && /BeanCreationException/.test(s.lines.join('\n')),
     JSON.stringify(s).slice(0, 300));
   check('actual loaded line count is shown', s.count === '8 lines loaded from the previous run of app.', s.count);
   check('load button becomes Refresh logs', s.load === 'Refresh logs', s.load);
@@ -236,7 +267,7 @@ try {
     const sel = getSelection().toString();
     return { label: b.textContent, bad: b.classList.contains('bad'), selected: sel.includes('Application run failed') };`);
   check('blocked copy explains and selects the lines', s.bad && /Copy blocked/.test(s.label) && s.selected, JSON.stringify(s));
-  s = await js(`const b = document.querySelector('.inv-cmd .inv-copy'); let written = null;
+  s = await js(`const b = document.querySelector('.inv-check .inv-copy'); let written = null;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { written = t; return Promise.resolve(); } } });
     b.click(); await new Promise(r => setTimeout(r, 50));
     return { written, label: b.textContent, aria: b.getAttribute('aria-label') };`);
@@ -339,6 +370,7 @@ try {
     s.rows['Container ready'] === 'No' && s.pill === 'Not ready' && s.head === 'Readiness probe returned HTTP 503' &&
     s.rows['Probe type'] === 'Readiness' && s.rows['Configured endpoint'] === 'HTTP GET /ready on port 8080' &&
     /^\S+ \S+ UTC · \d+ seconds ago$/.test(s.rows['Last observed failure']) && s.rows['Occurrences'] === '41', JSON.stringify(s));
+  check('a threshold of one reads 1 consecutive failure', s.rows['Failure threshold'] === '1 consecutive failure', s.rows['Failure threshold']);
   check('probe event and configuration are shown', /Readiness probe failed: HTTP probe failed with statuscode: 503/.test(s.event) &&
     s.rows['Readiness probe'].startsWith('HTTP GET /ready on port 8080') && s.rows['Startup probe'].startsWith('Exec command (not shown)') &&
     !/synthetic/.test(s.rows['Startup probe']), JSON.stringify(s.rows));
@@ -379,16 +411,16 @@ try {
 
   // ── Liveness probe HTTP 404 (the reviewed example) ──
   await open(inv(pods.gateway, 'probe_failure'));
-  s = await js(`const top = document.querySelector('.inv-top');
+  s = await js(`const top = document.querySelector('.inv-top'), sums = document.querySelectorAll('.inv-top .inv-copy, .inv-check .inv-copy');
     const f = document.querySelector('.inv-failure').getBoundingClientRect(), o = document.querySelector('.inv-observe').getBoundingClientRect();
     return { rows: ${rows}, head: document.getElementById('inv-failure-title').textContent,
       facts: [...document.querySelectorAll('.inv-facts li')].map(l => l.textContent),
       notes: [...document.querySelectorAll('.inv-note')].map(n => n.textContent).join(' '),
       sev: document.querySelector('.inv-sev').textContent.trim(),
-      describe: [...top.querySelectorAll('.inv-copy')].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
+      describe: [...sums].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
       option: document.querySelector('#inv-log-container option').textContent.trim(),
       tag: document.querySelector('.inv-logs .inv-tag').textContent, event: [...document.querySelectorAll('.inv-event')].find(e => /Unhealthy/.test(e.textContent))?.querySelector('.inv-muted').textContent,
-      top: [f.top, o.top], bottom: [f.bottom, o.bottom] };`);
+      layout: ${summaryLayout} };`);
   check('liveness 404 headline with probe evidence', s.head === 'Liveness probe returned HTTP 404' &&
     s.rows['Probe type'] === 'Liveness' && s.rows['Configured endpoint'] === 'HTTP GET /this-path-does-not-exist on port 8080' &&
     s.rows['Observed response'] === 'HTTP 404' && s.rows['Failure threshold'] === '3 consecutive failures' &&
@@ -400,15 +432,30 @@ try {
     s.rows['Pod age'] === '9 days' && /^3,612× · 4 minutes ago$/.test(s.event), JSON.stringify([s.rows['Restarts'], s.option, s.event]));
   check('log viewer is labelled on-demand, not live', s.tag === 'On-demand · Not stored', s.tag);
   check('describe command appears once in the summary panels', s.describe === 1, String(s.describe));
-  check('summary cards align at top and bottom on desktop', Math.abs(s.top[0] - s.top[1]) <= 1 && Math.abs(s.bottom[0] - s.bottom[1]) <= 1,
-    JSON.stringify([s.top, s.bottom]));
+  check('detailed probe summary and observation are full width at natural height', natural(s.layout), JSON.stringify(s.layout));
   check('a high probe finding is labelled High', s.sev === 'Severity: High', s.sev);
   await shot('16-liveness-404');
   await open(checkout);
-  s = await js(`const top = document.querySelector('.inv-top'), f = top.children[0].getBoundingClientRect(), o = top.children[1].getBoundingClientRect();
-    return { describe: [...top.querySelectorAll('.inv-copy')].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
-      aligned: Math.abs(f.top - o.top) <= 1 && Math.abs(f.bottom - o.bottom) <= 1 };`);
-  check('crash loop summary cards align and show describe once', s.describe === 1 && s.aligned, JSON.stringify(s));
+  s = await js(`return { describe: [...document.querySelectorAll('.inv-top .inv-copy, .inv-check .inv-copy')].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
+    layout: ${summaryLayout}, height: Math.round(document.querySelector('.inv-failure').getBoundingClientRect().height) };`);
+  check('short crash loop summary is compact and shows describe once', s.describe === 1 && natural(s.layout) && s.height < 200, JSON.stringify(s));
+  // Each summary shape: short, detailed probe, OOMKilled, image pull, multi-container, incomplete data.
+  const shapes = {};
+  for (const [name, p] of Object.entries({ crashloop: checkout, probe: inv(pods.gateway, 'probe_failure'), readiness: inv(pods.orders, 'probe_failure'),
+    oom: inv(pods.ledger, 'oomkilled'), imagepull: inv(pods.inventory, 'image_pull_backoff'), multi: inv(pods.fraud, 'crash_loop'), incomplete })) {
+    await open(p);
+    shapes[name] = await js(`return ${summaryLayout};`);
+  }
+  check('every summary shape is full width at natural height without filler', Object.values(shapes).every(natural), JSON.stringify(shapes));
+  check('current observation lays out in four or five columns at 1440px', Object.values(shapes).every(l => l.cols >= 4 && l.cols <= 5 || l.cells < 4),
+    JSON.stringify(Object.fromEntries(Object.entries(shapes).map(([k, v]) => [k, v.cols]))));
+  await open(incomplete);
+  s = await js(`return { rows: ${rows}, head: document.getElementById('inv-failure-title').textContent, facts: document.querySelector('.inv-facts').textContent,
+    pill: document.querySelector('.inv-ready')?.textContent };`);
+  check('incomplete data stays explicit: no status, unknown readiness and restarts', s.head === 'Container status is not reported' &&
+    /state, readiness and restarts are unknown/.test(s.facts) && s.rows['Restarts'] === 'Not reported' && s.rows['Pod phase'] === 'Pending',
+    JSON.stringify(s));
+  await shot('18-incomplete-data');
 
   // ── Deleted pod, node, namespace, stale cluster ──
   await open(inv(pods.deleted, 'crash_loop') + '&from=incidents');
@@ -454,9 +501,10 @@ try {
 
   // ── Responsive layout ──
   const gateway = inv(pods.gateway, 'probe_failure');
-  const pages = [checkout, gateway, inv(pods.orders, 'probe_failure'), '/investigate?cluster=east&node=worker-21&type=DiskPressure',
+  const pages = [checkout, gateway, inv(pods.orders, 'probe_failure'), inv(pods.ledger, 'oomkilled'), inv(pods.inventory, 'image_pull_backoff'), incomplete, '/investigate?cluster=east&node=worker-21&type=DiskPressure',
     '/investigate?cluster=east&ns=sandbox&type=unprotected_namespace', inv(pods.deleted, 'crash_loop')];
-  for (const width of [1440, 1280, 1024, 768, 390]) {
+  const columns = {};
+  for (const width of [1920, 1440, 1280, 1024, 768, 390]) {
     await viewport(width, 900);
     const over = [];
     for (const p of pages) {
@@ -469,6 +517,13 @@ try {
       }
       const o = await js(`return document.documentElement.scrollWidth - innerWidth;`);
       if (o !== 0) over.push(`${p}: ${o}`);
+      const empty = await js(`return [...document.querySelectorAll('.inv-check')].filter(c => !c.querySelector('.inv-check-guide p')?.textContent.trim()).length;`);
+      if (empty) over.push(`${p}: empty recommended check`);
+      if (p === checkout) {
+        const r = await js(`const c = document.querySelector('.inv-check'), g = c.querySelector('.inv-check-guide').getBoundingClientRect(),
+          m = c.querySelector('.inv-check-cmd').getBoundingClientRect(); return { cols: m.left > g.right, stacked: m.top >= g.bottom };`);
+        if (width > 900 ? !r.cols : !r.stacked) over.push(`recommended check ${width > 900 ? 'not in columns' : 'not stacked'}: ${JSON.stringify(r)}`);
+      }
       if (p === checkout) {
         const r = await js(`const t = document.getElementById('inv-log-load').getBoundingClientRect();
           const f = [...document.querySelectorAll('.inv-log-find > *')].map(e => e.getBoundingClientRect());
@@ -479,16 +534,19 @@ try {
           await shot(`15-layout-${width}`);
         }
       }
-      if (p === gateway) {
-        const r = await js(`const [f, o] = [...document.querySelector('.inv-top').children].map(e => e.getBoundingClientRect());
-          return { side: f.top === o.top, aligned: Math.abs(f.bottom - o.bottom) <= 1, stacked: o.top >= f.bottom };`);
-        if (width >= 1280 && !(r.side && r.aligned)) over.push(`summary cards not aligned: ${JSON.stringify(r)}`);
-        if (width <= 1024 && !r.stacked) over.push(`summary cards not stacked: ${JSON.stringify(r)}`);
-        if (width !== 768) await shot(`17-liveness-404-${width}`);
+      if (p === gateway || p === checkout) {
+        const r = await js(`return ${summaryLayout};`);
+        if (!natural(r)) over.push(`${p}: summary not full width at natural height: ${JSON.stringify(r)}`);
+        if (p === gateway) {
+          columns[width] = r.cols;
+          if (width !== 768) await shot(`17-liveness-404-${width}`);
+        }
       }
     }
-    check(`layout at ${width}px: no page overflow, summary cards ${width >= 1280 ? 'aligned' : 'stacked'}`, over.length === 0, over.join(' | '));
+    check(`layout at ${width}px: no page overflow, summary stacked at natural height`, over.length === 0, over.join(' | '));
   }
+  check('observation columns reduce progressively with width', columns[1920] === 5 && columns[1440] >= 4 &&
+    [1920, 1440, 1280, 1024, 768, 390].every((w, i, all) => i === 0 || columns[w] <= columns[all[i - 1]]) && columns[390] === 1, JSON.stringify(columns));
   await viewport(1440);
 
   const forbidden = requests.filter(p => /\/api\/(warroom\/ai-|investigation\/ai\/)/.test(p));

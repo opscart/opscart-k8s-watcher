@@ -30,14 +30,20 @@ func (d investigationPageData) ResourceName() string {
 	return d.PodName
 }
 
+// ScanFreshness reports that the header's freshness is the last successful
+// scan rather than this request's live pod read.
+func (d investigationPageData) ScanFreshness() bool {
+	return d.LiveUnavailable || d.NodeScoped || d.NamespaceScoped
+}
+
 // LiveWorkload reports a workload page built from a successful live pod read.
 func (d investigationPageData) LiveWorkload() bool {
 	return !d.NotFound && !d.LiveUnavailable && !d.NodeScoped && !d.NamespaceScoped
 }
 
-// PrimaryHint is the first recommended check, shown in the failure summary of
-// a live workload page; FollowUpHints are the remaining steps shown below it,
-// so no step is rendered twice.
+// PrimaryHint is the first recommended check, shown across the full width
+// below the summary cards of a live workload page; FollowUpHints are the
+// remaining steps shown further down, so no step is rendered twice.
 func (d investigationPageData) PrimaryHint() *investigationHint {
 	if len(d.Hints) == 0 {
 		return nil
@@ -60,6 +66,12 @@ func (d investigationPageData) SeverityLabel() string {
 	if d.LiveUnavailable || severity == "" {
 		severity = d.RecordedSeverity
 	}
+	return severityLabel(severity)
+}
+
+// severityLabel is a severity as the heading badge shows it: "Critical", or
+// "Unknown" when none is known.
+func severityLabel(severity string) string {
 	if severity == "" {
 		return "Unknown"
 	}
@@ -83,7 +95,7 @@ func lastRecordedSeverity(timeline []store.IncidentEvent) string {
 }
 
 // ObservationCommand is the describe command for the observation panel,
-// unless the failure summary's recommended check already shows it.
+// unless the recommended check already shows it.
 func (d investigationPageData) ObservationCommand() string {
 	if hint := d.PrimaryHint(); hint != nil && hint.Command == d.DescribeCommand {
 		return ""

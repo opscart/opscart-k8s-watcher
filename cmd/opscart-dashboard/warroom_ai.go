@@ -218,6 +218,10 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	if snapshot != nil {
+		// From here the request may reach the provider, whatever the outcome.
+		snapshot.attempted.Store(true)
+	}
 	response, err := srv.analyzeWithPolicy(r.Context(), capture.Request)
 	if err != nil {
 		switch {

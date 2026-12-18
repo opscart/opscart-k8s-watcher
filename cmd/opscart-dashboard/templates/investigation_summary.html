@@ -1,8 +1,9 @@
-{{/* Top of a live workload page: the most specific observed failure (left)
-     and the focus container's current state (right). Both come from the pod
-     and events already read. The cards stretch to equal height on desktop. */}}
+{{/* Top of a live workload page, each section full width at its natural
+     height: the most specific observed failure, the focus container's
+     current state as a wrapping grid of labelled values, then the first
+     recommended check. All of it comes from the pod and events already read. */}}
 {{define "inv-summary"}}
-<div class="inv-grid inv-top">
+<div class="inv-top inv-stack">
   <section class="oc-panel inv-failure" data-sev="{{.SeverityLabel}}" aria-labelledby="inv-failure-title">
     <p class="inv-eyebrow">{{issueTypeLabel .IssueType}}</p>
     {{if .Observation}}
@@ -19,16 +20,7 @@
       {{range .Notes}}<p class="inv-note">{{.}}</p>{{end}}
     </div>
     {{end}}
-    <div class="inv-card-end">
-    {{with .PrimaryHint}}
-    <div class="inv-check">
-      <h3>Recommended check</h3>
-      <p><strong>{{.Title}}.</strong> {{.Reason}}</p>
-      {{if .Command}}{{template "inv-command" .Command}}{{end}}
-    </div>
-    {{end}}
-    {{if .LogsAvailable}}<a class="inv-jump" href="#container-logs" data-log-jump="{{if .PreviousRunReady}}previous{{else}}current{{end}}">{{if .PreviousRunReady}}View previous container logs{{else}}View current container logs{{end}} ↓</a>{{end}}
-    </div>
+    {{if and .LogsAvailable (not .PrimaryHint)}}<div class="inv-card-end">{{template "inv-log-jump" .}}</div>{{end}}
   </section>
 
   <section class="oc-panel inv-observe" aria-labelledby="inv-observe-title">
@@ -60,7 +52,20 @@
     {{with .ObservationCommand}}<div class="inv-card-end">{{template "inv-command" .}}</div>{{end}}
   </section>
 </div>
+{{with .PrimaryHint}}
+<section class="oc-panel inv-check" aria-labelledby="inv-check-title">
+  <div class="inv-check-guide">
+    <h2 id="inv-check-title">Recommended check</h2>
+    <p><strong>{{.Title}}.</strong> {{.Reason}}</p>
+    {{if $.LogsAvailable}}{{template "inv-log-jump" $}}{{end}}
+  </div>
+  {{if .Command}}<div class="inv-check-cmd">{{template "inv-command" .Command}}</div>{{end}}
+</section>
 {{end}}
+{{end}}
+
+{{/* Jump to the log viewer and load the run the summary describes. */}}
+{{define "inv-log-jump"}}<a class="inv-jump" href="#container-logs" data-log-jump="{{if .PreviousRunReady}}previous{{else}}current{{end}}">{{if .PreviousRunReady}}View previous container logs{{else}}View current container logs{{end}} ↓</a>{{end}}
 
 {{/* One key/value row. The markup is a stable contract for tests that read
      rows by key; an empty value is shown as "Not reported", never as zero. */}}

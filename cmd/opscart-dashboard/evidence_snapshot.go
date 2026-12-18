@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
@@ -30,6 +31,10 @@ type evidenceSnapshot struct {
 	baseRequest           aianalysis.AnalysisRequest
 	stableBase            []aianalysis.EvidenceItem
 	collected             []aianalysis.EvidenceItem // pod state, events and the log excerpt
+	// attempted is set when Investigate is about to send this snapshot to the
+	// provider. Whether that request was delivered cannot be established
+	// afterwards, so a restored preview of it is never shown as unsent.
+	attempted atomic.Bool
 }
 
 // A preview belongs to one incident episode and its published pod identity.

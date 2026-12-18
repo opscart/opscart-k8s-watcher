@@ -345,7 +345,7 @@ func TestInvestigationAIPageRemainsGeneratedAfterRefine(t *testing.T) {
 		t.Fatalf("page status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `id="ai-status">GENERATED<`) {
+	if !strings.Contains(body, `id="ai-status" data-status="GENERATED"`) {
 		t.Fatalf("expected GENERATED immediately after refine: %s", body)
 	}
 	if strings.Contains(body, "STALE") {
@@ -370,7 +370,7 @@ func TestInvestigationAIPageRemainsGeneratedAfterRefine(t *testing.T) {
 		t.Fatalf("page status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	body = rec.Body.String()
-	if !strings.Contains(body, `id="ai-status">GENERATED<`) {
+	if !strings.Contains(body, `id="ai-status" data-status="GENERATED"`) {
 		t.Fatalf("a volatile event-count/age change must not make the result stale: %s", body)
 	}
 	if provider.callCount() != 2 {
@@ -401,7 +401,7 @@ func TestInvestigationAIPageRemainsGeneratedAfterRefine(t *testing.T) {
 		t.Fatalf("page status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	body = rec.Body.String()
-	if !strings.Contains(body, `id="ai-status">STALE<`) {
+	if !strings.Contains(body, `id="ai-status" data-status="STALE"`) {
 		t.Fatalf("a new event reason (meaningful base-evidence change) must mark the result stale: %s", body)
 	}
 	if strings.Count(body, `id="ai-message"`) != 1 || strings.Contains(body, warRoomAIRefinedDisclosure) ||

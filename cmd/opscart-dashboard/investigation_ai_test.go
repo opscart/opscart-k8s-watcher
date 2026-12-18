@@ -353,31 +353,29 @@ func TestInvestigationAIIdentityRendersConditionally(t *testing.T) {
 		mustNotContain []string
 	}{
 		{
-			// A workload/pod issue shows the pod in the (conditionally
-			// rendered) pod-details disclosure, but no container row since
-			// this fixture's issue carries no container.
+			// A workload/pod issue shows its namespace and focus pod in the
+			// shared header, but no container since this fixture's issue
+			// carries no container.
 			name:           "pod",
 			fixture:        func() (*clusterScan, warRoomAITestStore) { return warRoomAICrashFixture("prod", 7) },
-			mustContain:    []string{"payments-0", `class="ai-pod-details"`, `<span>Pod</span>`, `class="ai-head-ns"`},
-			mustNotContain: []string{`<span>Container</span>`},
+			mustContain:    []string{`<span class="inv-sr">Focus pod: </span>payments-0`, `<span title="Namespace">payments</span>`, "Workload investigation"},
+			mustNotContain: []string{`title="Focus container"`},
 		},
 		{
-			// A namespace-scoped issue has no pod/container at all — the
-			// entire pod-details disclosure must be omitted, not merely
-			// left with empty rows — and no separate namespace badge next
-			// to the resource name, since the resource name already reads
-			// "Namespace/payments".
+			// A namespace-scoped issue has no pod/container at all — no
+			// focus pod or container is rendered, not merely left empty —
+			// and the namespace is the heading.
 			name:           "namespace",
 			fixture:        func() (*clusterScan, warRoomAITestStore) { return warRoomAINamespaceFixture("prod") },
-			mustContain:    []string{"Namespace/payments"},
-			mustNotContain: []string{`class="ai-pod-details"`, `<span>Pod</span>`, `<span>Container</span>`, `class="ai-head-ns"`},
+			mustContain:    []string{"Namespace/payments", "<h1>payments</h1>", "Namespace investigation"},
+			mustNotContain: []string{"Focus pod", `title="Focus container"`, `title="Namespace"`},
 		},
 		{
 			// A node-scoped issue has no namespace, pod, or container.
 			name:           "node",
 			fixture:        func() (*clusterScan, warRoomAITestStore) { return warRoomAINodeFixture("prod") },
-			mustContain:    []string{"Node/worker-1"},
-			mustNotContain: []string{`class="ai-pod-details"`, `<span>Pod</span>`, `<span>Container</span>`, `class="ai-head-ns"`, "Namespace/"},
+			mustContain:    []string{"Node/worker-1", "<h1>worker-1</h1>", "Node investigation"},
+			mustNotContain: []string{"Focus pod", `title="Focus container"`, `title="Namespace"`, "Namespace/"},
 		},
 	}
 	for _, tc := range cases {
@@ -651,7 +649,7 @@ func TestInvestigationAIRendersGeneratingState(t *testing.T) {
 	srv.newMux().ServeHTTP(rec, req)
 	body := rec.Body.String()
 
-	if !strings.Contains(body, `class="ai-status generating"`) || !strings.Contains(body, ">GENERATING<") {
+	if !strings.Contains(body, `class="ai-status generating"`) || !strings.Contains(body, `data-status="GENERATING" role="status">Generating<`) {
 		t.Fatalf("expected a GENERATING status: %s", body)
 	}
 	if strings.Contains(body, `id="ai-generate"`) {

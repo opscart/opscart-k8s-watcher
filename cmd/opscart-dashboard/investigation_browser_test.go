@@ -42,6 +42,10 @@ const (
 	invDeleted   = "billing-6f7d8c9b5-zz9qq"
 	invWestPod   = "transcoder-5d8f7c9b6-xk2lp"
 	invGateway   = "payments-gateway-7d9f8c6b4-m3n8p"
+	// invIncomplete is a recreated pod whose container status Kubernetes has
+	// not reported yet. It is in its own namespace so payments counts hold.
+	invIncomplete   = "report-builder-6c8d7f9b5-p7r2k"
+	invIncompleteNS = "reports"
 )
 
 // invSpringPrevious is the previous run of the Spring Boot scenario. One line
@@ -136,6 +140,12 @@ func invHTTPProbe(path string, port int) *corev1.Probe {
 		PeriodSeconds: 10, TimeoutSeconds: 1, FailureThreshold: 3}
 }
 
+// invOneFailure sets a threshold of one so the singular wording is exercised.
+func invOneFailure(p *corev1.Probe) *corev1.Probe {
+	p.FailureThreshold = 1
+	return p
+}
+
 func invWaiting(name, reason string, restarts int32, last *corev1.ContainerStateTerminated) corev1.ContainerStatus {
 	s := corev1.ContainerStatus{Name: name, RestartCount: restarts,
 		State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}
@@ -176,7 +186,7 @@ func invClusterObjects() []runtime.Object {
 	}}, 26*time.Hour)
 	orders := invOwnedPod(invOrders, "orders-api-6d8f9c7b5", corev1.PodSpec{Containers: []corev1.Container{{
 		Name: "app", Image: "registry.example/orders:3.0", Resources: invResources("200m", "1", "256Mi", "1Gi"),
-		ReadinessProbe: invHTTPProbe("/ready", 8080),
+		ReadinessProbe: invOneFailure(invHTTPProbe("/ready", 8080)),
 		StartupProbe:   &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "check --token synthetic"}}}, PeriodSeconds: 5},
 	}}}, corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
 		Name: "app", Ready: false, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{
@@ -221,6 +231,10 @@ func invClusterObjects() []runtime.Object {
 			}
 		}
 	}
+	incomplete := invOwnedPod(invIncomplete, "report-builder-6c8d7f9b5", corev1.PodSpec{Containers: []corev1.Container{{
+		Name: "builder", Image: "registry.example/report-builder:1.0"}}}, corev1.PodStatus{Phase: corev1.PodPending}, 2*time.Minute)
+	incomplete.Namespace = invIncompleteNS
+	objects = append(objects, incomplete, investigationReplicaSet(invIncompleteNS, "report-builder-6c8d7f9b5", "report-builder"))
 	return objects
 }
 
@@ -291,6 +305,7 @@ func investigationBrowserFixture(t *testing.T) (*server, *invLogScript, http.Han
 		podIncident(invNS, invFraud, store.IssueCrashLoop, "critical"),
 		podIncident(invNS, invGateway, store.IssueProbeFailure, "high"),
 		podIncident(invNS, invDeleted, store.IssueCrashLoop, "critical"),
+		podIncident(invIncompleteNS, invIncomplete, store.IssueCrashLoop, "critical"),
 		podIncident("sandbox", "namespace", store.IssueUnprotectedNamespace, "high"),
 		store.IncidentData{Fingerprint: store.Fingerprint("cluster", "Node", "worker-21", "DiskPressure"),
 			Resource: "worker-21", IssueType: "DiskPressure", Severity: "high",
@@ -311,6 +326,7 @@ func investigationBrowserFixture(t *testing.T) (*server, *invLogScript, http.Han
 		stale(invCheckout, "CrashLoopBackOff", "critical", 12), stale(invLedger, "OOMKilled", "critical", 6),
 		stale(invOrders, "ProbeFailure", "medium", 0), stale(invInventory, "ImagePullBackOff", "high", 0),
 		stale(invFraud, "CrashLoopBackOff", "critical", 4), stale(invGateway, "ProbeFailure", "high", 1204),
+		{Name: invIncomplete, Namespace: invIncompleteNS, Kind: analyzer.StalePodZombie, Status: "CrashLoopBackOff", Severity: "critical", RestartCount: 3},
 	}, node)
 	scan.netAudit = &analyzer.NetworkPolicyAudit{UnprotectedNamespaces: []analyzer.NamespaceNetworkStatus{
 		{Name: "sandbox", PodCount: 8, RiskLevel: "HIGH"},

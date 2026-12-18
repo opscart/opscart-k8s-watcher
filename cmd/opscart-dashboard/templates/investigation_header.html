@@ -9,14 +9,14 @@
     <h1>{{.ResourceName}}</h1>
     {{if eq .SeverityLabel "Unknown"}}<span class="inv-sev" data-sev="Unknown" title="No severity is available from the latest scan or the incident record">Severity unknown</span>
     {{else}}<span class="inv-sev" data-sev="{{.SeverityLabel}}"><span class="inv-sr">Severity: </span>{{.SeverityLabel}}{{if .SeverityRecorded}}<small> · last recorded</small>{{end}}</span>{{end}}
-    <span class="inv-pill" title="Incident classification">{{if .NodeScoped}}{{.IssueType}}{{else}}{{issueTypeLabel .IssueType}}{{end}}</span>
-    <p class="inv-fresh" id="inv-age" data-time="{{.ScannedAtMs}}" data-kind="{{if or .LiveUnavailable .NodeScoped .NamespaceScoped}}scan{{else}}live{{end}}">{{if or .LiveUnavailable .NodeScoped .NamespaceScoped}}Last successful scan{{else}}Live details read{{end}} <strong>{{if .ScannedAtMs}}just now{{else}}not recorded{{end}}</strong></p>
+    {{if .IssueType}}<span class="inv-pill" title="Incident classification">{{if .NodeScoped}}{{.IssueType}}{{else}}{{issueTypeLabel .IssueType}}{{end}}</span>{{end}}
+    <p class="inv-fresh" id="inv-age" data-time="{{.ScannedAtMs}}" data-kind="{{if .ScanFreshness}}scan{{else}}live{{end}}">{{if .ScanFreshness}}Last successful scan{{else}}Live details read{{end}} <strong>{{if .ScannedAtMs}}just now{{else}}not recorded{{end}}</strong></p>
   </div>
   <p class="inv-path">
     <span title="Cluster">{{.ClusterName}}</span>
     {{if .NodeScoped}}<span aria-hidden="true">/</span> <span>Node</span>{{if .NodePool}} <span aria-hidden="true">/</span> <span title="Node pool">{{.NodePool}}</span>{{end}}
     {{else if .NamespaceScoped}}<span aria-hidden="true">/</span> <span>Namespace</span>
-    {{else}}<span aria-hidden="true">/</span> <span title="Namespace">{{.Namespace}}</span> <span aria-hidden="true">/</span> <span title="Workload kind">{{.ResourceKind}}</span>
+    {{else if .PodName}}<span aria-hidden="true">/</span> <span title="Namespace">{{.Namespace}}</span> <span aria-hidden="true">/</span> <span title="Workload kind">{{.ResourceKind}}</span>
     <span aria-hidden="true">/</span> <span title="Focus pod"><span class="inv-sr">Focus pod: </span>{{.PodName}}</span>{{if .ContainerName}} <span aria-hidden="true">·</span> <span title="Focus container">{{.ContainerName}}</span>{{end}}{{end}}
   </p>
 </header>
