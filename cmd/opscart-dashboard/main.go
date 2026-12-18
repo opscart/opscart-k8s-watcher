@@ -113,7 +113,7 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 	if aiConfig.Enabled && strings.HasPrefix(strings.ToLower(aiConfig.BaseURL), "http:") {
 		log.Print("AI provider uses unencrypted loopback HTTP. Use synthetic data and test credentials only.")
 	}
-	cl, factory, err := dashboardClusters(cmd)
+	cl, resolver, err := dashboardClusters(cmd)
 	if err != nil {
 		return err
 	}
@@ -148,8 +148,9 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 		}
 	}()
 	srv := newServer(cl, db, retentionDays, dbPersistent)
-	if factory != nil {
-		srv.kubeClientFor = factory
+	if resolver != nil {
+		srv.kubeConfigFor = resolver
+		srv.kubeClientFor = resolver.clients()
 		contexts, err := dashboardKubectlContexts(cmd, cl)
 		if err != nil {
 			return err

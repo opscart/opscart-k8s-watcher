@@ -73,6 +73,11 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 		(resources.PodWarningEvents != nil) || (eventStateKnown && eventState.Synced),
 		report.Timestamp,
 	)
+	scan.readiness = buildReadinessProjection(snapshot.ClusterID(), resources.Pods,
+		resources.PodWarningEvents,
+		podStateKnown && podState.Synced,
+		eventStateKnown && eventState.Synced,
+		podState.ObservedAt, eventState.ObservedAt)
 
 	resourceAnalysis := buildResourceAnalysis(resources, namespace)
 	scan.AllWorkloads = resourceAnalysis.Workloads

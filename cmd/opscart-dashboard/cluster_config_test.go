@@ -39,7 +39,7 @@ func TestDashboardClusters(t *testing.T) {
 	if err != nil || !slices.Equal(names, []string{"remote", "host"}) {
 		t.Fatalf("names=%v err=%v", names, err)
 	}
-	client, err := factory("remote", nil)
+	client, err := factory.clients()("remote", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +50,10 @@ func TestDashboardClusters(t *testing.T) {
 		t.Fatal("alias did not reach the configured context")
 	}
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
-	if _, err := factory("host", nil); err == nil {
+	if _, err := factory.clients()("host", nil); err == nil {
 		t.Fatal("in-cluster entry fell back to kubeconfig")
 	}
-	if _, err := factory("fixture", nil); err == nil {
+	if _, err := factory.clients()("fixture", nil); err == nil {
 		t.Fatal("undeclared kubeconfig context accepted")
 	}
 	for _, flag := range []string{"cluster", "clusters"} {

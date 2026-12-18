@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -74,7 +75,13 @@ func logPreviewEnabledFromEnv() bool {
 }
 
 func readPodLogs(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, options *corev1.PodLogOptions) ([]byte, error) {
-	return clientset.CoreV1().Pods(namespace).GetLogs(podName, options).DoRaw(ctx)
+	return podLogRequest(clientset, namespace, podName, options).DoRaw(ctx)
+}
+
+// podLogRequest is the pod log request shared by the log viewer and the
+// readiness reader. Each caller chooses its own options and limits.
+func podLogRequest(clientset kubernetes.Interface, namespace, podName string, options *corev1.PodLogOptions) *rest.Request {
+	return clientset.CoreV1().Pods(namespace).GetLogs(podName, options)
 }
 
 func (srv *server) configuredCluster(ctx string) bool {
