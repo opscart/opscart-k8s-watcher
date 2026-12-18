@@ -97,9 +97,9 @@ func TestActiveNodeInvestigationRendersIdentityObservationAndPlacement(t *testin
 	}})
 	body := requestNodeInvestigation(t, srv, "DiskPressure")
 	for _, want := range []string{
-		"Node Investigation", "Entity type", "Node name", "worker-21", "Node pool", "userpool",
+		"Node investigation", "Entity type", "Node name", "worker-21", "Node pool", "userpool",
 		"Condition type", "DiskPressure", "Incident status", "active",
-		"Current Observation", "DiskPressure · True", "KubeletHasDiskPressure",
+		"Current observation", "DiskPressure · True", "KubeletHasDiskPressure",
 		"kubelet reports disk pressure", "Last transition", "Aug 16, 2026",
 		"2 workload groups · 5 pods", "inventory", "StatefulSet", "db", "payments", "Deployment", "api",
 		"Correlated by node placement — not a claim of causation.", "DETECTED",
@@ -108,7 +108,7 @@ func TestActiveNodeInvestigationRendersIdentityObservationAndPlacement(t *testin
 			t.Errorf("active Node Investigation missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{"affected", "impacted", "caused by", "Focus Pod", "Container Logs"} {
+	for _, forbidden := range []string{"affected", "impacted", "caused by", "Focus Pod", "Container logs"} {
 		if strings.Contains(strings.ToLower(body), strings.ToLower(forbidden)) {
 			t.Errorf("active Node Investigation contains forbidden workload/causal text %q", forbidden)
 		}
@@ -132,7 +132,7 @@ func TestResolvedNodeInvestigationUsesRetainedEvidenceAndTimeline(t *testing.T) 
 	}
 	body := requestNodeInvestigation(t, newNodeInvestigationServer(t, "resolved", nil, events), "DiskPressure")
 	for _, want := range []string{
-		"Incident status", "resolved", "Last Retained Observation",
+		"Incident status", "resolved", "Last retained observation",
 		"No active Kubernetes condition is currently reported for this node.",
 		"Last reported reason", "KubeletHasDiskPressure", "Last reported message",
 		"Last retained placement snapshot", "2 workload groups · 5 pods", "DETECTED", "RESOLVED",

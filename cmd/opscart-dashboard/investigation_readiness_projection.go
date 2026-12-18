@@ -244,9 +244,7 @@ const (
 // distinguished rather than accepted. The message is read, never retained.
 func parseReadinessEvent(event *corev1.Event) (readinessProbe, eventExclusion) {
 	if event == nil || event.Type != corev1.EventTypeWarning || event.Reason != "Unhealthy" ||
-		(event.Source.Component == "" && event.ReportingController == "") ||
-		(event.Source.Component != "" && event.Source.Component != "kubelet") ||
-		(event.ReportingController != "" && event.ReportingController != "kubelet") {
+		!kubeletReported(event) {
 		return readinessProbe{}, eventUnrelated
 	}
 	msg := strings.TrimSpace(event.Message)
@@ -271,6 +269,15 @@ func parseReadinessEvent(event *corev1.Event) (readinessProbe, eventExclusion) {
 	at, _ := eventOccurrence(event)
 	return readinessProbe{id: readinessIDPrefix + string(event.UID), container: name, at: at,
 		status: httpStatus(strings.TrimPrefix(msg, readinessFailedPrefix))}, eventAccepted
+}
+
+// kubeletReported accepts an event whose reporter is the kubelet, by the
+// legacy source component, the reporting controller, or both in agreement.
+func kubeletReported(event *corev1.Event) bool {
+	component, controller := event.Source.Component, event.ReportingController
+	return (component != "" || controller != "") &&
+		(component == "" || component == "kubelet") &&
+		(controller == "" || controller == "kubelet")
 }
 
 // identified returns why unless the event lacks verifiable pod identity.

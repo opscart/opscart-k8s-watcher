@@ -248,8 +248,9 @@ func TestCurrentObservationUsesTheSelectedInitContainersOwnStatus(t *testing.T) 
 	}
 	// setup's own entry: four restarts and CrashLoopBackOff. Neither fetch's two
 	// restarts nor app's PodInitializing placeholder may leak into the card.
-	if rows["Container"] != "setup" || rows["Restart Count"] != "4" || rows["Container State"] != "CrashLoopBackOff" {
-		t.Errorf("Current Observation = container %q, restarts %q, state %q", rows["Container"], rows["Restart Count"], rows["Container State"])
+	if rows["Container"] != "setup" || rows["Container type"] != "Init container" || rows["Restarts"] != "4" ||
+		rows["Container state"] != "Waiting" || rows["Waiting reason"] != "CrashLoopBackOff" {
+		t.Errorf("Current observation = container %q, restarts %q, state %q (%q)", rows["Container"], rows["Restarts"], rows["Container state"], rows["Waiting reason"])
 	}
 
 	// A running init container reports Running and its own restart count.
@@ -262,8 +263,8 @@ func TestCurrentObservationUsesTheSelectedInitContainersOwnStatus(t *testing.T) 
 	for _, row := range observationRows.FindAllStringSubmatch(h.evidencePage(t), -1) {
 		rows[strings.TrimSpace(row[1])] = strings.TrimSpace(row[2])
 	}
-	if rows["Container"] != "setup" || rows["Restart Count"] != "1" || rows["Container State"] != "Running" {
-		t.Errorf("running init container: container %q, restarts %q, state %q", rows["Container"], rows["Restart Count"], rows["Container State"])
+	if rows["Container"] != "setup" || rows["Restarts"] != "1" || rows["Container state"] != "Running" {
+		t.Errorf("running init container: container %q, restarts %q, state %q", rows["Container"], rows["Restarts"], rows["Container state"])
 	}
 }
 
@@ -271,6 +272,13 @@ func TestSelectionChangesDiscardThePreviewInThePage(t *testing.T) {
 	// The invalidation is page script, so check the contract it implements: the
 	// preview and the AI Analysis link are cleared on either selection change.
 	html := newInitBlockedHarness(t).evidencePage(t)
+	if !strings.Contains(html, `<script defer src="/static/investigation_logs.js"></script>`) {
+		t.Fatal("the Evidence page does not load the log viewer script")
+	}
+	script, err := staticFS.ReadFile("static/investigation_logs.js")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{
 		"container.addEventListener('change',clearEvidence)",
 		"source.addEventListener('change',clearEvidence)",
@@ -278,7 +286,7 @@ func TestSelectionChangesDiscardThePreviewInThePage(t *testing.T) {
 		"'snapshot='+encodeURIComponent(payload.snapshot_id)",
 		"body:new URLSearchParams({issue:previewBtn.dataset.selector,container:container.value,run:source.value})",
 	} {
-		if !strings.Contains(html, want) {
+		if !strings.Contains(string(script), want) {
 			t.Errorf("page script lacks %q", want)
 		}
 	}

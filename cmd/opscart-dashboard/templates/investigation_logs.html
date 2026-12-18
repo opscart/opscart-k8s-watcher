@@ -1,0 +1,62 @@
+{{/* Container logs: an on-demand, bounded, local-only viewer. Content is
+     fetched by investigation_logs.js from /api/investigation/logs, rendered as
+     text and discarded on any selection change or page exit. */}}
+{{define "inv-logs"}}
+{{if .LogsAvailable}}
+<section class="oc-panel inv-logs" id="container-logs" aria-labelledby="inv-logs-title" data-cluster="{{.ClusterName}}" data-namespace="{{.Namespace}}" data-pod="{{.PodName}}" data-issue-type="{{.IssueType}}">
+  <div class="oc-head">
+    <h2 id="inv-logs-title">Container logs</h2>
+    <span class="inv-tag" title="Read from Kubernetes only when you load it; OpsCart does not store it">On-demand · Not stored</span>
+    <button type="button" class="inv-tool inv-expand" id="inv-log-expand" aria-pressed="false" aria-controls="container-logs">Expand</button>
+  </div>
+  <div class="inv-log-controls">
+    <div class="inv-log-field">
+      <label for="inv-log-container">Container</label>
+      <select class="inv-log-select" id="inv-log-container">
+        {{range .LogContainers}}
+        <option value="{{.Name}}" data-previous="{{if .PreviousAvailable}}true{{else}}false{{end}}"{{if .Selected}} selected{{end}}>{{.Name}}{{if .Init}} (init){{end}} · {{count .Restarts}} restarts</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="inv-log-field">
+      <label for="inv-log-source">Run</label>
+      <select class="inv-log-select" id="inv-log-source">
+        <option value="current"{{if eq .DefaultLogSource "current"}} selected{{end}}>Current container</option>
+        <option id="inv-log-previous" value="previous"{{if eq .DefaultLogSource "previous"}} selected{{end}}>Previous container</option>
+      </select>
+    </div>
+    <button class="inv-log-load" id="inv-log-load" type="button">Load logs</button>
+    {{if .EvidencePreviewAvailable}}<button class="inv-evidence-preview" id="inv-evidence-preview" type="button" data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.IssueSelector}}">Evidence to send</button>{{end}}
+  </div>
+  <p class="inv-muted inv-log-note" id="inv-log-previous-note" hidden></p>
+
+  <div class="inv-log-find" role="group" aria-label="Loaded log tools">
+    <input type="search" id="inv-log-search" placeholder="Find in loaded lines" aria-label="Find in loaded lines" autocomplete="off" disabled>
+    <span class="inv-log-matches" id="inv-log-matches" aria-live="polite"></span>
+    <button type="button" class="inv-tool" id="inv-log-prev" aria-label="Previous match" disabled>↑</button>
+    <button type="button" class="inv-tool" id="inv-log-next" aria-label="Next match" disabled>↓</button>
+    <button type="button" class="inv-tool" id="inv-log-wrap" aria-pressed="true">Wrap lines</button>
+    <button type="button" class="inv-tool" id="inv-log-times" aria-pressed="true">Timestamps</button>
+    <button type="button" class="inv-tool" id="inv-log-copy" disabled>Copy loaded logs</button>
+  </div>
+
+  <div class="inv-log-state" id="inv-log-status" data-state="idle" role="status">Choose a container and run, then load logs. Nothing is read until you do.</div>
+  <div class="inv-log-error" id="inv-log-error" role="alert" hidden></div>
+  <pre class="inv-log-output inv-wrap" id="inv-log-output" tabindex="0" aria-label="Loaded container log lines" hidden></pre>
+  <div class="inv-log-meta">
+    <span id="inv-log-count"></span>
+    <span>Last 200 lines, maximum 256 KiB. Fetched directly from Kubernetes on request and discarded by OpsCart. Application logs may contain sensitive data.</span>
+  </div>
+  {{if .EvidencePreviewAvailable}}<div class="inv-log-meta" id="inv-evidence-note" hidden></div>
+  <div class="inv-evidence-list" id="inv-evidence-output" aria-live="polite" hidden></div>{{end}}
+</section>
+{{else if .LogsUnavailableReason}}
+<section class="oc-panel inv-logs" id="container-logs" aria-labelledby="inv-logs-title">
+  <div class="oc-head"><h2 id="inv-logs-title">Container logs</h2></div>
+  <div class="inv-log-state" data-state="{{.LogsUnavailableReason}}">
+    {{if eq .LogsUnavailableReason "disabled"}}Container log preview is disabled in this deployment (OPSCART_LOGS_ENABLED). Events, state and configuration below remain available.
+    {{else}}Logs are available only while this finding is active in the latest scan. It is not in the latest scan, so OpsCart does not read this pod's logs.{{end}}
+  </div>
+</section>
+{{end}}
+{{end}}

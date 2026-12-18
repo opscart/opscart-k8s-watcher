@@ -1,0 +1,104 @@
+{{/* Top of a live workload page: the most specific observed failure (left)
+     and the focus container's current state (right). Both come from the pod
+     and events already read. The cards stretch to equal height on desktop. */}}
+{{define "inv-summary"}}
+<div class="inv-grid inv-top">
+  <section class="oc-panel inv-failure" data-sev="{{.SeverityLabel}}" aria-labelledby="inv-failure-title">
+    <p class="inv-eyebrow">{{issueTypeLabel .IssueType}}</p>
+    {{if .Observation}}
+    <h2 id="inv-failure-title">{{.FailureHeadline}}</h2>
+    <ul class="inv-facts">{{range .SummaryFacts}}<li>{{.}}</li>{{end}}</ul>
+    {{else}}
+    <h2 id="inv-failure-title">Current container state not available</h2>
+    {{if .OperationalSummary}}<p>{{.OperationalSummary}}</p>{{end}}
+    {{end}}
+    {{with .FailureEvidence}}
+    <div class="inv-evidence" role="group" aria-labelledby="inv-evidence-title">
+      <h3 id="inv-evidence-title">{{.Title}}</h3>
+      {{if .Rows}}<div class="inv-rows">{{range .Rows}}{{template "inv-row" .}}{{end}}</div>{{end}}
+      {{range .Notes}}<p class="inv-note">{{.}}</p>{{end}}
+    </div>
+    {{end}}
+    <div class="inv-card-end">
+    {{with .PrimaryHint}}
+    <div class="inv-check">
+      <h3>Recommended check</h3>
+      <p><strong>{{.Title}}.</strong> {{.Reason}}</p>
+      {{if .Command}}{{template "inv-command" .Command}}{{end}}
+    </div>
+    {{end}}
+    {{if .LogsAvailable}}<a class="inv-jump" href="#container-logs" data-log-jump="{{if .PreviousRunReady}}previous{{else}}current{{end}}">{{if .PreviousRunReady}}View previous container logs{{else}}View current container logs{{end}} ↓</a>{{end}}
+    </div>
+  </section>
+
+  <section class="oc-panel inv-observe" aria-labelledby="inv-observe-title">
+    <div class="oc-head"><h2 id="inv-observe-title">Current observation</h2>
+      {{with .Observation}}<span class="inv-ready" data-ready="{{.Ready}}">{{.ReadyLabel}}</span>{{end}}</div>
+    <div class="inv-rows">
+      {{with .Observation}}
+      {{template "inv-row" (rowOf "Pod phase" .PodPhase)}}
+      {{template "inv-row" (rowOf "Container" .Container)}}
+      {{if .InitContainer}}{{template "inv-row" (rowOf "Container type" "Init container")}}{{end}}
+      {{template "inv-row" (rowOf "Container state" .State)}}
+      {{if .StartedAt}}{{template "inv-row" (rowOf "Running since" .StartedAt)}}{{end}}
+      {{if eq .State "Waiting"}}{{template "inv-row" (rowOf "Waiting reason" .WaitingReason)}}{{end}}
+      {{if eq .State "Terminated"}}{{template "inv-row" (rowOf "Termination" (printf "%s · exit code %s" (or .TerminatedReason "Terminated") .TerminatedExit))}}{{if .TerminatedAt}}{{template "inv-row" (rowOf "Terminated at" .TerminatedAt)}}{{end}}{{end}}
+      {{if .StatusReported}}{{template "inv-row" (rowOf "Last termination" (or .LastTermination "None reported"))}}{{if .LastTerminationAt}}{{template "inv-row" (rowOf "Last termination at" .LastTerminationAt)}}{{end}}{{end}}
+      {{template "inv-row" (rowOf "Container ready" .Ready)}}
+      {{if .StatusReported}}{{template "inv-row" (rowOf "Restarts" (count .Restarts))}}{{else}}{{template "inv-row" (rowOf "Restarts" "")}}{{end}}
+      {{if and .StatusReported (not .InitContainer) (ne $.Restarts .Restarts)}}{{template "inv-row" (rowOf "Restarts, all containers" (count $.Restarts))}}{{end}}
+      {{else}}
+      {{template "inv-row" (rowOf "Pod phase" .Phase)}}
+      {{if .ContainerName}}{{template "inv-row" (rowOf "Container" .ContainerName)}}{{end}}
+      {{if .StateReason}}{{template "inv-row" (rowOf "Container state" .StateReason)}}{{end}}
+      {{template "inv-row" (rowOf "Restarts" (count .Restarts))}}
+      {{end}}
+      {{template "inv-row" (rowOf "Pod age" .PodAge)}}
+      {{template "inv-row" (rowOf "Tracking" .TrackingLabel)}}
+      {{if .FirstDetected}}{{template "inv-row" (rowOf "First detected" .FirstDetected)}}{{end}}
+    </div>
+    {{with .ObservationCommand}}<div class="inv-card-end">{{template "inv-command" .}}</div>{{end}}
+  </section>
+</div>
+{{end}}
+
+{{/* One key/value row. The markup is a stable contract for tests that read
+     rows by key; an empty value is shown as "Not reported", never as zero. */}}
+{{define "inv-row"}}<div class="inv-row"><span class="inv-scope-key">{{.Key}}</span><span class="inv-scope-value{{if not .Value}} inv-unknown{{end}}">{{if .Value}}{{.Value}}{{else}}Not reported{{end}}</span></div>{{end}}
+
+{{/* A copyable read-only command. The copy button works through investigation.js. */}}
+{{define "inv-command"}}<div class="inv-cmd"><code>{{.}}</code><button type="button" class="inv-copy" data-copy="{{.}}" aria-label="Copy command">Copy</button></div>{{end}}
+
+{{/* Retained-information view: live pod reads failed. */}}
+{{define "inv-retained"}}
+<div class="inv-notice" role="alert" data-live-unavailable="true">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4m0 4h.01"/></svg>
+  <p><strong>Live cluster data unavailable.</strong>
+    OpsCart could not read this pod's live details just now ({{.LiveUnavailableReason}}), so its Kubernetes events and container logs are unavailable too.
+    Retained incident information is shown below.
+    {{if .LastScanLabel}}Last successful scan: {{.LastScanLabel}}.{{else}}No successful scan is recorded for this cluster.{{end}}
+    {{if .ClusterNotReporting}}Cluster status: {{.AvailabilityState}}{{if .AvailabilityReason}} · {{.AvailabilityReason}}{{end}}.{{end}}</p>
+</div>
+<div class="inv-grid">
+  {{if .OperationalSummary}}
+  <section class="oc-panel inv-brief" aria-label="Retained information"><p class="inv-eyebrow">Retained information</p><p>{{.OperationalSummary}}</p></section>
+  {{end}}
+  <section class="oc-panel" aria-labelledby="inv-retained-title">
+    <h2 id="inv-retained-title">Retained incident record</h2>
+    <div class="inv-rows">
+      {{template "inv-row" (rowOf "Workload" .WorkloadLabel)}}
+      {{template "inv-row" (rowOf "Namespace" .Namespace)}}
+      {{template "inv-row" (rowOf "Classification" (issueTypeLabel .IssueType))}}
+      {{if .RecordedSeverity}}{{template "inv-row" (rowOf "Last recorded severity" .RecordedSeverity)}}{{end}}
+      {{if .HasIncidentRecord}}
+      {{template "inv-row" (rowOf "Incident status" .IncidentStatus)}}
+      {{template "inv-row" (rowOf "First detected" .FirstDetected)}}
+      {{template "inv-row" (rowOf "Last observed" .LastObserved)}}
+      {{if .RecordedRestarts}}{{template "inv-row" (rowOf "Restarts recorded" (count .RecordedRestarts))}}{{end}}
+      {{else}}
+      {{template "inv-row" (rowOf "Incident history" "No retained history for this incident")}}
+      {{end}}
+    </div>
+  </section>
+</div>
+{{end}}

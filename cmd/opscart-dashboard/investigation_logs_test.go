@@ -249,7 +249,7 @@ func TestHandleInvestigationPageRendersMultiContainerLogControls(t *testing.T) {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, expected := range []string{"Container Logs", "app · 4 restarts", "istio-proxy · 0 restarts", "Live preview · not stored"} {
+	for _, expected := range []string{"Container logs", "app · 4 restarts", "istio-proxy · 0 restarts", "On-demand · Not stored"} {
 		if !strings.Contains(body, expected) {
 			t.Errorf("expected rendered page to contain %q", expected)
 		}

@@ -94,16 +94,23 @@ func (srv *server) configuredCluster(ctx string) bool {
 }
 
 func isActiveInvestigationTarget(scan *clusterScan, namespace, podName, issueType string) bool {
+	_, ok := activeInvestigationIssue(scan, namespace, podName, issueType)
+	return ok
+}
+
+// activeInvestigationIssue is the latest scan's finding for this pod and
+// issue type, as the War Room lists it (including its severity rules).
+func activeInvestigationIssue(scan *clusterScan, namespace, podName, issueType string) (warRoomIssue, bool) {
 	if scan == nil {
-		return false
+		return warRoomIssue{}, false
 	}
 	for _, issue := range collectWarRoomIssues(scan, 0) {
 		issuePod := strings.SplitN(issue.Resource, "/", 2)[0]
 		if issue.Namespace == namespace && issuePod == podName && issue.Type == issueType {
-			return true
+			return issue, true
 		}
 	}
-	return false
+	return warRoomIssue{}, false
 }
 
 func validInvestigationLogType(issueType string) bool {
