@@ -25,7 +25,7 @@ type execHarness struct {
 	allow      bool
 	approved   bool // false leaves the authorizer nil
 	episode    investigation.Episode
-	episodeOK  bool
+	episodeErr readinessStop // what the episode source reports instead of an episode
 	reader     *fakeReader
 	noReader   bool
 	limits     readinessLimits
@@ -43,7 +43,7 @@ func newExecHarness(t *testing.T, cluster string, pods []*corev1.Pod, events []*
 	}
 	h := &execHarness{t: t, scan: readinessScan(t, cluster, pods, events), reporting: true,
 		logs: true, allow: true, approved: true, episode: investigation.Episode{FirstSeen: rat(40)},
-		episodeOK: true, limits: defaultReadinessLimits}
+		limits: defaultReadinessLimits}
 	h.reader = &fakeReader{t: t, pods: []livePod{liveFixture(pod)}, log: currentLogResult{outcome: collectEmpty}}
 	return h
 }
@@ -66,12 +66,12 @@ func (h *execHarness) deps() readinessDeps {
 			}
 			return h.scan.readiness
 		},
-		episode: func(c, fingerprint string) (investigation.Episode, bool) {
+		episode: func(c, fingerprint string) (investigation.Episode, readinessStop) {
 			h.contexts = append(h.contexts, c)
 			if fingerprint != rFingerprint {
 				h.t.Errorf("episode lookup with fingerprint %q", fingerprint)
 			}
-			return h.episode, h.episodeOK
+			return h.episode, h.episodeErr
 		},
 		limits: h.limits,
 	}

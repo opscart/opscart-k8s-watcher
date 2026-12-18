@@ -30,7 +30,7 @@ const (
 	stopForeignCluster  readinessStop = "foreign_cluster"
 	stopInputRefused    readinessStop = "input_refused"
 	stopTargetUnpinned  readinessStop = "target_unconfirmed"
-	stopEpisodeChanged  readinessStop = "episode_changed"
+	stopEpisodeChanged  readinessStop = "episode_changed" // another episode is active
 	stopPublished       readinessStop = "published_identity_changed"
 	stopNoCollector     readinessStop = "collector_unavailable"
 	stopPrecheck        readinessStop = "live_precheck_failed"
@@ -44,17 +44,39 @@ const (
 	stopNotRepeated     readinessStop = "read_not_repeated" // the reassessment proposed it again
 )
 
+// Episode stops: why the trusted episode source returned no episode. Each is
+// a fixed code; the source never passes on a store error or identifier.
+const (
+	stopEpisodeUnavailable readinessStop = "episode_unavailable"        // no active record, or no trusted source
+	stopEpisodeIncomplete  readinessStop = "episode_history_incomplete" // the record cannot prove its episode
+	stopEpisodeAmbiguous   readinessStop = "episode_ambiguous"          // several records could be the episode
+	stopClusterAmbiguous   readinessStop = "cluster_identity_ambiguous" // the context's physical cluster is unproven
+	stopEpisodeLookup      readinessStop = "episode_lookup_failed"      // the store could not be read
+)
+
+// episodeStop admits only the episode stops above, so a source cannot report
+// any other code through this path.
+func episodeStop(stop readinessStop) readinessStop {
+	switch stop {
+	case stopEpisodeIncomplete, stopEpisodeAmbiguous, stopClusterAmbiguous, stopEpisodeLookup, stopForeignCluster:
+		return stop
+	}
+	return stopEpisodeUnavailable
+}
+
 // readinessDeps is what the executor reads. Every state check is a function
 // so that it is evaluated at the moment of use, not captured once. The
 // executor passes raw dashboard contexts to every function and to the
 // reader, never planner keys. A nil authorizer means no approval: plan only.
-// A nil reader means collection is unavailable.
+// A nil reader means collection is unavailable. episode returns the active
+// episode and "", or one of the episode stops; a nil episode source means no
+// episode can be verified.
 type readinessDeps struct {
 	clock       func() time.Time
 	reporting   func(context string) bool
 	logsAllowed func() bool
 	projection  func(context string) *readinessProjection
-	episode     func(context, fingerprint string) (investigation.Episode, bool)
+	episode     func(context, fingerprint string) (investigation.Episode, readinessStop)
 	authorize   readinessAuthorizer
 	reader      readinessReaderFactory
 	limits      readinessLimits
@@ -227,9 +249,12 @@ func (x *readinessExecution) guard(ctx context.Context) readinessStop {
 		return stopDenied
 	}
 	if x.deps.episode == nil {
-		return stopEpisodeChanged
+		return stopEpisodeUnavailable
 	}
-	if episode, ok := x.deps.episode(p.context, p.fingerprint); !ok || !sameEpisode(episode, p.episode) {
+	switch episode, stop := x.deps.episode(p.context, p.fingerprint); {
+	case stop != "":
+		return episodeStop(stop)
+	case !sameEpisode(episode, p.episode):
 		return stopEpisodeChanged
 	}
 	if mismatch := p.verifyPublished(x.deps.projection(p.context)); mismatch != mismatchNone {

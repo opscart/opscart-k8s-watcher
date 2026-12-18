@@ -140,8 +140,10 @@ func TestReadinessExecStopsWithoutCalls(t *testing.T) {
 			setup: func(h *execHarness, _ *readinessRequest) {
 				h.episode = investigation.Episode{FirstSeen: rat(50), Reopens: 1}
 			}},
-		{name: "history missing", stop: stopEpisodeChanged,
-			setup: func(h *execHarness, _ *readinessRequest) { h.episodeOK = false }},
+		{name: "history missing", stop: stopEpisodeIncomplete,
+			setup: func(h *execHarness, _ *readinessRequest) { h.episodeErr = stopEpisodeIncomplete }},
+		{name: "unrecognized episode code", stop: stopEpisodeUnavailable,
+			setup: func(h *execHarness, _ *readinessRequest) { h.episodeErr = stopCollected }},
 		{name: "ambiguous event", stop: stopPlannerDone,
 			setup: func(h *execHarness, _ *readinessRequest) {
 				pod := readinessPodFixture()

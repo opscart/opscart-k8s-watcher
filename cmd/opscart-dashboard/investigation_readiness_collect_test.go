@@ -381,8 +381,9 @@ func TestReadinessCollectIDs(t *testing.T) {
 	}
 }
 
-// The production wiring has no trusted authorizer or episode source: it
-// plans, and even a test-double approval cannot make it read.
+// The production wiring has no trusted authorizer, and without a persistent
+// store no episode source: it plans, and even a test-double approval cannot
+// make it read.
 func TestReadinessCollectProductionDeps(t *testing.T) {
 	h, api := collectHarness(t, appLog)
 	srv := &server{clusterList: []string{rCluster}, states: map[string]*dashboardState{},
@@ -398,7 +399,7 @@ func TestReadinessCollectProductionDeps(t *testing.T) {
 		t.Fatalf("stop %s", r.stop)
 	}
 	d.authorize = func(investigation.Check, readinessPin) bool { return true }
-	if r = executeReadiness(t.Context(), d, readinessRequestFixture()); r.stop != stopEpisodeChanged {
+	if r = executeReadiness(t.Context(), d, readinessRequestFixture()); r.stop != stopEpisodeUnavailable {
 		t.Fatalf("stop %s", r.stop)
 	}
 	if api.count() != 0 || len(api.resolved) != 0 {
