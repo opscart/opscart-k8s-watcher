@@ -62,6 +62,7 @@ const (
 	NodeOptimizationCheckNodeReadiness           NodeOptimizationVerifiedCheck = "node_readiness"
 	NodeOptimizationCheckStaticPods              NodeOptimizationVerifiedCheck = "static_pod_handling"
 	NodeOptimizationCheckUsableCapacity          NodeOptimizationVerifiedCheck = "usable_capacity"
+	NodeOptimizationCheckHostPorts               NodeOptimizationVerifiedCheck = "host_ports"
 	// NodeOptimizationCheckSupportedSemantics records whether every
 	// scheduling rule the pool's Pods use is modeled. It appears only in
 	// CheckResults.
@@ -145,7 +146,11 @@ type NodeOptimizationRecommendation struct {
 	VerifiedChecks []NodeOptimizationVerifiedCheck
 	Blockers       []NodeOptimizationRecommendationReason
 	Caveats        []string
-	NotEvaluated   []string
+	// ConfigurationWarnings are cluster configuration inconsistencies that
+	// did not change the modeled scheduling, such as a bound claim whose
+	// StorageClass differs from its volume's.
+	ConfigurationWarnings []string
+	NotEvaluated          []string
 	// Evidence contains only evidence relevant to this recommendation's pool.
 	Evidence NodeOptimizationRecommendationEvidence
 	// SnapshotEvidence is scan-wide health context. Only Evidence and genuinely
@@ -346,6 +351,7 @@ func recommendationStatusFromScenario(
 		MemoryHeadroomBytes:           simulation.MemoryHeadroomBytes,
 		VerifiedChecks:                normalizeVerifiedChecks(scenario.VerifiedChecks),
 		Caveats:                       recommendationCaveats(scenario),
+		ConfigurationWarnings:         append([]string(nil), scenario.ConfigurationWarnings...),
 		NotEvaluated:                  nodeOptimizationNotEvaluatedList(),
 		Evidence:                      evidence,
 		SnapshotEvidence:              snapshotEvidence,
@@ -688,6 +694,9 @@ func nodeOptimizationScenarioVerifiedChecks(
 		if hasRequiredPodAntiAffinity(pod) {
 			checks = append(checks, NodeOptimizationCheckRequiredPodAntiAffinity)
 		}
+		if schedulingEvidenceAvailable && podDeclaresHostPorts(pod) {
+			checks = append(checks, NodeOptimizationCheckHostPorts)
+		}
 		if storageEvidenceAvailable && podReferencesPersistentVolumeClaim(pod) {
 			checks = append(checks, NodeOptimizationCheckPersistentVolume)
 		}
@@ -740,6 +749,8 @@ func recommendationReasonCode(raw string) string {
 		return "required_pod_affinity_unsatisfied"
 	case "required_pod_anti_affinity":
 		return "required_pod_anti_affinity_conflict"
+	case "host_port_conflict":
+		return "host_port_conflict"
 	case "heuristic_placement_failed":
 		return "simulation_inconclusive"
 	default:
@@ -824,6 +835,16 @@ func sortRecommendationReasons(reasons []NodeOptimizationRecommendationReason) {
 
 func nodeOptimizationNotEvaluatedList() []string {
 	return append([]string(nil), nodeOptimizationNotEvaluated...)
+}
+
+func nonEmptyStrings(values ...string) []string {
+	var kept []string
+	for _, value := range values {
+		if value != "" {
+			kept = append(kept, value)
+		}
+	}
+	return kept
 }
 
 func compactSortedStrings(values []string) []string {

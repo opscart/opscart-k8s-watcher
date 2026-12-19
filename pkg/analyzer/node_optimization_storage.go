@@ -149,6 +149,10 @@ type nodeOptimizationPodStorage struct {
 	// azureFiles reports that at least one claim is a shared Azure Files
 	// volume, whose mount availability is not verified.
 	azureFiles bool
+	// classMismatches maps each fully bound Azure Files claim whose
+	// StorageClass differs from its volume's to the class detail; the
+	// mismatch is a configuration warning, not a constraint.
+	classMismatches map[string]string
 }
 
 // podStorageEligibleNodeNames resolves Pod -> PVC -> PV and returns the exact
@@ -219,10 +223,17 @@ func podStorageEligibleNodeNames(
 		}
 		switch source.kind {
 		case storageKindAzureFiles:
-			if issue := azureFilesSharedVolumeIssue(claim, volume, source); issue != nil {
+			issue, classWarning := azureFilesSharedVolumeIssue(claim, volume, source)
+			if issue != nil {
 				return result, issue
 			}
 			result.azureFiles = true
+			if classWarning != "" {
+				if result.classMismatches == nil {
+					result.classMismatches = make(map[string]string)
+				}
+				result.classMismatches[claimDisplay] = classWarning
+			}
 		case storageKindNFS, storageKindLocal:
 			if persistentVolumeUsesReadWriteOncePod(claim, volume) {
 				return result, sourceIssue("access_mode_rwop_unsupported", "PersistentVolumeClaim uses ReadWriteOncePod, whose exclusive-use semantics are not modeled")

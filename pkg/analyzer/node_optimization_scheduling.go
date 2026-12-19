@@ -369,16 +369,17 @@ func buildNodeOptimizationTopologySpreadConstraints(
 			minDomains = *constraint.MinDomains
 		}
 
+		// The default nodeAffinityPolicy Honor counts only nodes that pass
+		// the Pod's nodeSelector and required node affinity, evaluated
+		// exactly as destination eligibility evaluates them.
+		nodeAffinity, affinityReason := compileRequiredNodeAffinity(pod)
+		if affinityReason != "" {
+			return nil, affinityReason
+		}
 		domainNodes := make([]NodeOptimizationSchedulingNode, 0, len(nodes))
 		for _, node := range nodes {
-			if !nodeMatchesNodeSelector(node, pod.Spec.NodeSelector) {
+			if !nodeMatchesNodeSelector(node, pod.Spec.NodeSelector) || !nodeAffinity.matches(node.Labels) {
 				continue
-			}
-			if hasRequiredNodeAffinity(pod) {
-				required := pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-				if !nodeMatchesRequiredNodeAffinity(node.Labels, required.NodeSelectorTerms) {
-					continue
-				}
 			}
 			domainNodes = append(domainNodes, node)
 		}
@@ -606,7 +607,8 @@ func podEligibleNodeNames(
 	nodes []NodeOptimizationSchedulingNode,
 	applyNodeSelector bool,
 ) ([]string, string) {
-	if reason := requiredNodeAffinityUnsupportedReason(pod); reason != "" {
+	nodeAffinity, reason := compileRequiredNodeAffinity(pod)
+	if reason != "" {
 		return nil, reason
 	}
 
@@ -618,11 +620,8 @@ func podEligibleNodeNames(
 		if applyNodeSelector && !nodeMatchesNodeSelector(node, pod.Spec.NodeSelector) {
 			continue
 		}
-		if hasRequiredNodeAffinity(pod) {
-			required := pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-			if !nodeMatchesRequiredNodeAffinity(node.Labels, required.NodeSelectorTerms) {
-				continue
-			}
+		if !nodeAffinity.matches(node.Labels) {
+			continue
 		}
 		if podHardTaintCompatibilityReason(pod, hardTaintsForNode(node)) != "" {
 			continue
@@ -679,11 +678,9 @@ func unsupportedPodSchedulingConstraintReason(pod corev1.Pod, storageEvidenceAva
 	if _, reason := buildNodeOptimizationRequiredAntiAffinityTerms(pod); reason != "" {
 		return reason
 	}
-	for _, container := range append(append([]corev1.Container(nil), pod.Spec.InitContainers...), pod.Spec.Containers...) {
-		for _, port := range container.Ports {
-			if port.HostPort != 0 {
-				return "host-port scheduling conflicts are not modeled yet"
-			}
+	if podDeclaresHostPorts(pod) {
+		if _, reason := nodeOptimizationPodHostPorts(pod); reason != "" {
+			return reason
 		}
 	}
 	return unsupportedPodStorageSchedulingReason(pod, storageEvidenceAvailable)
@@ -731,76 +728,4 @@ func firstUnsupportedPodRequestResource(pod corev1.Pod) string {
 		return ""
 	}
 	return names[0]
-}
-
-func requiredNodeAffinityUnsupportedReason(pod corev1.Pod) string {
-	if !hasRequiredNodeAffinity(pod) {
-		return ""
-	}
-
-	required := pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-	for _, term := range required.NodeSelectorTerms {
-		if len(term.MatchFields) > 0 {
-			return "required node affinity matchFields are not modeled yet"
-		}
-		for _, expression := range term.MatchExpressions {
-			switch expression.Operator {
-			case corev1.NodeSelectorOpIn, corev1.NodeSelectorOpExists:
-			default:
-				return fmt.Sprintf(
-					"required node affinity operator %s is not modeled yet",
-					expression.Operator,
-				)
-			}
-		}
-	}
-	return ""
-}
-
-func nodeMatchesRequiredNodeAffinity(
-	labels map[string]string,
-	terms []corev1.NodeSelectorTerm,
-) bool {
-	for _, term := range terms {
-		if nodeMatchesAffinityTerm(labels, term) {
-			return true
-		}
-	}
-	return false
-}
-
-func nodeMatchesAffinityTerm(labels map[string]string, term corev1.NodeSelectorTerm) bool {
-	if len(term.MatchExpressions) == 0 && len(term.MatchFields) == 0 {
-		return false
-	}
-	if len(term.MatchFields) > 0 {
-		return false
-	}
-
-	for _, expression := range term.MatchExpressions {
-		switch expression.Operator {
-		case corev1.NodeSelectorOpIn:
-			value, ok := labels[expression.Key]
-			if !ok || !stringSliceContains(expression.Values, value) {
-				return false
-			}
-		case corev1.NodeSelectorOpExists:
-			if _, ok := labels[expression.Key]; !ok {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-
-	return true
-}
-
-func stringSliceContains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }

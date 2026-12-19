@@ -435,6 +435,7 @@ var nodeOptimizationReasonGroupLabels = map[string]string{
 	"topology_spread_conflict":               "Pods hit a topology spread conflict",
 	"required_pod_affinity_unsatisfied":      "Pods had unsatisfied required Pod affinity",
 	"required_pod_anti_affinity_conflict":    "Pods had a required Pod anti-affinity conflict",
+	"host_port_conflict":                     "Pods had a host-port conflict in the modeled placement",
 	"simulation_inconclusive":                "candidates were inconclusive under the placement heuristic",
 	"simulation_blocked":                     "candidates were blocked",
 	"simulation_evidence_inconsistent":       "candidates had inconsistent simulation evidence",
@@ -669,6 +670,8 @@ var nodeOptimizationCheckLabels = map[analyzer.NodeOptimizationVerifiedCheck]str
 	analyzer.NodeOptimizationCheckNodeReadiness:           "Node readiness",
 	analyzer.NodeOptimizationCheckStaticPods:              "Static Pod handling",
 	analyzer.NodeOptimizationCheckUsableCapacity:          "Usable capacity",
+	analyzer.NodeOptimizationCheckHostPorts:               "Host ports",
+	analyzer.NodeOptimizationCheckSupportedSemantics:      "Scheduling constraints",
 }
 
 func nodeOptimizationCheckLabel(check analyzer.NodeOptimizationVerifiedCheck) string {

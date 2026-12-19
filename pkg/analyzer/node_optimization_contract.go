@@ -109,6 +109,7 @@ var nodeOptimizationBlockerChecks = map[string]NodeOptimizationVerifiedCheck{
 	"topology_spread_constraint":         NodeOptimizationCheckTopologySpread,
 	"required_pod_affinity":              NodeOptimizationCheckRequiredPodAffinity,
 	"required_pod_anti_affinity":         NodeOptimizationCheckRequiredPodAntiAffinity,
+	"host_port_conflict":                 NodeOptimizationCheckHostPorts,
 }
 
 // nodeOptimizationCheckResults gives every applicable check an outcome. Only

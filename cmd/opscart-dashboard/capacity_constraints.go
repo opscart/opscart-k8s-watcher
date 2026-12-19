@@ -38,8 +38,8 @@ func capacityConstraintLead(evidence analyzer.NodeOptimizationConstraintEvidence
 	if evidence.AffectedPodCount == 0 {
 		return ""
 	}
-	subject := countNoun(evidence.AffectedPodCount, "Pod uses", "Pods use")
-	return fmt.Sprintf("%s storage or scheduling constraints that the simulation does not model or lacks evidence for, so no placement was attempted for this pool.", subject)
+	subject := countNoun(evidence.AffectedPodCount, "Pod has", "Pods have")
+	return fmt.Sprintf("%s scheduling or storage constraints that OpsCart cannot fully evaluate, so no placement was attempted for this pool.", subject)
 }
 
 func buildCapacityConstraints(evidence analyzer.NodeOptimizationConstraintEvidence) capacityConstraints {

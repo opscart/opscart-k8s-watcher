@@ -34,12 +34,19 @@ type capacityPool struct {
 	Checks                                                                                                []capacityCheck
 	Placements                                                                                            int
 	PlacementHref                                                                                         string
-	CandidateHref, CandidateSummary                                                                       string
-	// Lead, Constraints and Observation explain an insufficient-evidence
-	// pool from structured evidence. Observation is resource-only.
-	Lead        string
-	Constraints capacityConstraints
-	Observation *capacityObservation
+	CandidateSummary                                                                                      string
+	// CandidateTable renders the opened pool's candidate outcomes from the
+	// page's own snapshot, so they never come from a different generation.
+	CandidateTable template.HTML
+	// RefreshHref reloads the page on the same cluster, tab, pool and
+	// filter; it is offered when lazy evidence belongs to a newer snapshot.
+	RefreshHref string
+	// Lead, LeadDetail, Constraints and Observation explain an
+	// insufficient-evidence pool from structured evidence. Observation is
+	// resource-only.
+	Lead, LeadDetail string
+	Constraints      capacityConstraints
+	Observation      *capacityObservation
 }
 
 func (p capacityPool) Headroom() []capacityHeadroom {
@@ -99,6 +106,14 @@ func (srv *server) serveCapacitySimulation(w http.ResponseWriter, r *http.Reques
 			}
 			p := buildCapacityPool(rec, ctx)
 			p.Open = r.URL.Query().Get("pool_id") == rec.PoolID && rec.PoolID != ""
+			if p.Open {
+				p.CandidateTable = capacityCandidateTableHTML(&rec)
+				refresh := url.Values{"tab": {"capacity"}, "cluster": {ctx}, "pool_id": {rec.PoolID}}
+				if page.Filter != "" {
+					refresh.Set("result", page.Filter)
+				}
+				p.RefreshHref = "/infrastructure?" + refresh.Encode() + "#" + p.ID
+			}
 			page.Pools = append(page.Pools, p)
 		}
 	}
@@ -145,10 +160,10 @@ func capacityCandidateReason(c analyzer.NodeOptimizationCandidateOutcome) string
 		return "All modeled movable Pods placed"
 	}
 	if c.ReasonCode != "" {
-		return strings.ReplaceAll(c.ReasonCode, "_", " ")
+		return capacityReasonText(c.ReasonCode)
 	}
 	if c.RawReason != "" {
-		return strings.ReplaceAll(c.RawReason, "_", " ")
+		return capacityReasonText(c.RawReason)
 	}
 	if c.Classification == analyzer.NodeOptimizationClassificationInconclusive {
 		return "A valid placement was not found; one may still exist"
@@ -205,6 +220,8 @@ func buildCapacityPool(rec analyzer.NodeOptimizationRecommendation, ctx string) 
 		p.Finding = "Simulation work budget reached"
 	case p.Inconclusive:
 		p.Finding = "Placement search did not prove a fit or blocker"
+	case p.Insufficient && rec.Constraints.AffectedPodCount > 0:
+		p.Finding = countNoun(rec.Constraints.AffectedPodCount, "Pod with constraints OpsCart cannot fully evaluate", "Pods with constraints OpsCart cannot fully evaluate")
 	case p.Insufficient:
 		p.Finding = "Required scheduling evidence unavailable"
 	case p.NoCandidate:
@@ -214,7 +231,9 @@ func buildCapacityPool(rec analyzer.NodeOptimizationRecommendation, ctx string) 
 	p.EvidenceHref = "/node-optimization/evidence?" + query.Encode()
 	query.Set("generation", strconv.FormatUint(rec.Model.Snapshot.Generation, 10))
 	p.PlacementHref = "/infrastructure/capacity-placements?" + query.Encode()
-	p.CandidateHref = "/infrastructure/capacity-candidates?" + query.Encode()
+	for _, warning := range rec.ConfigurationWarnings {
+		p.Warnings = append(p.Warnings, "Configuration warning: "+warning+".")
+	}
 	if rec.Disclosure.CandidateUnavailable {
 		p.Warnings = append(p.Warnings, "The simulated removal candidate is already unavailable or does not accept new Pods. This does not show that a healthy node can be removed.")
 	}
@@ -239,6 +258,12 @@ func buildCapacityPool(rec analyzer.NodeOptimizationRecommendation, ctx string) 
 	}
 	if p.Insufficient {
 		p.Lead = capacityConstraintLead(rec.Constraints)
+		if p.Lead != "" {
+			p.LeadDetail = "Placement feasibility remains unknown."
+			if rec.CapacityObservation != nil {
+				p.LeadDetail = "Resource capacity observations are available. Placement feasibility remains unknown."
+			}
+		}
 		p.Constraints = buildCapacityConstraints(rec.Constraints)
 		p.Observation = buildCapacityObservation(rec.CapacityObservation)
 	}
@@ -272,6 +297,9 @@ func buildCapacityPool(rec analyzer.NodeOptimizationRecommendation, ctx string) 
 	}
 	for _, c := range rec.CheckResults {
 		l, t := capacityCheckOutcome(c.Outcome)
+		if c.Check == analyzer.NodeOptimizationCheckSupportedSemantics {
+			l = capacitySemanticsOutcome(c.Outcome, l)
+		}
 		icon := "·"
 		if c.Outcome == analyzer.NodeOptimizationCheckPassed {
 			icon = "✓"
@@ -286,7 +314,7 @@ func capacityReasonFinding(r analyzer.NodeOptimizationRecommendationReason) stri
 		return fmt.Sprintf("%s short by %s", strings.ReplaceAll(s.Resource, "_", " "), capacityAmount(s.Resource, s.Amount))
 	}
 	if r.Code != "" {
-		return strings.ReplaceAll(r.Code, "_", " ")
+		return capacityReasonText(r.Code)
 	}
 	return "See blocking evidence"
 }
@@ -312,4 +340,39 @@ func capacityCheckOutcome(o analyzer.NodeOptimizationCheckOutcome) (string, stri
 	default:
 		return "Not evaluated", "muted"
 	}
+}
+
+// capacitySemanticsOutcome words the scheduling-constraints check: it
+// reports whether every constraint the pool's Pods use is modeled.
+func capacitySemanticsOutcome(o analyzer.NodeOptimizationCheckOutcome, fallback string) string {
+	switch o {
+	case analyzer.NodeOptimizationCheckPassed:
+		return "Fully supported"
+	case analyzer.NodeOptimizationCheckUnsupported:
+		return "Partially supported"
+	default:
+		return fallback
+	}
+}
+
+// capacityReasonTexts words the analyzer's stable reason codes for operators.
+var capacityReasonTexts = map[string]string{
+	"insufficient_cpu":                            "Not enough CPU on the remaining nodes",
+	"insufficient_memory":                         "Not enough memory on the remaining nodes",
+	"insufficient_pod_slots":                      "Not enough Pod slots on the remaining nodes",
+	"pod_exceeds_node_capacity":                   "A Pod is larger than any node it may use",
+	"no_eligible_destination":                     "A Pod has no eligible destination",
+	"topology_spread_conflict":                    "Topology spread could not be satisfied in the modeled placement",
+	"required_pod_affinity_unsatisfied":           "Required Pod affinity could not be satisfied in the modeled placement",
+	"required_pod_anti_affinity_conflict":         "Required Pod anti-affinity could not be satisfied in the modeled placement",
+	"host_port_conflict":                          "Host ports conflicted in the modeled placement",
+	"simulation_inconclusive":                     "A valid placement was not found; one may still exist",
+	analyzer.NodeOptimizationBudgetExceededReason: "Simulation work budget reached",
+}
+
+func capacityReasonText(code string) string {
+	if text, ok := capacityReasonTexts[code]; ok {
+		return text
+	}
+	return strings.ReplaceAll(code, "_", " ")
 }

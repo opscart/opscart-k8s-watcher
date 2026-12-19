@@ -176,10 +176,12 @@ func TestCapacityFragmentsArePinnedToRenderedGeneration(t *testing.T) {
 	state.mu.Unlock()
 	page := httptest.NewRecorder()
 	srv.handleInfrastructurePage(page, httptest.NewRequest("GET", "/infrastructure?tab=capacity&cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil))
-	for _, path := range []string{"capacity-placements", "capacity-candidates"} {
-		if !strings.Contains(page.Body.String(), "/infrastructure/"+path+"?cluster=one&amp;generation=42&amp;pool_id=") {
-			t.Errorf("%s link does not carry the rendered generation", path)
-		}
+	if !strings.Contains(page.Body.String(), "/infrastructure/capacity-placements?cluster=one&amp;generation=42&amp;pool_id=") {
+		t.Error("capacity-placements link does not carry the rendered generation")
+	}
+	// Candidate outcomes are rendered from the page's own snapshot.
+	if strings.Contains(page.Body.String(), "/infrastructure/capacity-candidates?") || !strings.Contains(page.Body.String(), "Stopped after first feasible candidate") {
+		t.Error("candidate outcomes are not rendered inline from the page snapshot")
 	}
 	for _, tc := range []struct {
 		path    string

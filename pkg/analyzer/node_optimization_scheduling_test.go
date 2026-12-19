@@ -795,7 +795,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceSkipsUnsup
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "1000m", "1Gi")
 	pod.Spec.Affinity = optimizationRequiredNodeAffinity(
 		corev1.NodeSelectorRequirement{
-			Key: "workload", Operator: corev1.NodeSelectorOpNotIn, Values: []string{"batch"},
+			Key: "workload", Operator: corev1.NodeSelectorOpDoesNotExist,
 		},
 	)
 
@@ -810,7 +810,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceSkipsUnsup
 	if got.UnsupportedConstraintPodCount != 1 {
 		t.Fatalf("UnsupportedConstraintPodCount = %d, want 1", got.UnsupportedConstraintPodCount)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "operator NotIn is not modeled yet") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "operator DoesNotExist is not modeled yet") {
 		t.Fatalf("warnings = %#v, want unsupported-operator warning", got.Warnings)
 	}
 }
@@ -1208,11 +1208,11 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnDeferredSchedulingC
 			wantReason: "requested resource example.com/device",
 		},
 		{
-			name: "host port",
+			name: "init container host port",
 			configure: func(pod *corev1.Pod) {
-				pod.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 8080, HostPort: 8080}}
+				pod.Spec.InitContainers = []corev1.Container{{Name: "init", Ports: []corev1.ContainerPort{{ContainerPort: 8080, HostPort: 8080}}}}
 			},
-			wantReason: "host-port scheduling conflicts",
+			wantReason: "host ports on init containers are not modeled",
 		},
 	}
 

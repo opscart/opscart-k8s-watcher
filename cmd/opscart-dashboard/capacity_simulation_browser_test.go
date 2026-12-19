@@ -47,6 +47,10 @@ func TestCapacitySimulationBrowser(t *testing.T) {
 		}
 		if c == analyzer.NodeOptimizationClassificationInsufficientEvidence {
 			capacityBrowserInsufficientEvidence(&rec)
+			rec.CheckResults = []analyzer.NodeOptimizationCheckResult{
+				{Check: analyzer.NodeOptimizationCheckCPUCapacity, Outcome: analyzer.NodeOptimizationCheckInsufficientEvidence},
+				{Check: analyzer.NodeOptimizationCheckSupportedSemantics, Outcome: analyzer.NodeOptimizationCheckUnsupported},
+			}
 		}
 		recs = append(recs, rec)
 	}

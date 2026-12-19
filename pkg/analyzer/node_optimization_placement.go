@@ -31,7 +31,7 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 func nodeOptimizationSimulationCaveats() []string {
 	return []string{
 		"models CPU and memory requests and allocatable Pod count only",
-		"does not model scheduling constraints beyond supplied eligible-node sets, compiled hard topology spread constraints, and compiled required inter-Pod affinity",
+		"does not model scheduling constraints beyond supplied eligible-node sets, compiled hard topology spread constraints, compiled required inter-Pod affinity, and compiled host-port reservations",
 	}
 }
 
@@ -291,7 +291,10 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		if affinityI, affinityJ := requiredAffinitySortValue(pods[i]), requiredAffinitySortValue(pods[j]); affinityI != affinityJ {
 			return affinityI < affinityJ
 		}
-		return requiredAntiAffinitySortValue(pods[i]) < requiredAntiAffinitySortValue(pods[j])
+		if antiI, antiJ := requiredAntiAffinitySortValue(pods[i]), requiredAntiAffinitySortValue(pods[j]); antiI != antiJ {
+			return antiI < antiJ
+		}
+		return hostPortSortValue(pods[i]) < hostPortSortValue(pods[j])
 	})
 
 	bins := capacity.bins
@@ -307,6 +310,7 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		topologyBlockedReason := ""
 		affinityBlockedReason := ""
 		antiAffinityBlockedReason := ""
+		hostPortBlockedReason := ""
 		podInterPod := interPod.forPod(pod)
 		// Bins and eligible names are both sorted and unique, so one forward
 		// cursor answers membership without building a per-Pod set.
@@ -347,6 +351,18 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 			if nextCPU > input.NodeCPUCapacityMilli || nextMem > input.NodeMemoryCapacityBytes ||
 				bins[i].podsUsed >= input.NodePodCapacity {
 				continue
+			}
+
+			if len(pod.hostPorts) > 0 {
+				if !meter.charge(hostPortWork(pod.hostPorts, bins[i].hostPorts)) {
+					return budgetExceededNodeOptimizationResult(result, "during constraint evaluation")
+				}
+				if allowed, reason := hostPortPlacementAllowed(pod, bins[i].hostPorts, bins[i].name); !allowed {
+					if hostPortBlockedReason == "" {
+						hostPortBlockedReason = reason
+					}
+					continue
+				}
 			}
 
 			if units := topologySpreadWork(pod, result.Placements); units > 0 && !meter.charge(units) {
@@ -445,6 +461,9 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 			} else if antiAffinityBlockedReason != "" {
 				reason = "required_pod_anti_affinity"
 				message = antiAffinityBlockedReason + "; deterministic placement could not prove a valid assignment"
+			} else if hostPortBlockedReason != "" {
+				reason = "host_port_conflict"
+				message = hostPortBlockedReason + "; deterministic placement could not prove a valid assignment"
 			}
 			result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
 				Reason:  reason,
@@ -457,6 +476,9 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		bins[bestIndex].cpuUsed = bestCPUUsed
 		bins[bestIndex].memUsed = bestMemoryUsed
 		bins[bestIndex].podsUsed++
+		if len(pod.hostPorts) > 0 {
+			bins[bestIndex].hostPorts = append(bins[bestIndex].hostPorts, pod.hostPorts...)
+		}
 		result.PlacedPodCount++
 		result.Placements = append(result.Placements, NodeOptimizationPlacement{
 			Namespace: pod.Namespace,
@@ -492,7 +514,10 @@ func nodeOptimizationPodValidationLess(a, b NodeOptimizationPodInput) bool {
 	if affinityA, affinityB := requiredAffinitySortValue(a), requiredAffinitySortValue(b); affinityA != affinityB {
 		return affinityA < affinityB
 	}
-	return requiredAntiAffinitySortValue(a) < requiredAntiAffinitySortValue(b)
+	if antiA, antiB := requiredAntiAffinitySortValue(a), requiredAntiAffinitySortValue(b); antiA != antiB {
+		return antiA < antiB
+	}
+	return hostPortSortValue(a) < hostPortSortValue(b)
 }
 
 func topologySpreadConstraintSortValue(pod NodeOptimizationPodInput) string {

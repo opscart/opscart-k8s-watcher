@@ -56,6 +56,11 @@ type NodeOptimizationPodInput struct {
 	requiredAntiAffinityTerms []nodeOptimizationRequiredPodAffinityTerm
 	interPodAffinityState     *nodeOptimizationInterPodAffinityState
 
+	// hostPorts are the Pod's host-port reservations. Conflicts with fixed
+	// residents are already applied to EligibleNodeNames; placement checks
+	// conflicts with other relocated Pods (node_optimization_host_ports.go).
+	hostPorts []nodeOptimizationHostPort
+
 	// sourceNodeName is the node the Pod runs on in the snapshot. Eligibility
 	// proofs apply only to Pods on the removed node (see
 	// nodeOptimizationPodMustMove).
@@ -209,7 +214,10 @@ type NodeOptimizationScenario struct {
 	DaemonSetCPUPerNodeMilli    int64
 	DaemonSetMemoryPerNodeBytes int64
 	SchedulingCaveats           []string
-	VerifiedChecks              []NodeOptimizationVerifiedCheck
+	// ConfigurationWarnings are inconsistencies in the cluster's own
+	// configuration that did not change the modeled scheduling.
+	ConfigurationWarnings []string
+	VerifiedChecks        []NodeOptimizationVerifiedCheck
 	// movablePodKeys is the deterministic identity proof used to ensure that a
 	// positive recommendation exposes exactly one assignment per movable Pod.
 	movablePodKeys []string
@@ -483,6 +491,18 @@ func buildNMinusOneNodeOptimizationScenarios(
 	workloadDemandByPool := make(map[CostPoolKey]nodeOptimizationNodeLoad)
 	capacityOverflowByPool := make(map[CostPoolKey]bool)
 	azureFilesPodsByPool := make(map[CostPoolKey]int)
+	storageClassMismatchesByPool := make(map[CostPoolKey]map[string]string)
+	// fixedHostPortsByPool holds the host-port reservations of DaemonSet and
+	// static Pods, which keep their node in every candidate.
+	fixedHostPortsByPool := make(map[CostPoolKey]*nodeOptimizationFixedHostPorts)
+	fixedHostPortsFor := func(key CostPoolKey) *nodeOptimizationFixedHostPorts {
+		fixed := fixedHostPortsByPool[key]
+		if fixed == nil {
+			fixed = &nodeOptimizationFixedHostPorts{}
+			fixedHostPortsByPool[key] = fixed
+		}
+		return fixed
+	}
 
 	podNameCounts := make(map[string]int, len(pods))
 	persistentVolumeClaimPodCounts := make(map[string]int)
@@ -713,6 +733,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 				staticPodsByPool[key] = names
 			}
 			names[input.NodeName] = append(names[input.NodeName], input.Namespace+"/"+input.PodName)
+			fixedHostPortsFor(key).add(pod)
 			continue
 		}
 
@@ -783,6 +804,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 
 		if input.WorkloadKind == "DaemonSet" {
 			daemonPodsByPool[key] = append(daemonPodsByPool[key], pod)
+			fixedHostPortsFor(key).add(pod)
 			ownerUID, ok := daemonSetControllerUID(pod)
 			if !ok {
 				warning := fmt.Sprintf(
@@ -986,6 +1008,27 @@ func buildNMinusOneNodeOptimizationScenarios(
 				if storage.azureFiles {
 					azureFilesPodsByPool[key]++
 				}
+				for claim, detail := range storage.classMismatches {
+					if storageClassMismatchesByPool[key] == nil {
+						storageClassMismatchesByPool[key] = make(map[string]string)
+					}
+					storageClassMismatchesByPool[key][claim] = detail
+				}
+				if podDeclaresHostPorts(pod) {
+					// Ports were validated with the Pod's other constraints.
+					ports, _ := nodeOptimizationPodHostPorts(pod)
+					fixed := fixedHostPortsFor(key)
+					if fixed.reason != "" {
+						summary.UnsupportedConstraintPodCount++
+						addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue(
+							"host_port_resident_unsupported",
+							"a DaemonSet or static Pod in this pool declares host ports that are not modeled, so host-port conflicts cannot be evaluated",
+						).withDetail(fixed.reason))
+						continue
+					}
+					eligible = fixed.withoutConflicts(eligible, ports)
+					scenarioPods[i].hostPorts = ports
+				}
 				scenarioPods[i].EligibleNodeNames = eligible
 				if len(eligible) == 0 {
 					summary.SchedulingBlockedPodCount++
@@ -1054,6 +1097,11 @@ func buildNMinusOneNodeOptimizationScenarios(
 				if hasRequiredNodeAffinity(pod) {
 					summary.UnsupportedConstraintPodCount++
 					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue("scheduling_evidence_required", "required node affinity cannot be evaluated without scheduling evidence"))
+					continue
+				}
+				if podDeclaresHostPorts(pod) {
+					summary.UnsupportedConstraintPodCount++
+					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue("scheduling_evidence_required", "host-port conflicts cannot be evaluated without scheduling evidence"))
 					continue
 				}
 			}
@@ -1273,6 +1321,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 			DaemonSetCPUPerNodeMilli:    daemonCPUPerNode,
 			DaemonSetMemoryPerNodeBytes: daemonMemPerNode,
 			SchedulingCaveats:           caveats,
+			ConfigurationWarnings:       nonEmptyStrings(storageClassMismatchWarning(storageClassMismatchesByPool[key])),
 			VerifiedChecks:              nodeOptimizationScenarioVerifiedChecks(movablePodsByPool[key], evidence != nil, storageEvidence != nil, daemonSetCount, len(staticPodsByPool[key]) > 0),
 			movablePodKeys:              nodeOptimizationMovablePodKeys(movablePodsByPool[key]),
 		})

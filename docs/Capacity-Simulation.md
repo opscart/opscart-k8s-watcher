@@ -14,13 +14,30 @@ or cloud calls of its own.
   Pod-slot capacity and the usable capacity of each node. Fixed DaemonSet and
   static Pod overhead is subtracted first. Live utilization is not used.
 - **Scheduling constraints.** Node readiness and cordon state, allocatable Pod
-  limits, node selectors, required node affinity, taints and tolerations, hard
-  topology spread, required Pod affinity and anti-affinity, and PVC/PV storage
-  topology are evaluated where the snapshot carries the evidence. The
+  limits, node selectors, required node affinity (`In`, `NotIn` and `Exists`;
+  a node without the label satisfies `NotIn`), taints and tolerations, hard
+  topology spread, required Pod affinity and anti-affinity, host ports, and
+  PVC/PV storage topology are evaluated where the snapshot carries the
+  evidence. `DoesNotExist`, `Gt`, `Lt` and `matchFields` in required node
+  affinity are reported as unsupported. The
   **Scheduling evidence** section of each result lists every check and its
   outcome; unsupported or missing evidence is reported rather than assumed.
 - **Bounded search.** Placement is deterministic greedy best-fit-decreasing. The
   first feasible candidate ends the search and total work is bounded.
+
+## Host ports
+
+Only container ports with a `hostPort` reserve a port on a node; ordinary
+container ports and Service ports do not. As in the scheduler, a reservation is
+its host port, protocol (TCP when unset) and host IP (`0.0.0.0` when unset); a
+`0.0.0.0` reservation conflicts with every address on the same port and
+protocol. DaemonSet and static Pods keep their ports on the nodes they stay on,
+so a node where one of them holds a conflicting port is not a destination.
+Relocated Pods are checked against each other as they are placed. A Pod that
+could not be placed because of a port conflict leaves the result inconclusive,
+not blocked. Host ports on init containers, the IPv6 address `::`, and host IPs
+that are not canonical IP addresses are reported as unsupported, because
+scheduler versions treat them differently.
 
 ## Storage
 
@@ -31,11 +48,23 @@ access modes.
 
 | Volume source | Treatment |
 |---------------|-----------|
-| Azure Files: in-tree `azureFile` (evaluated as `file.csi.azure.com` under CSI migration) or CSI `file.csi.azure.com` | Modeled when claim and volume both offer only ReadWriteMany, the claim's modes are offered by the volume, their storage classes match (a static volume needs no class) and the volume uses Filesystem mode. PV node affinity is honoured; zone or region labels on the PV are not modeled. |
+| Azure Files: in-tree `azureFile` (evaluated as `file.csi.azure.com` under CSI migration) or CSI `file.csi.azure.com` | Modeled when claim and volume both offer only ReadWriteMany, the claim's modes are offered by the volume, both use Filesystem mode, and their storage classes match (a static volume needs no class) or the claim's binding is complete. PV node affinity is honoured; zone or region labels on the PV are not modeled. |
 | NFS | Modeled as before. |
 | Local | Modeled through required PV node affinity. |
 | Azure Disk, other CSI drivers, other in-tree sources | Not modeled: the pool reports insufficient evidence. |
 | ReadWriteOncePod, ambiguous sources, contradictory binding | Not modeled: the pool reports insufficient evidence. |
+
+Storage classes are resolved as Kubernetes resolves them: the legacy
+`volume.beta.kubernetes.io/storage-class` annotation wins over the spec field,
+and an absent class is the empty class. Kubernetes compares classes only while
+it binds a claim; an existing binding is kept whatever the class names. So an
+Azure Files claim whose class differs from its volume's is still modeled when
+the binding is complete: both are Bound, the claim names the volume, the
+volume's claimRef matches the claim's namespace, name and UID, and the claim
+carries `pv.kubernetes.io/bind-completed`. The result then shows the mismatch
+as a configuration warning. Without that evidence the mismatch stays a
+constraint. The exception applies only to Azure Files, and the class name is
+never used to identify the storage driver.
 
 A storage gap affects only the pools of the Pods that mount the volume. Shared
 mount availability, network access, credentials and CSINode volume limits are
@@ -60,9 +89,10 @@ These are resource arithmetic only. They are not a placement result and do not
 show that the workloads fit.
 
 Each result shows the snapshot time, generation and algorithm version it was
-computed from. Candidate outcomes and placements load on demand and are tied to
-that generation; if a newer simulation has been published since the page loaded,
-reload the page.
+computed from. Candidate outcomes are rendered with the page from that same
+result. Placements load on demand and are tied to its generation; if a newer
+simulation has been published since the page loaded, they are not mixed in, and
+the page offers a reload that keeps the selected cluster, pool and filter.
 
 ## Limitations
 

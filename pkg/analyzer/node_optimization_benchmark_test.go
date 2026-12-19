@@ -25,6 +25,9 @@ type optimizationWorkloadShape struct {
 	// residentAnti puts the simulated pool's Pods under required
 	// anti-affinity declared only by Pods in a second pool.
 	residentAnti bool
+	// hostPortEvery gives every k-th Pod one of twenty host ports (0 =
+	// none), so relocated Pods contend for ports on the same nodes.
+	hostPortEvery int
 }
 
 var optimizationWorkloadShapes = []optimizationWorkloadShape{
@@ -34,6 +37,8 @@ var optimizationWorkloadShapes = []optimizationWorkloadShape{
 	{name: "fail-10pools", pools: 10, podCPU: "370m", fail: true},
 	{name: "fit-1pool-anti20pct", pools: 1, podCPU: "300m", antiEvery: 5},
 	{name: "fit-resident-anti", pools: 2, podCPU: "300m", residentAnti: true},
+	{name: "fit-1pool-hostport10pct", pools: 1, podCPU: "300m", hostPortEvery: 10},
+	{name: "fail-1pool-hostport10pct", pools: 1, podCPU: "370m", fail: true, hostPortEvery: 10},
 }
 
 // optimizationWorkload builds nodes of 4 CPU / 8 GiB and pods of 64 MiB.
@@ -62,6 +67,10 @@ func optimizationWorkload(shape optimizationWorkloadShape, nodeCount, podCount i
 		pod.Labels = map[string]string{"app": group}
 		if shape.antiEvery > 0 && i%shape.antiEvery == 0 {
 			pod.Spec.Affinity = optimizationAntiAffinity(corev1.LabelHostname, group)
+		}
+		if shape.hostPortEvery > 0 && i%shape.hostPortEvery == 0 {
+			port := int32(8000 + (i/shape.hostPortEvery)%20)
+			pod.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: port, HostPort: port}}
 		}
 		if shape.residentAnti && pool == 1 {
 			pod.Labels = map[string]string{"app": "resident-" + strconv.Itoa(indexInPool)}

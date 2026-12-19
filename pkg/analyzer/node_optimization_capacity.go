@@ -14,6 +14,10 @@ type nodeOptimizationBin struct {
 	cpuUsed  int64
 	memUsed  int64
 	podsUsed int64
+	// hostPorts are the reservations of relocated Pods assigned to this bin
+	// in the current attempt; fixed residents' ports are applied through
+	// eligibility instead.
+	hostPorts []nodeOptimizationHostPort
 }
 
 // nodeOptimizationCandidateCapacity is the capacity relocated Pods can

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"html/template"
 	"net/http"
 
@@ -17,6 +18,8 @@ type capacityCandidateRows struct {
 
 var capacityCandidatesTmpl = template.Must(template.New("candidates").Parse(`<div class="capacity-scroll"><table class="capacity-stack" aria-label="Candidate outcomes"><thead><tr><th scope="col">Candidate</th><th scope="col">Result</th><th scope="col">Explanation</th>{{if .Resource}}<th scope="col">CPU left (resource-only)</th><th scope="col">Memory left (resource-only)</th><th scope="col">Pod slots left (resource-only)</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr><td data-label="Candidate">{{.Node}}</td><td data-label="Result"><span class="capacity-badge capacity-{{.Tone}}">{{.Label}}</span></td><td data-label="Explanation">{{.Explanation}}</td>{{if $.Resource}}<td data-label="CPU left (resource-only)">{{.CPU}}</td><td data-label="Memory left (resource-only)">{{.Memory}}</td><td data-label="Pod slots left (resource-only)">{{.Slots}}</td>{{end}}</tr>{{end}}</tbody></table></div>{{if .Resource}}<p class="capacity-note">Resource-only columns subtract every workload request from the usable capacity of the remaining nodes. They do not evaluate scheduling or storage constraints.</p>{{end}}`))
 
+// handleCapacityCandidates serves the candidate table on its own, for
+// direct links; the page renders it inline from its own snapshot.
 func (srv *server) handleCapacityCandidates(w http.ResponseWriter, r *http.Request) {
 	ctx := srv.activeCtx(r)
 	state := srv.getState(ctx)
@@ -31,6 +34,14 @@ func (srv *server) handleCapacityCandidates(w http.ResponseWriter, r *http.Reque
 		http.NotFound(w, r)
 		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = capacityCandidatesTmpl.Execute(w, capacityCandidateTable(rec))
+}
+
+// capacityCandidateTable lists every candidate outcome of one recommendation,
+// with resource-only columns when the pool has a capacity observation.
+func capacityCandidateTable(rec *analyzer.NodeOptimizationRecommendation) capacityCandidateRows {
 	data := capacityCandidateRows{Rows: make([]capacityCandidate, 0, len(rec.CandidateOutcomes))}
 	resource := capacityResourceCandidates(rec.CapacityObservation)
 	data.Resource = resource != nil
@@ -45,9 +56,20 @@ func (srv *server) handleCapacityCandidates(w http.ResponseWriter, r *http.Reque
 		}
 		data.Rows = append(data.Rows, row)
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = capacityCandidatesTmpl.Execute(w, data)
+	return data
+}
+
+// capacityCandidateTableHTML renders the candidate table for the page. A
+// pool's candidates are bounded by its node count.
+func capacityCandidateTableHTML(rec *analyzer.NodeOptimizationRecommendation) template.HTML {
+	if len(rec.CandidateOutcomes) == 0 {
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := capacityCandidatesTmpl.Execute(&buf, capacityCandidateTable(rec)); err != nil {
+		return ""
+	}
+	return template.HTML(buf.String())
 }
 
 // capacityResourceCandidates formats each candidate's resource-only

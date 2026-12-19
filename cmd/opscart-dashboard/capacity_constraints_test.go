@@ -115,7 +115,8 @@ func TestCapacitySimulationRendersStructuredInsufficientEvidence(t *testing.T) {
 	detail = detail[:strings.Index(detail, "</details></td></tr>")]
 
 	for _, want := range []string{
-		"1 Pod uses storage or scheduling constraints that the simulation does not model",
+		"1 Pod has scheduling or storage constraints that OpsCart cannot fully evaluate",
+		"Resource capacity observations are available. Placement feasibility remains unknown.",
 		"Resource capacity observations",
 		"This is not a placement result",
 		`<table class="capacity-stack" aria-label="Resource capacity observations">`,

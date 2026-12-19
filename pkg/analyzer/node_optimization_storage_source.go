@@ -141,11 +141,22 @@ func hasAccessMode(modes []corev1.PersistentVolumeAccessMode, want corev1.Persis
 //   - claim and volume both state their access modes, both include
 //     ReadWriteMany, neither includes ReadWriteOnce or ReadWriteOncePod, and
 //     the claim requests nothing the volume does not offer;
-//   - the claim's and volume's StorageClass agree (an empty class on both is
-//     valid: a static PV needs no StorageClass);
-//   - the volume is a filesystem volume;
+//   - the claim's and volume's effective StorageClass agree (an empty class
+//     on both is valid: a static PV needs no StorageClass), or the claim is
+//     fully bound (see below);
+//   - claim and volume are filesystem volumes;
 //   - the volume carries no zone or region labels, which the scheduler's
 //     VolumeZone filter would enforce and the simulator does not model.
+//
+// A differing StorageClass is accepted only for a fully bound claim: the
+// caller has verified Bound phases, spec.volumeName and the claimRef
+// namespace, name and UID, and the claim carries the bind-completed
+// annotation. Kubernetes compares classes only while binding
+// (checkVolumeSatisfyClaim); the PV controller's syncBoundClaim and the
+// scheduler's checkBoundClaims use the bound PV whatever its class, so the
+// mismatch is returned as a configuration warning. Without that annotation
+// the scheduler treats the claim as unbound, and the mismatch stays a
+// constraint.
 //
 // PV node affinity is not checked here; the caller applies it to every
 // source. Mount availability, network reachability, credentials and
@@ -154,7 +165,7 @@ func azureFilesSharedVolumeIssue(
 	claim corev1.PersistentVolumeClaim,
 	volume corev1.PersistentVolume,
 	source nodeOptimizationStorageSource,
-) *nodeOptimizationConstraintIssue {
+) (*nodeOptimizationConstraintIssue, string) {
 	claimKey := claim.Namespace + "/" + claim.Name
 	accessMode := storageAccessModeLabel(claim, volume)
 	issue := func(code, constraint string) *nodeOptimizationConstraintIssue {
@@ -162,39 +173,99 @@ func azureFilesSharedVolumeIssue(
 	}
 	if len(claim.Spec.AccessModes) == 0 || len(volume.Spec.AccessModes) == 0 {
 		return issue("access_mode_evidence_missing",
-			"Azure Files PersistentVolumeClaim or PersistentVolume does not state its access modes, so shared access is not established")
+			"Azure Files PersistentVolumeClaim or PersistentVolume does not state its access modes, so shared access is not established"), ""
 	}
 	for _, modes := range [][]corev1.PersistentVolumeAccessMode{claim.Spec.AccessModes, volume.Spec.AccessModes} {
 		if hasAccessMode(modes, corev1.ReadWriteOncePod) || hasAccessMode(modes, corev1.ReadWriteOnce) {
 			return issue("access_mode_not_shared",
-				"Azure Files volume declares single-node access (ReadWriteOnce or ReadWriteOncePod); only ReadWriteMany volumes are modeled as shared")
+				"Azure Files volume declares single-node access (ReadWriteOnce or ReadWriteOncePod); only ReadWriteMany volumes are modeled as shared"), ""
 		}
 	}
 	if !hasAccessMode(claim.Spec.AccessModes, corev1.ReadWriteMany) || !hasAccessMode(volume.Spec.AccessModes, corev1.ReadWriteMany) {
 		return issue("access_mode_not_shared",
-			"Azure Files PersistentVolumeClaim and PersistentVolume do not both declare ReadWriteMany")
+			"Azure Files PersistentVolumeClaim and PersistentVolume do not both declare ReadWriteMany"), ""
 	}
 	for _, mode := range claim.Spec.AccessModes {
 		if !hasAccessMode(volume.Spec.AccessModes, mode) {
 			return issue("access_mode_conflict",
-				"Azure Files PersistentVolumeClaim requests an access mode its PersistentVolume does not offer")
+				"Azure Files PersistentVolumeClaim requests an access mode its PersistentVolume does not offer"), ""
 		}
-	}
-	if claimClass, volumeClass := persistentVolumeClaimClass(claim), persistentVolumeClass(volume); claimClass != volumeClass {
-		return issue("storage_class_conflict",
-			"Azure Files PersistentVolumeClaim and PersistentVolume name different StorageClasses, which contradicts their binding").
-			withDetail("claim class " + quotedClass(claimClass) + ", volume class " + quotedClass(volumeClass))
 	}
 	if volume.Spec.VolumeMode != nil && *volume.Spec.VolumeMode != corev1.PersistentVolumeFilesystem {
 		return issue("volume_mode_unsupported",
-			"Azure Files PersistentVolume is not a filesystem volume")
+			"Azure Files PersistentVolume is not a filesystem volume"), ""
+	}
+	if claim.Spec.VolumeMode != nil && *claim.Spec.VolumeMode != corev1.PersistentVolumeFilesystem {
+		return issue("volume_mode_unsupported",
+			"Azure Files PersistentVolumeClaim does not request a filesystem volume"), ""
 	}
 	if labels := persistentVolumeTopologyLabels(volume); len(labels) > 0 {
 		return issue("pv_topology_labels_unsupported",
 			"Azure Files PersistentVolume carries zone or region labels; VolumeZone scheduling is not modeled").
-			withDetail("labels " + strings.Join(labels, ", "))
+			withDetail("labels " + strings.Join(labels, ", ")), ""
 	}
-	return nil
+	warning := ""
+	if claimClass, volumeClass := persistentVolumeClaimClass(claim), persistentVolumeClass(volume); claimClass != volumeClass {
+		detail := "claim class " + quotedClass(claimClass) + ", volume class " + quotedClass(volumeClass)
+		if !persistentVolumeClaimBindCompleted(claim) {
+			return issue("storage_class_conflict",
+				"Azure Files PersistentVolumeClaim and PersistentVolume name different StorageClasses, and the claim does not record a completed binding").
+				withDetail(detail), ""
+		}
+		warning = claimKey + " (" + detail + ")"
+	}
+	return nil, warning
+}
+
+// persistentVolumeClaimBindCompletedAnnotation is set by the PV controller
+// once binding finishes; the scheduler's VolumeBinding plugin treats a claim
+// as bound only when it carries this annotation and spec.volumeName.
+const persistentVolumeClaimBindCompletedAnnotation = "pv.kubernetes.io/bind-completed"
+
+func persistentVolumeClaimBindCompleted(claim corev1.PersistentVolumeClaim) bool {
+	_, ok := claim.Annotations[persistentVolumeClaimBindCompletedAnnotation]
+	return ok
+}
+
+// storageClassMismatchWarning discloses fully bound Azure Files claims whose
+// StorageClass differs from their volume's. claims maps a claim to its class
+// detail; at most three are named.
+func storageClassMismatchWarning(claims map[string]string) string {
+	if len(claims) == 0 {
+		return ""
+	}
+	names := sortedStringStringMapKeys(claims)
+	const limit = 3
+	examples := make([]string, 0, limit)
+	for _, name := range names {
+		if len(examples) == limit {
+			break
+		}
+		examples = append(examples, claims[name])
+	}
+	more := ""
+	if len(names) > limit {
+		more = fmt.Sprintf(" and %d more", len(names)-limit)
+	}
+	subject := "1 bound Azure Files PersistentVolumeClaim names"
+	if len(names) > 1 {
+		subject = fmt.Sprintf("%d bound Azure Files PersistentVolumeClaims name", len(names))
+	}
+	return fmt.Sprintf(
+		"%s a different StorageClass than its PersistentVolume: %s%s. "+
+			"Kubernetes keeps an existing binding regardless of StorageClass names, so placement used the bound volume's verified Azure Files source; "+
+			"the class names are a configuration inconsistency worth correcting",
+		subject, strings.Join(examples, "; "), more,
+	)
+}
+
+func sortedStringStringMapKeys(values map[string]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // persistentVolumeClass and persistentVolumeClaimClass read the class the
