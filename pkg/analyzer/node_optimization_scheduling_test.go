@@ -20,6 +20,7 @@ func TestSimulateSameShapeNodeCountAllCandidateEligibilityPreservesPlacement(t *
 		CandidateNodeNames:      []string{"node-b", "node-a"},
 		NodeCPUCapacityMilli:    2000,
 		NodeMemoryCapacityBytes: 2000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Namespace: "apps", Name: "api", CPURequestMilli: 1200, MemoryRequestBytes: 800},
 			{Namespace: "apps", Name: "worker", CPURequestMilli: 800, MemoryRequestBytes: 1200},
@@ -49,6 +50,7 @@ func TestSimulateSameShapeNodeCountPlacesPodOnOnlyEligibleCandidate(t *testing.T
 		CandidateNodeNames:      []string{"node-a", "node-b"},
 		NodeCPUCapacityMilli:    2000,
 		NodeMemoryCapacityBytes: 2000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{
 				Namespace: "apps", Name: "pinned", CPURequestMilli: 1000, MemoryRequestBytes: 1000,
@@ -72,6 +74,7 @@ func TestSimulateSameShapeNodeCountPlacesOverlappingEligibleNodeSets(t *testing.
 		CandidateNodeNames:      []string{"node-c", "node-a", "node-b"},
 		NodeCPUCapacityMilli:    1000,
 		NodeMemoryCapacityBytes: 1000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "only-a", CPURequestMilli: 600, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-a"}},
 			{Name: "a-or-b", CPURequestMilli: 400, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-b", "node-a"}},
@@ -101,6 +104,7 @@ func TestSimulateSameShapeNodeCountBlocksEmptyEligibleNodeSet(t *testing.T) {
 		CandidateNodeNames:      []string{"node-a"},
 		NodeCPUCapacityMilli:    1000,
 		NodeMemoryCapacityBytes: 1000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "blocked", CPURequestMilli: 100, MemoryRequestBytes: 100, EligibleNodeNames: []string{}},
 		},
@@ -114,6 +118,27 @@ func TestSimulateSameShapeNodeCountBlocksEmptyEligibleNodeSet(t *testing.T) {
 	}
 }
 
+// A candidate no Pod may use contributes no usable capacity, so demand
+// restricted to the other candidate is an aggregate proof (REL-1A F-09).
+func TestSimulateSameShapeNodeCountExcludesUnusableCandidateFromCapacity(t *testing.T) {
+	got := SimulateSameShapeNodeCount(NodeOptimizationInput{
+		CurrentNodes:            3,
+		CandidateNodes:          2,
+		CandidateNodeNames:      []string{"node-a", "node-b"},
+		NodeCPUCapacityMilli:    1000,
+		NodeMemoryCapacityBytes: 1000,
+		NodePodCapacity:         110,
+		Pods: []NodeOptimizationPodInput{
+			{Name: "a-one", CPURequestMilli: 600, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-a"}},
+			{Name: "a-two", CPURequestMilli: 600, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-a"}},
+		},
+	})
+
+	if got.Status != NodeOptimizationBlockedAggregate || got.UsableCandidateNodes != 1 || got.CandidateCPUCapacityMilli != 1000 {
+		t.Fatalf("result = %#v, want aggregate proof over one usable 1000m node", got)
+	}
+}
+
 func TestSimulateSameShapeNodeCountEligibleSubsetCanCauseFragmentation(t *testing.T) {
 	got := SimulateSameShapeNodeCount(NodeOptimizationInput{
 		CurrentNodes:            3,
@@ -121,9 +146,11 @@ func TestSimulateSameShapeNodeCountEligibleSubsetCanCauseFragmentation(t *testin
 		CandidateNodeNames:      []string{"node-a", "node-b"},
 		NodeCPUCapacityMilli:    1000,
 		NodeMemoryCapacityBytes: 1000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "a-one", CPURequestMilli: 600, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-a"}},
 			{Name: "a-two", CPURequestMilli: 600, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-a"}},
+			{Name: "b", CPURequestMilli: 100, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-b"}},
 		},
 	})
 
@@ -142,6 +169,7 @@ func TestSimulateSameShapeNodeCountRejectsInvalidEligibleNodeEvidence(t *testing
 		CandidateNodeNames:      []string{"node-a", "node-b"},
 		NodeCPUCapacityMilli:    1000,
 		NodeMemoryCapacityBytes: 1000,
+		NodePodCapacity:         110,
 		Pods: []NodeOptimizationPodInput{
 			{Name: "pod", CPURequestMilli: 100, MemoryRequestBytes: 100, EligibleNodeNames: []string{"node-a"}},
 		},
@@ -195,14 +223,13 @@ func TestBuildNMinusOneNodeOptimizationScenariosAcceptsOSAndArchitectureNodeSele
 
 	got := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, []corev1.Pod{pod})
 
-	if len(got.Scenarios) != 1 {
-		t.Fatalf("scenario count = %d, want 1; warnings=%v", len(got.Scenarios), got.Warnings)
+	// The selector is accepted; the pool is skipped only because the
+	// evidence-free builder has no Node readiness or Pod-count evidence.
+	if len(got.Scenarios) != 0 || got.UnsupportedConstraintPodCount != 0 {
+		t.Fatalf("scenarios=%d unsupported=%d, want 0/0; warnings=%v", len(got.Scenarios), got.UnsupportedConstraintPodCount, got.Warnings)
 	}
-	if got.UnsupportedConstraintPodCount != 0 {
-		t.Fatalf("UnsupportedConstraintPodCount = %d, want 0", got.UnsupportedConstraintPodCount)
-	}
-	if got.Scenarios[0].Simulation.Status != NodeOptimizationFit {
-		t.Fatalf("status = %q, want %q", got.Scenarios[0].Simulation.Status, NodeOptimizationFit)
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "("+nodeOptimizationReasonSchedulingEvidenceRequired+")") {
+		t.Fatalf("warnings = %#v, want only the scheduling-evidence-required warning", got.Warnings)
 	}
 }
 
@@ -218,7 +245,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithEvidencePreservesCanonicalOS
 		corev1.LabelArchStable: "amd64",
 	}
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
 
 	if len(got.Scenarios) != 1 || got.Scenarios[0].Simulation.Status != NodeOptimizationFit {
@@ -358,7 +385,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceJoinsAndCopiesNodeSnapshot(t *te
 		},
 	}
 
-	got := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	got := optimizationSchedulingEvidence(nodeInfos, nodes)
 
 	if got.UnresolvedNodeCount != 0 {
 		t.Fatalf("UnresolvedNodeCount = %d, want 0; warnings=%v", got.UnresolvedNodeCount, got.Warnings)
@@ -412,7 +439,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceReportsSnapshotMismatch(t *testi
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-extra"}},
 	}
 
-	got := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	got := optimizationSchedulingEvidence(nodeInfos, nodes)
 
 	if len(got.Nodes) != 1 {
 		t.Fatalf("node evidence count = %d, want 1", len(got.Nodes))
@@ -445,7 +472,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceRejectsIncompletePoolIdentity(t 
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-0"}},
 	}
 
-	got := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	got := optimizationSchedulingEvidence(nodeInfos, nodes)
 
 	if len(got.Nodes) != 0 {
 		t.Fatalf("node evidence count = %d, want 0", len(got.Nodes))
@@ -471,7 +498,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceAllowsMatc
 		},
 	}
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -490,7 +517,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceBlocksUnto
 	})
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "1000m", "1Gi")
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -501,9 +528,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceBlocksUnto
 	if got.SchedulingBlockedPodCount != 1 {
 		t.Fatalf("SchedulingBlockedPodCount = %d, want 1", got.SchedulingBlockedPodCount)
 	}
-	if got.Scenarios[0].Simulation.Status != NodeOptimizationBlockedEligibility {
-		t.Fatalf("status = %q, want %q", got.Scenarios[0].Simulation.Status, NodeOptimizationBlockedEligibility)
-	}
+	assertRetainedPodEligibilityUnproven(t, got.Scenarios[0])
 }
 
 func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceAllowsExistsToleration(t *testing.T) {
@@ -519,7 +544,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceAllowsExis
 		},
 	}
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -544,7 +569,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceRejectsFin
 		},
 	}
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -555,9 +580,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceRejectsFin
 	if got.SchedulingBlockedPodCount != 1 {
 		t.Fatalf("SchedulingBlockedPodCount = %d, want 1", got.SchedulingBlockedPodCount)
 	}
-	if got.Scenarios[0].Simulation.Status != NodeOptimizationBlockedEligibility {
-		t.Fatalf("status = %q, want %q", got.Scenarios[0].Simulation.Status, NodeOptimizationBlockedEligibility)
-	}
+	assertRetainedPodEligibilityUnproven(t, got.Scenarios[0])
 }
 
 func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceUsesHeterogeneousHardTaintsAsEligibility(t *testing.T) {
@@ -573,7 +596,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceUsesHetero
 	}
 
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "1000m", "1Gi")
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -595,7 +618,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceTreatsPref
 	})
 
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "1000m", "1Gi")
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -606,6 +629,23 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceTreatsPref
 	if len(got.Scenarios[0].SchedulingCaveats) != 1 ||
 		!strings.Contains(got.Scenarios[0].SchedulingCaveats[0], "PreferNoSchedule") {
 		t.Fatalf("SchedulingCaveats = %#v, want PreferNoSchedule caveat", got.Scenarios[0].SchedulingCaveats)
+	}
+}
+
+// assertRetainedPodEligibilityUnproven checks a two-node pool whose only
+// movable Pod runs on node-0 and is eligible nowhere. Removing node-0 is
+// proven infeasible, but removing node-1 would leave the Pod in place, so the
+// pool reports node-1 as unproven rather than BLOCKED (REL-1A S13/F-03).
+func assertRetainedPodEligibilityUnproven(t *testing.T, scenario NodeOptimizationScenario) {
+	t.Helper()
+	simulation := scenario.Simulation
+	if scenario.RemovedNodeName != "node-1" || simulation.Status != NodeOptimizationPlacementNotFound ||
+		len(simulation.Blockers) == 0 || simulation.Blockers[0].Reason != "no_eligible_candidate_nodes" {
+		t.Fatalf("scenario removed=%q simulation=%#v, want node-1 placement_not_found with unproven no_eligible_candidate_nodes", scenario.RemovedNodeName, simulation)
+	}
+	recommendation := recommendationFromScenario(scenario, nil, nil, completeNodeOptimizationPoolRecommendationEvidence(), NodeOptimizationRecommendationEvidence{}, false)
+	if recommendation.Status != NodeOptimizationRecommendationPartial {
+		t.Fatalf("recommendation status = %s, want PARTIAL", recommendation.Status)
 	}
 }
 
@@ -638,7 +678,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceAcceptsReq
 		},
 	)
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -669,7 +709,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceBlocksRequ
 		},
 	)
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -680,9 +720,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceBlocksRequ
 	if got.SchedulingBlockedPodCount != 1 {
 		t.Fatalf("SchedulingBlockedPodCount = %d, want 1", got.SchedulingBlockedPodCount)
 	}
-	if got.Scenarios[0].Simulation.Status != NodeOptimizationBlockedEligibility {
-		t.Fatalf("status = %q, want %q", got.Scenarios[0].Simulation.Status, NodeOptimizationBlockedEligibility)
-	}
+	assertRetainedPodEligibilityUnproven(t, got.Scenarios[0])
 }
 
 func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidencePlacesPartialRequiredNodeAffinity(t *testing.T) {
@@ -700,7 +738,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidencePlacesPart
 		},
 	)
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -737,7 +775,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceSupportsRe
 		},
 	)
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -761,7 +799,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceSkipsUnsup
 		},
 	)
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -801,7 +839,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceSkipsRequi
 		},
 	}
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos, []corev1.Pod{pod}, evidence,
 	)
@@ -838,7 +876,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceFailsClosedOnDuplicateRawNodeIde
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-0"}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
 	}
-	got := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	got := optimizationSchedulingEvidence(nodeInfos, nodes)
 
 	if !got.EvidenceIncomplete || got.DuplicateNodeCount != 1 {
 		t.Fatalf("EvidenceIncomplete=%v DuplicateNodeCount=%d, want true/1", got.EvidenceIncomplete, got.DuplicateNodeCount)
@@ -855,7 +893,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnExtraSchedulingNode
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-extra"}},
 	}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, nil, evidence)
 
 	if len(got.Scenarios) != 0 || !got.EvidenceIncomplete {
@@ -873,7 +911,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceRejectsOSArchitectureDisagreemen
 			corev1.LabelOSStable: "linux", corev1.LabelArchStable: "arm64",
 		}}},
 	}
-	got := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	got := optimizationSchedulingEvidence(nodeInfos, nodes)
 
 	if !got.EvidenceIncomplete || got.UnresolvedNodeCount != 2 {
 		t.Fatalf("EvidenceIncomplete=%v UnresolvedNodeCount=%d, want true/2",
@@ -901,7 +939,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceEmptyRequi
 		},
 	}
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos,
 		[]corev1.Pod{pod},
@@ -914,9 +952,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceEmptyRequi
 	if got.SchedulingBlockedPodCount != 1 {
 		t.Fatalf("SchedulingBlockedPodCount = %d, want 1", got.SchedulingBlockedPodCount)
 	}
-	if got.Scenarios[0].Simulation.Status != NodeOptimizationBlockedEligibility {
-		t.Fatalf("status = %q, want %q", got.Scenarios[0].Simulation.Status, NodeOptimizationBlockedEligibility)
-	}
+	assertRetainedPodEligibilityUnproven(t, got.Scenarios[0])
 }
 
 func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceNoExecuteUnlimitedTolerationWinsRegardlessOfOrder(t *testing.T) {
@@ -959,7 +995,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceNoExecuteU
 			pod := optimizationTestPod("apps", "api-"+tc.name, "node-0", corev1.PodRunning, "1000m", "1Gi")
 			pod.Spec.Tolerations = tc.tolerations
 
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+			evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 			got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 				nodeInfos,
 				[]corev1.Pod{pod},
@@ -1011,7 +1047,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidencePlacesCust
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "1000m", "1Gi")
 	pod.Spec.NodeSelector = map[string]string{"disk": "fast"}
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
 
 	if len(got.Scenarios) != 1 || got.Scenarios[0].Simulation.Status != NodeOptimizationFit {
@@ -1046,7 +1082,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceCombinesTa
 		Key: "zone", Operator: corev1.NodeSelectorOpIn, Values: []string{"a"},
 	})
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
 
 	if len(got.Scenarios) != 1 || got.Scenarios[0].Simulation.Status != NodeOptimizationFit {
@@ -1066,7 +1102,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosTreatsCordonedNodeAsIneligible(t
 	}
 	pod := optimizationTestPod("apps", "api", "node-1", corev1.PodRunning, "1000m", "1Gi")
 
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
 
 	if len(got.Scenarios) != 1 || got.Scenarios[0].Simulation.Status != NodeOptimizationFit {
@@ -1109,8 +1145,8 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithEligibleSetsIsDeterministicA
 		reversedPods[i], reversedPods[j] = reversedPods[j], reversedPods[i]
 	}
 
-	forwardEvidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
-	reversedEvidence := BuildNodeOptimizationSchedulingEvidence(reversedNodeInfos, reversedNodes)
+	forwardEvidence := optimizationSchedulingEvidence(nodeInfos, nodes)
+	reversedEvidence := optimizationSchedulingEvidence(reversedNodeInfos, reversedNodes)
 	forward := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, forwardEvidence)
 	reversed := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(reversedNodeInfos, reversedPods, reversedEvidence)
 
@@ -1125,7 +1161,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnDeferredSchedulingC
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-0"}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
 	}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 
 	tests := []struct {
 		name       string
@@ -1207,7 +1243,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceExtractsStableTopology(t *testin
 		},
 	}}}
 
-	got := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	got := optimizationSchedulingEvidence(nodeInfos, nodes)
 	topology := got.Nodes["node-0"].Topology
 
 	if topology.Hostname != "worker-a" || topology.Zone != "zone-a" || topology.Region != "centralus" {
@@ -1231,7 +1267,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceUsesDeprecatedTopologyFallback(t
 		},
 	}}}
 
-	got := BuildNodeOptimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
+	got := optimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
 	topology := got.Nodes["node-0"].Topology
 
 	if topology.Zone != "zone-legacy" || topology.Region != "centralus" || !topology.complete() {
@@ -1254,7 +1290,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceStableTopologyWinsMatchingDeprec
 		},
 	}}}
 
-	got := BuildNodeOptimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
+	got := optimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
 	topology := got.Nodes["node-0"].Topology
 
 	if topology.Zone != "zone-a" || topology.Region != "centralus" || topology.Contradictory {
@@ -1296,7 +1332,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceRejectsTopologyLabelConflicts(t 
 			}
 			nodes := []corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: "node-0", Labels: labels}}}
 
-			got := BuildNodeOptimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
+			got := optimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
 			topology := got.Nodes["node-0"].Topology
 
 			if !topology.Contradictory || !got.TopologyContradictory || !got.TopologyEvidenceIncomplete {
@@ -1337,7 +1373,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceReportsMissingTopologyDimensions
 			tt.remove(labels)
 			nodes := []corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: "node-0", Labels: labels}}}
 
-			got := BuildNodeOptimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
+			got := optimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
 
 			if !got.TopologyEvidenceIncomplete || got.EvidenceIncomplete {
 				t.Fatalf("evidence = %#v, want topology-only incompleteness", got)
@@ -1359,7 +1395,7 @@ func TestBuildNodeOptimizationSchedulingEvidenceDetectsNodeInfoRegionMismatch(t 
 		},
 	}}}
 
-	got := BuildNodeOptimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
+	got := optimizationSchedulingEvidence(optimizationNodeInfos(1), nodes)
 
 	if !got.Nodes["node-0"].Topology.RegionContradictory || !got.TopologyContradictory {
 		t.Fatalf("evidence = %#v, want raw Node/NodeInfo region contradiction", got)
@@ -1385,8 +1421,8 @@ func TestBuildNodeOptimizationSchedulingEvidenceTopologyIsDeterministicAcrossSna
 		}}},
 	}
 
-	forward := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
-	reversed := BuildNodeOptimizationSchedulingEvidence(
+	forward := optimizationSchedulingEvidence(nodeInfos, nodes)
+	reversed := optimizationSchedulingEvidence(
 		[]models.NodeInfo{nodeInfos[1], nodeInfos[0]},
 		[]corev1.Node{nodes[1], nodes[0]},
 	)
@@ -1402,7 +1438,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosAllowsMissingZoneAndRegion(t *te
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-0", Labels: map[string]string{corev1.LabelHostname: "worker-a"}}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-1", Labels: map[string]string{corev1.LabelHostname: "worker-b"}}},
 	}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "1", "1Gi")
 
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
@@ -1439,8 +1475,8 @@ func TestBuildNodeOptimizationSchedulingEvidenceDuplicateHostnameIsDeterministic
 		}}},
 	}
 
-	forward := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
-	reversed := BuildNodeOptimizationSchedulingEvidence(
+	forward := optimizationSchedulingEvidence(nodeInfos, nodes)
+	reversed := optimizationSchedulingEvidence(
 		[]models.NodeInfo{nodeInfos[1], nodeInfos[0]},
 		[]corev1.Node{nodes[1], nodes[0]},
 	)
@@ -1475,7 +1511,7 @@ func topologySpreadTestNode(name, pool, hostname, zone, region string) (models.N
 		Name: name, NodePool: pool, VMSize: "Standard_D4s_v3", Region: region,
 		OS: "linux", Priority: "Regular", Provider: "azure", Architecture: "amd64",
 		CPUCapacity: 4, MemGBCapacity: 8,
-	}, corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
+	}, withOptimizationNodeStatus([]corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}})[0]
 }
 
 func topologySpreadTestPod(namespace, name, nodeName, topologyKey string, maxSkew int32) corev1.Pod {
@@ -1496,7 +1532,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosHardTopologySpreadExactFit(t *te
 		info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 		info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-a", "centralus")
 		nodeInfos := []models.NodeInfo{info0, info1, info2}
-		evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+		evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 		pods := []corev1.Pod{
 			topologySpreadTestPod("apps", "api-0", "node-0", corev1.LabelHostname, 1),
 			topologySpreadTestPod("apps", "api-1", "node-1", corev1.LabelHostname, 1),
@@ -1518,7 +1554,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosHardTopologySpreadExactFit(t *te
 		info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 		info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 		nodeInfos := []models.NodeInfo{info0, info1, info2}
-		evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+		evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 		pods := []corev1.Pod{
 			topologySpreadTestPod("apps", "api-0", "node-0", corev1.LabelTopologyZone, 1),
 			topologySpreadTestPod("apps", "api-1", "node-1", corev1.LabelTopologyZone, 1),
@@ -1540,7 +1576,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosHardTopologySpreadExactFit(t *te
 		info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 		info2, node2 := topologySpreadTestNode("node-2", "otherpool", "worker-2", "zone-b", "eastus")
 		nodeInfos := []models.NodeInfo{info0, info1, info2}
-		evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+		evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 		fixed := optimizationTestPod("apps", "east-existing", "node-2", corev1.PodRunning, "500m", "256Mi")
 		fixed.Labels = map[string]string{"app": "demo"}
 		pods := []corev1.Pod{
@@ -1563,7 +1599,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosHardTopologySpreadBlocksSkewViol
 	info2, node2 := topologySpreadTestNode("node-2", "other-a", "worker-2", "zone-a", "centralus")
 	info3, node3 := topologySpreadTestNode("node-3", "other-b", "worker-3", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2, info3}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
 	fixed := optimizationTestPod("apps", "existing", "node-2", corev1.PodRunning, "500m", "256Mi")
 	fixed.Labels = map[string]string{"app": "demo"}
 	pod := topologySpreadTestPod("apps", "api", "node-0", corev1.LabelTopologyZone, 1)
@@ -1585,7 +1621,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosHardTopologySpreadUsesAlternateC
 	info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 	info3, node3 := topologySpreadTestNode("node-3", "otherpool", "worker-3", "zone-a", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2, info3}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
 	fixed := optimizationTestPod("apps", "existing", "node-3", corev1.PodRunning, "500m", "256Mi")
 	fixed.Labels = map[string]string{"app": "demo"}
 	pod := topologySpreadTestPod("apps", "api", "node-0", corev1.LabelTopologyZone, 1)
@@ -1631,7 +1667,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosTopologySpreadSelectorAndNamespa
 			info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 			info3, node3 := topologySpreadTestNode("node-3", "otherpool", "worker-3", "zone-a", "centralus")
 			nodeInfos := []models.NodeInfo{info0, info1, info2, info3}
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
+			evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
 			fixed := optimizationTestPod(tt.fixedNamespace, "existing", "node-3", corev1.PodRunning, "500m", "256Mi")
 			fixed.Labels = tt.fixedLabels
 			pod := topologySpreadTestPod("apps", "api", "node-0", corev1.LabelTopologyZone, 1)
@@ -1705,7 +1741,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosTopologySpreadRequiredEvidenceFa
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeInfos, nodes := tt.makeNodes()
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+			evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 			pod := topologySpreadTestPod("apps", "api", "node-0", tt.topologyKey, 1)
 
 			got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
@@ -1730,7 +1766,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosScheduleAnywayDoesNotBlock(t *te
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-0"}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
 	}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "500m", "256Mi")
 	pod.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{
 		MaxSkew: 0, TopologyKey: "unsupported.example/key", WhenUnsatisfiable: corev1.ScheduleAnyway,
@@ -1799,7 +1835,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsUnsupportedHardTopologySp
 			info0, node0 := topologySpreadTestNode("node-0", "userpool", "worker-0", "zone-a", "centralus")
 			info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-b", "centralus")
 			nodeInfos := []models.NodeInfo{info0, info1}
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
+			evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
 			pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "500m", "256Mi")
 			pod.Labels = map[string]string{"app": "demo"}
 			pod.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{tt.constraint}
@@ -1822,7 +1858,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosHardTopologySpreadMinDomains(t *
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 	pods := []corev1.Pod{
 		topologySpreadTestPod("apps", "api-0", "node-0", corev1.LabelTopologyZone, 1),
 		topologySpreadTestPod("apps", "api-1", "node-1", corev1.LabelTopologyZone, 1),
@@ -1850,12 +1886,12 @@ func TestBuildNMinusOneNodeOptimizationScenariosHardTopologySpreadIsDeterministi
 		topologySpreadTestPod("apps", "api-1", "node-1", corev1.LabelTopologyZone, 1),
 	}
 
-	forwardEvidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	forwardEvidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	forward := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, forwardEvidence)
 	reversedNodeInfos := []models.NodeInfo{nodeInfos[2], nodeInfos[1], nodeInfos[0]}
 	reversedNodes := []corev1.Node{nodes[2], nodes[1], nodes[0]}
 	reversedPods := []corev1.Pod{pods[1], pods[0]}
-	reversedEvidence := BuildNodeOptimizationSchedulingEvidence(reversedNodeInfos, reversedNodes)
+	reversedEvidence := optimizationSchedulingEvidence(reversedNodeInfos, reversedNodes)
 	reversed := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(reversedNodeInfos, reversedPods, reversedEvidence)
 
 	if !reflect.DeepEqual(forward, reversed) {
@@ -1870,7 +1906,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosNoTopologySpreadPreservesPlaceme
 	info0, node0 := topologySpreadTestNode("node-0", "userpool", "worker-0", "zone-a", "centralus")
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "500m", "256Mi")
 
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
@@ -1903,7 +1939,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinityHostname(
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 
 	t.Run("matching replicas cannot collapse onto one hostname", func(t *testing.T) {
 		pods := []corev1.Pod{
@@ -1949,7 +1985,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinityZoneAndRe
 		info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 		info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 		nodeInfos := []models.NodeInfo{info0, info1, info2}
-		evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+		evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 		pods := []corev1.Pod{
 			requiredAntiAffinityTestPod("apps", "web-0", "node-0", corev1.LabelTopologyZone, selector, nil),
 			requiredAntiAffinityTestPod("apps", "web-1", "node-2", corev1.LabelTopologyZone, selector, nil),
@@ -1970,7 +2006,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinityZoneAndRe
 		info0, node0 := topologySpreadTestNode("node-0", "userpool", "worker-0", "zone-a", "centralus")
 		info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-b", "centralus")
 		nodeInfos := []models.NodeInfo{info0, info1}
-		evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
+		evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
 		pods := []corev1.Pod{
 			requiredAntiAffinityTestPod("apps", "web-0", "node-0", corev1.LabelTopologyRegion, selector, nil),
 			requiredAntiAffinityTestPod("apps", "web-1", "node-1", corev1.LabelTopologyRegion, selector, nil),
@@ -2024,7 +2060,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinitySelectorA
 			info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 			info2, node2 := topologySpreadTestNode("node-2", "fixedpool", "worker-2", "zone-a", "centralus")
 			nodeInfos := []models.NodeInfo{info0, info1, info2}
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+			evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 			incoming := requiredAntiAffinityTestPod(tt.incomingNamespace, "web", "node-0", corev1.LabelTopologyZone, tt.selector, tt.namespaces)
 			fixed := optimizationTestPod(tt.fixedNamespace, "fixed", "node-2", corev1.PodRunning, "500m", "256Mi")
 			fixed.Labels = tt.fixedLabels
@@ -2044,7 +2080,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinityChecksBot
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "fixedpool", "worker-2", "zone-a", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 
 	t.Run("incoming Pod rejects fixed resident", func(t *testing.T) {
 		incoming := requiredAntiAffinityTestPod("apps", "incoming", "node-0", corev1.LabelTopologyZone,
@@ -2124,7 +2160,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinityTopologyE
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeInfos, nodes := tt.makeNodes()
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+			evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 			pod := requiredAntiAffinityTestPod("apps", "web", "node-0", tt.topologyKey, selector, nil)
 
 			got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
@@ -2164,7 +2200,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsUnsupportedRequiredPodAnt
 			info0, node0 := topologySpreadTestNode("node-0", "userpool", "worker-0", "zone-a", "centralus")
 			info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-b", "centralus")
 			nodeInfos := []models.NodeInfo{info0, info1}
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
+			evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
 			pod := requiredAntiAffinityTestPod("apps", "web", "node-0", corev1.LabelHostname,
 				&metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}, nil)
 			tt.configure(&pod.Spec.Affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution[0])
@@ -2214,12 +2250,12 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinityIsDetermi
 		requiredAntiAffinityTestPod("apps", "web-1", "node-2", corev1.LabelTopologyZone, selector, nil),
 	}
 
-	forwardEvidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	forwardEvidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	forward := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, forwardEvidence)
 	reversedNodeInfos := []models.NodeInfo{nodeInfos[2], nodeInfos[1], nodeInfos[0]}
 	reversedNodes := []corev1.Node{nodes[2], nodes[1], nodes[0]}
 	reversedPods := []corev1.Pod{pods[1], pods[0]}
-	reversedEvidence := BuildNodeOptimizationSchedulingEvidence(reversedNodeInfos, reversedNodes)
+	reversedEvidence := optimizationSchedulingEvidence(reversedNodeInfos, reversedNodes)
 	reversed := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(reversedNodeInfos, reversedPods, reversedEvidence)
 
 	if !reflect.DeepEqual(forward, reversed) {
@@ -2236,7 +2272,7 @@ func TestNMinusOneRequiredPodAntiAffinityReassignsPodFromRemovedNode(t *testing.
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 	evacuated := requiredAntiAffinityTestPod("apps", "evacuated-web", "node-0", corev1.LabelTopologyZone, selector, nil)
 	retained := optimizationTestPod("apps", "resident-web", "node-2", corev1.PodRunning, "1000m", "512Mi")
 	retained.Labels = map[string]string{"app": "web"}
@@ -2286,7 +2322,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosMovableResidentAntiAffinityRejec
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 	guard := requiredAntiAffinityTestPod("apps", "a-guard", "node-0", corev1.LabelHostname, selector, nil)
 	guard.Labels = map[string]string{"app": "guard"}
 	client := optimizationTestPod("apps", "z-client", "node-1", corev1.PodRunning, "500m", "256Mi")
@@ -2308,7 +2344,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosDaemonSetResidentAntiAffinityRej
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "systempool", "worker-2", "zone-a", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 	daemon := optimizationTestDaemonSetPod("system", "guard", "node-2", "100m", "64Mi")
 	daemon.Labels = map[string]string{"app": "guard"}
 	daemon.Spec.Affinity = &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{
@@ -2385,7 +2421,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityHostname(t *t
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 
 	t.Run("fixed DaemonSet Pod satisfies hostname term", func(t *testing.T) {
 		client := requiredAffinityTestPod("apps", "client", "node-0", corev1.LabelHostname, selector, nil)
@@ -2444,7 +2480,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityZoneAndRegion
 			info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 			info3, node3 := topologySpreadTestNode("node-3", "databasepool", "worker-3", tt.zone, tt.region)
 			nodeInfos := []models.NodeInfo{info0, info1, info2, info3}
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
+			evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2, node3})
 			client := requiredAffinityTestPod("apps", "client", "node-0", tt.topologyKey, selector, nil)
 			database := optimizationTestPod("apps", "database", "node-3", corev1.PodRunning, "500m", "256Mi")
 			database.Labels = map[string]string{"app": "database"}
@@ -2464,7 +2500,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityUsesPlacement
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "userpool", "worker-2", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 
 	t.Run("previously placed movable Pod satisfies later Pod", func(t *testing.T) {
 		database := optimizationTestPod("apps", "database", "node-2", corev1.PodRunning, "1000m", "512Mi")
@@ -2488,7 +2524,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityUsesPlacement
 		client := requiredAffinityTestPod("apps", "client", "node-1", corev1.LabelTopologyZone, selector, nil)
 		client.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("1000m")
 
-		got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos[:2], []corev1.Pod{client, database}, BuildNodeOptimizationSchedulingEvidence(nodeInfos[:2], []corev1.Node{node0, node1}))
+		got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos[:2], []corev1.Pod{client, database}, optimizationSchedulingEvidence(nodeInfos[:2], []corev1.Node{node0, node1}))
 
 		if len(got.Scenarios) != 1 || got.Scenarios[0].RemovedNodeName != "node-0" || got.Scenarios[0].Simulation.PlacementFound {
 			t.Fatalf("summary = %#v, want removed-node database excluded from old occupancy", got)
@@ -2538,7 +2574,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinitySelectorAndNa
 			info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 			info2, node2 := topologySpreadTestNode("node-2", "databasepool", "worker-2", "zone-a", "centralus")
 			nodeInfos := []models.NodeInfo{info0, info1, info2}
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+			evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 			client := requiredAffinityTestPod(tt.clientNamespace, "client", "node-0", corev1.LabelTopologyZone, tt.selector, tt.namespaces)
 			resident := optimizationTestPod(tt.residentNamespace, "database", "node-2", corev1.PodRunning, "500m", "256Mi")
 			resident.Labels = tt.residentLabels
@@ -2557,7 +2593,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityMultipleTerms
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "databasepool", "worker-2", "zone-a", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 	newClient := func() corev1.Pod {
 		client := optimizationTestPod("apps", "client", "node-0", corev1.PodRunning, "500m", "256Mi")
 		client.Labels = map[string]string{"app": "client"}
@@ -2599,7 +2635,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityFirstPodExcep
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-a", "centralus")
 	info2, node2 := topologySpreadTestNode("node-2", "otherpool", "worker-2", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 
 	t.Run("self-matching first Pod is allowed", func(t *testing.T) {
 		pod := requiredAffinityTestPod("apps", "web", "node-0", corev1.LabelTopologyZone, selector, nil)
@@ -2686,7 +2722,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityTopologyEvide
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeInfos, nodes := tt.makeNodes()
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+			evidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 			pod := requiredAffinityTestPod("apps", "client", "node-0", tt.topologyKey, selector, nil)
 
 			got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
@@ -2726,7 +2762,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsUnsupportedRequiredPodAff
 			info0, node0 := topologySpreadTestNode("node-0", "userpool", "worker-0", "zone-a", "centralus")
 			info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-b", "centralus")
 			nodeInfos := []models.NodeInfo{info0, info1}
-			evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
+			evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
 			pod := requiredAffinityTestPod("apps", "client", "node-0", corev1.LabelHostname,
 				&metav1.LabelSelector{MatchLabels: map[string]string{"app": "database"}}, nil)
 			tt.configure(&pod.Spec.Affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution[0])
@@ -2817,7 +2853,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosCombinesRequiredPodAffinityAndAn
 
 	t.Run("candidate allowed only when both constraints pass", func(t *testing.T) {
 		nodeInfos, nodes, pods := newSnapshot("zone-b")
-		got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes))
+		got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, optimizationSchedulingEvidence(nodeInfos, nodes))
 
 		if len(got.Scenarios) != 1 || !got.Scenarios[0].Simulation.PlacementFound {
 			t.Fatalf("summary = %#v, want combined affinity and anti-affinity fit", got)
@@ -2830,7 +2866,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosCombinesRequiredPodAffinityAndAn
 
 	t.Run("anti-affinity rejects every affinity-compatible candidate", func(t *testing.T) {
 		nodeInfos, nodes, pods := newSnapshot("zone-a")
-		got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes))
+		got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, optimizationSchedulingEvidence(nodeInfos, nodes))
 
 		if len(got.Scenarios) != 1 || got.Scenarios[0].Simulation.PlacementFound {
 			t.Fatalf("summary = %#v, want combined constraints to block", got)
@@ -2851,11 +2887,11 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityIsDeterminist
 	database.Labels = map[string]string{"app": "database"}
 	pods := []corev1.Pod{client, database}
 
-	forward := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes))
+	forward := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, optimizationSchedulingEvidence(nodeInfos, nodes))
 	reversedNodeInfos := []models.NodeInfo{nodeInfos[3], nodeInfos[2], nodeInfos[1], nodeInfos[0]}
 	reversedNodes := []corev1.Node{nodes[3], nodes[2], nodes[1], nodes[0]}
 	reversedPods := []corev1.Pod{pods[1], pods[0]}
-	reversed := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(reversedNodeInfos, reversedPods, BuildNodeOptimizationSchedulingEvidence(reversedNodeInfos, reversedNodes))
+	reversed := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(reversedNodeInfos, reversedPods, optimizationSchedulingEvidence(reversedNodeInfos, reversedNodes))
 
 	if !reflect.DeepEqual(forward, reversed) {
 		t.Fatalf("required affinity result changed with snapshot order:\nforward=%#v\nreversed=%#v", forward, reversed)
@@ -2880,7 +2916,7 @@ func TestNMinusOneRequiredPodAffinityReassignsPodFromRemovedNode(t *testing.T) {
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 		nodeInfos,
 		[]corev1.Pod{evacuated, database},
-		BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes),
+		optimizationSchedulingEvidence(nodeInfos, nodes),
 	)
 
 	if len(got.Scenarios) != 1 {
@@ -2906,7 +2942,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithoutPodAffinityPreservesPlace
 	info0, node0 := topologySpreadTestNode("node-0", "userpool", "worker-0", "zone-a", "centralus")
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "500m", "256Mi")
 
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
@@ -2920,7 +2956,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithoutPodAntiAffinityPreservesP
 	info0, node0 := topologySpreadTestNode("node-0", "userpool", "worker-0", "zone-a", "centralus")
 	info1, node1 := topologySpreadTestNode("node-1", "userpool", "worker-1", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1})
 	pod := optimizationTestPod("apps", "api", "node-0", corev1.PodRunning, "500m", "256Mi")
 
 	got := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
@@ -2989,7 +3025,7 @@ func buildStorageAwareOptimizationScenarios(
 	return BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence(
 		nodeInfos,
 		pods,
-		BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes),
+		optimizationSchedulingEvidence(nodeInfos, nodes),
 		BuildNodeOptimizationStorageEvidence(claims, volumes),
 	)
 }
@@ -3039,7 +3075,7 @@ func TestBuildNodeOptimizationRecommendationsScopesIncompleteEvidenceByPool(t *t
 	}
 
 	build := func(infos []models.NodeInfo, rawNodes []corev1.Node, snapshotPods []corev1.Pod) []NodeOptimizationRecommendation {
-		evidence := BuildNodeOptimizationSchedulingEvidence(infos, rawNodes)
+		evidence := optimizationSchedulingEvidence(infos, rawNodes)
 		summary := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(infos, snapshotPods, evidence)
 		return BuildNodeOptimizationRecommendations(summary, snapshotPods)
 	}
@@ -3084,7 +3120,7 @@ func TestBuildNodeOptimizationRecommendationsScopesUnsupportedConstraintByPool(t
 	podB.Spec.SchedulerName = "gpu-scheduler"
 	nodeInfos := []models.NodeInfo{infoA0, infoA1, infoA2, infoB0, infoB1}
 	pods := []corev1.Pod{podA, podB}
-	summary := BuildNMinusOneNodeOptimizationScenariosFromSnapshots(nodeInfos, pods)
+	summary := buildOptimizationScenarios(nodeInfos, pods)
 	got := BuildNodeOptimizationRecommendations(summary, pods)
 
 	byPool := make(map[string]NodeOptimizationRecommendation, len(got))
@@ -3103,7 +3139,7 @@ func TestBuildNodeOptimizationRecommendationsKeepsIncompleteCandidatePoolPartial
 	info0, node0 := topologySpreadTestNode("workers-a-0", "workers-a", "workers-a-0", "zone-a", "centralus")
 	info1, _ := topologySpreadTestNode("workers-a-1", "workers-a", "workers-a-1", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{info0, info1}
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0})
 	summary := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, nil, evidence)
 	got := BuildNodeOptimizationRecommendations(summary, nil)
 
@@ -3122,7 +3158,7 @@ func TestBuildNodeOptimizationRecommendationsPreservesClusterWideConstraintEvide
 	infoB1, _ := topologySpreadTestNode("gpu-workers-1", "gpu-workers", "gpu-workers-1", "zone-b", "centralus")
 	nodeInfos := []models.NodeInfo{infoA0, infoA1, infoB0, infoB1}
 	pod := topologySpreadTestPod("apps", "api", "workers-a-0", corev1.LabelTopologyZone, 1)
-	evidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{nodeA0, nodeA1, nodeB0})
+	evidence := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{nodeA0, nodeA1, nodeB0})
 	summary := BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, []corev1.Pod{pod}, evidence)
 	got := BuildNodeOptimizationRecommendations(summary, []corev1.Pod{pod})
 
@@ -3207,7 +3243,7 @@ func TestPodStorageEligibleNodeNamesIntersectsMultiplePVCs(t *testing.T) {
 	node1.Labels["storage.example/tier"] = "fast"
 	node2.Labels["storage.example/tier"] = "fast"
 	nodeInfos := []models.NodeInfo{info0, info1, info2}
-	scheduling := BuildNodeOptimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
+	scheduling := optimizationSchedulingEvidence(nodeInfos, []corev1.Node{node0, node1, node2})
 	nodes := schedulingNodesForPool(scheduling, costPoolKeyFromNodeInfo(info0))
 	pod := pvcBackedOptimizationTestPod("apps", "api", "node-1", "zone-data")
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
@@ -3457,7 +3493,7 @@ func TestBuildNodeOptimizationStorageEvidenceRejectsDuplicateIdentitiesDetermini
 	summary := BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence(
 		[]models.NodeInfo{info0, info1},
 		[]corev1.Pod{pod},
-		BuildNodeOptimizationSchedulingEvidence([]models.NodeInfo{info0, info1}, []corev1.Node{node0, node1}),
+		optimizationSchedulingEvidence([]models.NodeInfo{info0, info1}, []corev1.Node{node0, node1}),
 		forward,
 	)
 	if len(summary.Scenarios) != 0 || !summary.EvidenceIncomplete {

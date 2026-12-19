@@ -1,0 +1,74 @@
+/* Shared components, scoped to pages that opt in to the new layout. */
+.oc-ui {
+  --canvas:#091525;
+  --panel:#0c192a;
+  --raised:#19263a;
+  --edge:#506885;
+  --rule:#344a62;
+  --ink:#f4f7fe;
+  --quiet:#b3c4db;
+  --link:#a6afff;
+  --red:#ff8187;
+  --yellow:#ffd068;
+  --green:#60eaba;
+  min-width:0;
+  background:var(--canvas);
+  color:var(--ink);
+  font-size:1rem;
+  line-height:1.35;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.oc-ui h1,.oc-ui h2 {font-weight:800;letter-spacing:-.035em;line-height:1.22}
+.oc-ui h1 {font-size:1.95rem}
+.oc-ui h2 {font-size:1.4rem}
+.oc-ui a {color:var(--link);font-weight:600;text-decoration:none}
+.oc-ui a:hover {text-decoration:underline;text-underline-offset:3px}
+.oc-ui :focus-visible {outline:2px solid #becaff;outline-offset:-2px}
+.oc-ui small {color:var(--quiet)}
+.oc-ui summary {list-style:none;cursor:pointer}
+.oc-ui summary::-webkit-details-marker {display:none}
+.oc-ui svg,.ov-age svg {fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.oc-ui .bad {color:var(--red)}
+.oc-ui .warn {color:var(--yellow)}
+.oc-ui .good {color:var(--green)}
+.oc-head {display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.oc-panel {min-width:0;border:1px solid var(--edge);background:var(--panel);border-radius:11px;padding:.72rem 1.12rem}
+.oc-ui .oc-button {
+  display:inline-flex;padding:.45rem 1rem;border-radius:6px;font-size:.92rem;
+  color:white;font-weight:700;border:1px solid #7881ff;background:#474fd6;
+}
+.oc-ui .oc-button:hover {background:#5962e6;text-decoration:none}
+.oc-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.oc-metrics>:is(a,details)+* {border-left:1px solid var(--rule)}
+.oc-metrics>a,.oc-metrics summary {
+  display:flex;align-items:center;gap:clamp(.65rem,1.65vw,1.9rem);
+  padding:0 clamp(.7rem,1.8vw,2rem);color:var(--ink);font-weight:500;
+}
+.oc-metrics>a:hover,.oc-metrics summary:hover {background:var(--raised);text-decoration:none}
+.oc-metrics svg {width:2.2rem;height:2.2rem;flex:none}
+.oc-metrics strong {display:block;font-size:1.7rem;font-weight:800;line-height:1.12}
+.oc-metrics>a::after,.oc-metrics summary::after,.ov-issue>summary::after {
+  content:"";width:.55rem;height:.55rem;flex:none;margin-left:auto;
+  border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);
+}
+.oc-metrics details[open] summary::after,.ov-issue[open]>summary::after {transform:rotate(-45deg)}
+.oc-ui table {width:100%;border-collapse:collapse;text-align:left}
+.oc-ui :is(th,td) {padding:.42rem .85rem;border-bottom:1px solid var(--rule);font-size:.96rem}
+.oc-ui th {color:#e5edf8;background:#142438;font-size:.82rem;text-transform:uppercase;font-weight:600}
+.oc-ui tbody tr:has(.ov-target) {position:relative}
+.oc-ui .ov-target::after {content:"";position:absolute;inset:0}
+.oc-ui tbody tr:has(.ov-target):is(:hover,:focus-within) {background:#203052}
+@media(max-width:1240px){
+  .oc-metrics>a,.oc-metrics summary {font-size:.86rem;padding:0 .75rem;gap:.65rem}
+  .oc-metrics svg {width:1.6rem;height:1.6rem}
+  .oc-ui :is(td,th) {padding:.45rem .52rem}
+}
+@media(max-width:1000px){
+  .oc-metrics {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:1rem}
+  .oc-ui .oc-metrics>:nth-child(odd) {border-left:0}
+}
+@media(max-width:530px){
+  .oc-metrics>a,.oc-metrics summary {padding:0 .5rem;font-size:.77rem}
+  .oc-metrics svg {display:none}
+}

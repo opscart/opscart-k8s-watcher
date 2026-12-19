@@ -21,6 +21,11 @@ import (
 // "this resource kind's acquisition just failed" signal, not routine watch
 // churn, so no further filtering by error type is needed.
 //
+// It is not a complete outage signal. A refused re-WATCH after an
+// established watch drops is retried inside the reflector's watch loop and
+// never reaches this handler, and a hung request reaches it late or never.
+// Contact verification (liveness.go) covers those outages.
+//
 // This only records the failure for ClusterState; the retry itself (with
 // backoff) remains entirely client-go's responsibility via
 // wait.BackoffUntil in Reflector.Run — nothing here waits, retries, or
@@ -77,7 +82,9 @@ func (r *Runtime) markRecovered(kind clusterstate.ResourceKind) {
 // never cause one. A kind that is not degraded is left alone, so routine
 // watch renewals cost one map lookup.
 func (r *Runtime) watchEstablished(kind clusterstate.ResourceKind) {
+	r.noteContact()
 	r.healthMu.Lock()
+	delete(r.watchFailing, kind)
 	_, degraded := r.degradedKinds[kind]
 	r.healthMu.Unlock()
 	if !degraded {
@@ -103,8 +110,8 @@ func (r *Runtime) allSynced() bool {
 }
 
 // recomputeHealth derives the cluster's aggregate acquisition state from
-// the two signals this runtime tracks — initial-sync completion and
-// per-kind watch health — and is the only place that sets ClusterState's
+// the signals this runtime tracks — initial-sync completion, per-kind
+// watch health and API contact (liveness.go) — and is the only place that sets ClusterState's
 // acquisition state after Start. Funneling both WaitForSync's
 // sync-completion path and markDegraded/markRecovered's watch-health path
 // through here means they can never race each other into an inconsistent
@@ -145,7 +152,7 @@ func (r *Runtime) recomputeLocked() bool {
 	switch {
 	case !r.allSynced():
 		return r.state.SetAcquisitionState(clusterstate.AcquisitionResyncing)
-	case len(r.degradedKinds) > 0:
+	case len(r.degradedKinds) > 0, r.contactFailure != FailureNone:
 		return r.state.SetAcquisitionState(clusterstate.AcquisitionDegraded)
 	default:
 		return r.state.SetAcquisitionState(clusterstate.AcquisitionHealthy)

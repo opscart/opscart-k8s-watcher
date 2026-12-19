@@ -53,6 +53,7 @@ func aiLogSignalsSeedGeneratedEntry(t *testing.T, srv *server, cluster, selector
 		BaseCapture:           capture,
 		ResolvedNamespace:     namespace,
 		ResolvedPodName:       podName,
+		resolvedPodUID:        previewPodUID(scan, capture),
 		ResolvedContainerName: containerName,
 		ResolvedIssueType:     issueType,
 	})

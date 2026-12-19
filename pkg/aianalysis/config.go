@@ -23,14 +23,16 @@ const (
 // Config describes process-level AI provider configuration. APIKey is kept in
 // memory only and must never be logged, rendered, or persisted.
 type Config struct {
-	IncidentEvidence bool
-	Enabled          bool
-	Provider         string
-	AuthMode         string
-	BaseURL          string
-	Model            string
-	APIKey           string
-	Timeout          time.Duration
+	AllowLoopbackHTTP bool // Local development only. Never applies to Azure Foundry.
+	IncidentEvidence  bool
+	LogTransmission   LogTransmission
+	Enabled           bool
+	Provider          string
+	AuthMode          string
+	BaseURL           string
+	Model             string
+	APIKey            string
+	Timeout           time.Duration
 }
 
 // LoadConfigFromEnv reads the environment-backed provider configuration.
@@ -50,6 +52,18 @@ func LoadConfigFromEnv() (Config, error) {
 	}
 	if !config.Enabled {
 		return config, nil
+	}
+	var err error
+	config.LogTransmission, err = ParseLogTransmission(os.Getenv("OPSCART_AI_LOG_TRANSMISSION"))
+	if err != nil {
+		return Config{}, err
+	}
+	if value := strings.TrimSpace(os.Getenv("OPSCART_AI_ALLOW_LOOPBACK_HTTP")); value != "" {
+		allow, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid OPSCART_AI_ALLOW_LOOPBACK_HTTP boolean")
+		}
+		config.AllowLoopbackHTTP = allow
 	}
 	if value := strings.TrimSpace(os.Getenv("OPSCART_AI_INCIDENT_EVIDENCE")); value != "" {
 		enabled, err := strconv.ParseBool(value)

@@ -503,12 +503,13 @@ func TestAnalysisRequestHasNoRawSensitiveFields(t *testing.T) {
 func mustProvider(t *testing.T, baseURL string, timeout time.Duration) AIProvider {
 	t.Helper()
 	provider, err := NewAIProvider(Config{
-		Enabled:  true,
-		Provider: ProviderOpenAI,
-		BaseURL:  baseURL,
-		Model:    "configured-model",
-		APIKey:   syntheticAPIKey,
-		Timeout:  timeout,
+		Enabled:           true,
+		Provider:          ProviderOpenAI,
+		AllowLoopbackHTTP: true,
+		BaseURL:           baseURL,
+		Model:             "configured-model",
+		APIKey:            syntheticAPIKey,
+		Timeout:           timeout,
 	})
 	if err != nil {
 		t.Fatalf("NewAIProvider() error = %v", err)

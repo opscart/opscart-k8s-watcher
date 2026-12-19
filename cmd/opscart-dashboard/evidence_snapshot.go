@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
@@ -16,20 +17,48 @@ const (
 
 // evidenceSnapshot is the complete sanitized evidence an operator previewed for one
 // issue. Investigate sends exactly this set; the cluster is not read again, so a
-// restart after the preview can never substitute another container run. Only
-// sanitized items are held, in memory, until the snapshot expires.
+// restart after the preview can never substitute another container run. The pod UID is local only.
+// Sanitized items are held, in memory, until the snapshot expires.
 type evidenceSnapshot struct {
 	id, cluster, selector string
 	captured              time.Time
 	baseHash              string
-	focus                 investigationFocus        // the container and run the operator selected
-	base, stableBase      []aianalysis.EvidenceItem // the issue's own evidence, as captured
+	focus                 investigationFocus // the container and run the operator selected
+	podUID                string
+	disclosure            aianalysis.RequestPreview
+	incident              bool
+	logTransmission       aianalysis.LogTransmission
+	baseRequest           aianalysis.AnalysisRequest
+	stableBase            []aianalysis.EvidenceItem
 	collected             []aianalysis.EvidenceItem // pod state, events and the log excerpt
+	// attempted is set when Investigate is about to send this snapshot to the
+	// provider. Whether that request was delivered cannot be established
+	// afterwards, so a restored preview of it is never shown as unsent.
+	attempted atomic.Bool
 }
 
-// evidence is everything the provider receives, in citation order.
+// A preview belongs to one incident episode and its published pod identity.
+// Preserve the original request fields even when the same issue is rescanned.
+func (s *evidenceSnapshot) matches(scan *clusterScan, capture warRoomAICapture) bool {
+	old, next := s.baseRequest, capture.Request
+	return old.FirstDetected.Equal(next.FirstDetected) && old.ReopenCount == next.ReopenCount &&
+		old.ResourceKind == next.ResourceKind && old.ResourceName == next.ResourceName &&
+		old.Namespace == next.Namespace && old.IssueType == next.IssueType &&
+		old.Severity == next.Severity && old.Cluster == next.Cluster &&
+		s.podUID == previewPodUID(scan, capture)
+}
+
+func previewPodUID(scan *clusterScan, capture warRoomAICapture) string {
+	issue := capture.Selection.Issue
+	if issue.IsNode || scan == nil || scan.aiPodEvidence == nil {
+		return ""
+	}
+	return scan.aiPodEvidence.pods[issue.Namespace+"/"+issue.Resource].uid
+}
+
+// evidence returns the items in citation order.
 func (s *evidenceSnapshot) evidence() []aianalysis.EvidenceItem {
-	return append(cloneEvidenceItems(s.base), s.collected...)
+	return mergeIncidentEvidence(s.baseRequest.Evidence, s.collected)
 }
 
 type evidenceSnapshotStore struct {

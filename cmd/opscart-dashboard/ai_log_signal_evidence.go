@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 )
@@ -28,9 +30,10 @@ func logSignalsEvidenceItem(preview logSignalsPreview) (aianalysis.EvidenceItem,
 		summary = "Locally derived diagnostic signals (current container logs)"
 	}
 	return aianalysis.EvidenceItem{
-		Type:    aianalysis.EvidenceLogSignals,
-		Summary: summary,
-		Details: exact,
+		Type:            aianalysis.EvidenceLogSignals,
+		ContainerOutput: true,
+		Summary:         summary,
+		Details:         exact,
 	}, stable
 }
 
@@ -56,4 +59,36 @@ func appendLogSignalsEvidence(capture warRoomAICapture, preview logSignalsPrevie
 	refined.Hash = hex.EncodeToString(digest[:])
 	refined.StableEvidence = stableRequest.Evidence
 	return refined, nil
+}
+
+// Validate the exact generated record again where evidence leaves the dashboard.
+// A type label alone cannot establish that a string contains only fixed counters.
+func validSignalRecord(item aianalysis.EvidenceItem) bool {
+	if len(item.Details) > 4096 {
+		return false
+	}
+	fields := strings.Split(item.Details, "; ")
+	if len(fields) < 7 || len(fields) > 6+len(logSignalCategoryOrder) {
+		return false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(fields[4], "bytes_received="))
+	if err != nil || n < 1 || n > int(investigationLogMaxBytes) {
+		return false
+	}
+	counts := make(map[logSignalCategory]int)
+	for _, field := range fields[6:] {
+		name, value, ok := strings.Cut(field, "=")
+		count, err := strconv.Atoi(value)
+		if !ok || err != nil || count <= 0 || count > int(investigationLogTailLines) {
+			return false
+		}
+		counts[logSignalCategory(name)] = count
+	}
+	// Rebuilding drops unknown names, duplicate keys and non-actionable categories.
+	preview := buildLogSignalsPreview(counts, n)
+	if fields[0] == "source="+aiLogSignalsSourceCurrentContainer {
+		preview.Source = aiLogSignalsSourceCurrentContainer
+	}
+	expected, _ := logSignalsEvidenceItem(preview)
+	return item == expected
 }

@@ -52,6 +52,22 @@ func evidenceWiringPod(namespace, name, nodeName, cpu, memory string) corev1.Pod
 	}
 }
 
+// evidenceWiringReadyNodes adds the Ready condition and allocatable Pod
+// count every kubelet reports, which placement requires as evidence.
+func evidenceWiringReadyNodes(nodes []corev1.Node) []corev1.Node {
+	out := make([]corev1.Node, len(nodes))
+	for i, node := range nodes {
+		node = *node.DeepCopy()
+		node.Status.Conditions = append(node.Status.Conditions, corev1.NodeCondition{Type: corev1.NodeReady, Status: corev1.ConditionTrue})
+		if node.Status.Allocatable == nil {
+			node.Status.Allocatable = corev1.ResourceList{}
+		}
+		node.Status.Allocatable[corev1.ResourcePods] = resource.MustParse("110")
+		out[i] = node
+	}
+	return out
+}
+
 func hasVerifiedCheck(checks []analyzer.NodeOptimizationVerifiedCheck, want analyzer.NodeOptimizationVerifiedCheck) bool {
 	for _, check := range checks {
 		if check == want {
@@ -72,7 +88,7 @@ func TestNodeOptimizationEvidenceWiring_SchedulingEvidencePassedIntoRecommendati
 	}
 	pods := []corev1.Pod{evidenceWiringPod("apps", "api", "node-0", "500m", "512Mi")}
 
-	schedulingEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, rawNodes)
+	schedulingEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, evidenceWiringReadyNodes(rawNodes))
 	withSummary := analyzer.BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, schedulingEvidence)
 	withRecs := analyzer.BuildNodeOptimizationRecommendations(withSummary, pods)
 
@@ -85,8 +101,11 @@ func TestNodeOptimizationEvidenceWiring_SchedulingEvidencePassedIntoRecommendati
 	if withRecs[0].Status != analyzer.NodeOptimizationRecommendationSimulationPassed {
 		t.Fatalf("with-scheduling-evidence status = %q, want SIMULATION_PASSED; blockers=%#v", withRecs[0].Status, withRecs[0].Blockers)
 	}
-	if withoutRecs[0].Status != analyzer.NodeOptimizationRecommendationSimulationPassed {
-		t.Fatalf("evidence-free baseline status = %q, want SIMULATION_PASSED; blockers=%#v", withoutRecs[0].Status, withoutRecs[0].Blockers)
+	// Without Node objects there is no readiness or Pod-count evidence, so the
+	// evidence-free path can no longer pass a candidate.
+	if withoutRecs[0].Status != analyzer.NodeOptimizationRecommendationPartial ||
+		len(withoutRecs[0].Blockers) != 1 || withoutRecs[0].Blockers[0].Code != "scheduling_node_evidence_required" {
+		t.Fatalf("evidence-free baseline = %q %#v, want PARTIAL scheduling_node_evidence_required", withoutRecs[0].Status, withoutRecs[0].Blockers)
 	}
 
 	for _, check := range []analyzer.NodeOptimizationVerifiedCheck{
@@ -150,7 +169,7 @@ func TestNodeOptimizationEvidenceWiring_TopologyAwareScenarioUsesRawNodeEvidence
 			corev1.LabelHostname: "node-1", corev1.LabelTopologyZone: "us-east-1b", corev1.LabelTopologyRegion: "us-east-1",
 		}}},
 	}
-	labeledEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, withTopologyLabels)
+	labeledEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, evidenceWiringReadyNodes(withTopologyLabels))
 	labeledSummary := analyzer.BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, labeledEvidence)
 	labeledRecs := analyzer.BuildNodeOptimizationRecommendations(labeledSummary, pods)
 	if len(labeledRecs) != 1 {
@@ -167,7 +186,7 @@ func TestNodeOptimizationEvidenceWiring_TopologyAwareScenarioUsesRawNodeEvidence
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-0"}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
 	}
-	unlabeledEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, unlabeledNodes)
+	unlabeledEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, evidenceWiringReadyNodes(unlabeledNodes))
 	unlabeledSummary := analyzer.BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(nodeInfos, pods, unlabeledEvidence)
 	unlabeledRecs := analyzer.BuildNodeOptimizationRecommendations(unlabeledSummary, pods)
 	if len(unlabeledRecs) != 1 {
@@ -209,7 +228,7 @@ func TestNodeOptimizationEvidenceWiring_StorageEvidencePassedIntoRecommendations
 		Status: corev1.PersistentVolumeStatus{Phase: corev1.VolumeBound},
 	}
 
-	schedulingEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, rawNodes)
+	schedulingEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, evidenceWiringReadyNodes(rawNodes))
 	storageEvidence := analyzer.BuildNodeOptimizationStorageEvidence(
 		[]corev1.PersistentVolumeClaim{pvc},
 		[]corev1.PersistentVolume{pv},
@@ -242,7 +261,7 @@ func TestNodeOptimizationEvidenceWiring_FullChainMatchesScanPipelineShape(t *tes
 	}
 	pods := []corev1.Pod{evidenceWiringPod("apps", "api", "node-0", "500m", "512Mi")}
 
-	schedulingEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, rawNodes)
+	schedulingEvidence := analyzer.BuildNodeOptimizationSchedulingEvidence(nodeInfos, evidenceWiringReadyNodes(rawNodes))
 	storageEvidence := analyzer.BuildNodeOptimizationStorageEvidence(nil, nil)
 	summary := analyzer.BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence(
 		nodeInfos, pods, schedulingEvidence, storageEvidence,

@@ -1,5 +1,11 @@
 # Azure Billing
 
+> **Dashboard presentation.** The OpsCart dashboard no longer presents cost,
+> pricing or savings pages. Cost analysis remains available through the
+> `opscart-scan` CLI and the backend, and the dashboard API keeps its existing
+> cost fields for compatibility. Descriptions below of a dashboard "Cost page"
+> refer to earlier dashboard releases.
+
 OpsCart can show the AKS cluster's actual Azure billing total next to the
 existing public/list-price worker-node estimate ([07-Cost-Intelligence](07-Cost-Intelligence.md)).
 Billing is a separate, disabled-by-default feature: it never changes what

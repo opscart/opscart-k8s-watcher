@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -111,6 +110,9 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 		}
 	}
 	if target == nil {
+		if !srv.permitsLogExcerpts() {
+			return items
+		}
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=no_unambiguous_container"})
 	}
 	config := targetConfiguration(target, pod)
@@ -127,8 +129,11 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 		}
 	}
 	items = append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceConfiguration, Summary: "Target container configuration", Details: config})
+	if !srv.permitsLogExcerpts() {
+		return items
+	}
 	if status == nil {
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=container_status_not_observed"})
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=container_status_not_observed", ContainerOutput: true})
 	}
 	source := "current"
 	switch {
@@ -139,37 +144,38 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 		}
 		source = "previous"
 	case focus.Run == "current" && status.State.Waiting != nil && status.RestartCount > 0:
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "container=" + target.Name + "; run=current; source_unavailable=current_run_not_running; waiting_reason=" + warRoomAIReason(status.State.Waiting.Reason)})
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "container=" + target.Name + "; run=current; source_unavailable=current_run_not_running; waiting_reason=" + warRoomAIReason(status.State.Waiting.Reason), ContainerOutput: true})
 	case focus.Run == "current" && status.State.Waiting == nil:
 		// The container's current run, as asked.
 	case status.State.Waiting != nil && status.RestartCount == 0:
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=no_observed_container_run; waiting_reason=" + warRoomAIReason(status.State.Waiting.Reason)})
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=no_observed_container_run; waiting_reason=" + warRoomAIReason(status.State.Waiting.Reason), ContainerOutput: true})
 	case status.State.Terminated != nil:
 		// Default Kubernetes logs refer to this completed run.
 	case status.RestartCount > 0 && (status.State.Waiting != nil || kind == store.IssueCrashLoop || kind == store.IssueOOMKilled || kind == store.IssueHighRestartCount):
 		source = "previous"
 	case status.State.Running == nil:
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=run_unknown"})
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=run_unknown", ContainerOutput: true})
 	}
 	identity := fmt.Sprintf("container=%s; run=%s; observed_restart_count=%d", target.Name, source, status.RestartCount)
 	if !srv.logsEnabled || srv.podLogReader == nil {
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=log_reads_disabled"})
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=log_reads_disabled", ContainerOutput: true})
 	}
 	opts := &corev1.PodLogOptions{Container: target.Name, Previous: source == "previous", Timestamps: true, TailLines: int64Pointer(investigationLogTailLines), LimitBytes: int64Pointer(investigationLogMaxBytes)}
 	data, err := srv.podLogReader(ctx, client, pod.Namespace, pod.Name, opts)
 	if err != nil {
 		gap := investigationGap("Container log availability", err)
 		gap.Details = identity + "; " + gap.Details
+		gap.ContainerOutput = true
 		return append(items, gap)
 	}
 	if len(data) == 0 {
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=empty_log_stream"})
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=empty_log_stream", ContainerOutput: true})
 	}
 	excerpt := failureContextExcerpt(data).Text
 	if excerpt == "" {
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=no_shareable_diagnostic_excerpt"})
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=no_shareable_diagnostic_excerpt", ContainerOutput: true})
 	}
-	return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceLogExcerpt, Summary: "Selected sanitized container log excerpt", Details: identity + "\n" + excerpt})
+	return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceLogExcerpt, Summary: "Selected sanitized container log excerpt", Details: identity + "\n" + excerpt, ContainerOutput: true})
 }
 
 func investigationGap(summary string, err error) aianalysis.EvidenceItem {
@@ -361,7 +367,7 @@ func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, k
 	var items []aianalysis.EvidenceItem
 	for _, ev := range list.Items {
 		ref := ev.InvolvedObject
-		if ref.Name != name || ref.Kind != kind || (uid != "" && string(ref.UID) != uid) {
+		if (ref.Namespace != "" && ref.Namespace != ns) || ref.Name != name || ref.Kind != kind || (uid != "" && string(ref.UID) != uid) {
 			continue
 		}
 		if ev.Type != corev1.EventTypeWarning && ev.Reason != "Killing" {
@@ -383,7 +389,11 @@ func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, k
 		if strings.Contains(lower, "unbound immediate persistentvolumeclaims") {
 			details += "; scheduler_blocker=unbound_pvc"
 		}
-		items = append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceEvent, Summary: kind + " event", Details: details + "; count=" + strconv.FormatInt(int64(ev.Count), 10)})
+		items = append(items, aianalysis.EvidenceItem{
+			Type: aianalysis.EvidenceEvent, Summary: kind + " event",
+			Details:     details + "; count=" + warRoomAIEventCount(&ev),
+			PodEventKey: podEventKey(&ev, uid),
+		})
 		if len(items) == max {
 			break
 		}

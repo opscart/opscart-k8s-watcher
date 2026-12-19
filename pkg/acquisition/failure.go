@@ -49,12 +49,15 @@ func ClassifyFailure(err error) Failure {
 	}
 }
 
-// Failure reports the category of the highest-priority kind currently
-// failing, or FailureNone when no kind is degraded.
+// Failure reports the highest-priority category among the failing kinds and
+// lost API contact, or FailureNone when neither is failing.
 func (r *Runtime) Failure() Failure {
 	r.healthMu.Lock()
 	defer r.healthMu.Unlock()
 	for _, want := range failurePriority {
+		if r.contactFailure == want {
+			return want
+		}
 		for _, got := range r.degradedKinds {
 			if got == want {
 				return want

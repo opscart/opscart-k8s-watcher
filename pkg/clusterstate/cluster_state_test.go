@@ -264,3 +264,26 @@ func TestPublicationsCoalescesBurstIntoOneBufferedSignal(t *testing.T) {
 	default:
 	}
 }
+
+// AcquisitionSince moves only when the acquisition state actually changes,
+// so consumers can tell results produced before a recovery from those after.
+func TestAcquisitionSinceTracksTransitionsOnly(t *testing.T) {
+	s := NewClusterState("cluster-a")
+	if !s.Publish().AcquisitionSince().IsZero() {
+		t.Fatal("AcquisitionSince must be zero before any transition")
+	}
+	s.SetAcquisitionState(AcquisitionHealthy)
+	healthySince := s.Publish().AcquisitionSince()
+	if healthySince.IsZero() {
+		t.Fatal("transition to HEALTHY not recorded")
+	}
+	s.SetAcquisitionState(AcquisitionHealthy)
+	if got := s.Publish().AcquisitionSince(); !got.Equal(healthySince) {
+		t.Fatalf("repeating the same state moved AcquisitionSince from %s to %s", healthySince, got)
+	}
+	time.Sleep(time.Millisecond)
+	s.SetAcquisitionState(AcquisitionDegraded)
+	if got := s.Publish().AcquisitionSince(); !got.After(healthySince) {
+		t.Fatalf("transition to DEGRADED not recorded: %s", got)
+	}
+}

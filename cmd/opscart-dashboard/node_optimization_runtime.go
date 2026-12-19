@@ -86,9 +86,14 @@ func buildNodeInfosFromSnapshot(nodes []*corev1.Node, report *models.CloudCostRe
 // runCoordinatedAnalysis's Cost-before-Node-Optimization ordering,
 // acquisition_runtime.go). report may be nil if Cost has not published one
 // for this cluster yet; both helpers below tolerate that.
+//
+// snapshot identifies the acquisition snapshot resources came from; it is
+// carried into the recommendations unchanged and never replaced with cost
+// report or page time.
 func buildNodeOptimization(
 	resources clusterstate.ClusterResources,
 	report *models.CloudCostReport,
+	snapshot analyzer.NodeOptimizationSnapshotMetadata,
 ) ([]analyzer.NodeOptimizationRecommendation, []analyzer.NodeOptimizationSavingsProjection) {
 	nodes := snapshotResourceCopy(resources.Nodes)
 	pods := snapshotResourceCopy(resources.Pods)
@@ -101,8 +106,14 @@ func buildNodeOptimization(
 	summary := analyzer.BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence(
 		nodeInfos, pods, schedulingEvidence, storageEvidence,
 	)
+	summary.Snapshot = snapshot
 	recommendations := analyzer.BuildNodeOptimizationRecommendations(summary, pods)
 
+	// With pricing disabled no pool has a price, so the projections would all
+	// be unavailable. Nothing non-monetary depends on them.
+	if pricingDisabled() {
+		return recommendations, nil
+	}
 	var poolCosts []models.NodePoolCost
 	var currency string
 	if report != nil {
@@ -111,4 +122,22 @@ func buildNodeOptimization(
 	}
 	savings := analyzer.BuildNodeOptimizationSavingsProjections(recommendations, poolCosts, currency)
 	return recommendations, savings
+}
+
+// nodeOptimizationSnapshotMetadata reads the snapshot identity and the
+// acquisition times of the two kinds the simulation consumes. A kind with no
+// recorded state leaves its time zero (unknown).
+func nodeOptimizationSnapshotMetadata(snapshot *clusterstate.ClusterSnapshot) analyzer.NodeOptimizationSnapshotMetadata {
+	metadata := analyzer.NodeOptimizationSnapshotMetadata{
+		ClusterID:   snapshot.ClusterID(),
+		Generation:  snapshot.Generation(),
+		PublishedAt: snapshot.PublishedAt(),
+	}
+	if state, ok := snapshot.ResourceState(clusterstate.ResourceNodes); ok {
+		metadata.NodesObservedAt = state.ObservedAt
+	}
+	if state, ok := snapshot.ResourceState(clusterstate.ResourcePods); ok {
+		metadata.PodsObservedAt = state.ObservedAt
+	}
+	return metadata
 }

@@ -161,13 +161,19 @@ sends only the sanitized evidence assembled by OpsCart. It does not send
 Secrets, environment variables, raw Kubernetes objects, or raw logs, and it
 does not execute cluster actions.
 
-Set `ai.incidentEvidence=true` (or `OPSCART_AI_INCIDENT_EVIDENCE=true` for the local dashboard) to collect incident-specific evidence on the first investigation. When log access is enabled, this mode can send sanitized log excerpts to the configured provider and keep the supplied evidence in the temporary in-process analysis cache. Review your provider and log-sharing policy before enabling it. The dashboard only proposes changes; it makes no workload mutations.
+Local log viewing is controlled by `logs.enabled` and its existing RBAC and authentication. AI log sharing is separately controlled by the quoted string `logs.transmission` (`OPSCART_AI_LOG_TRANSMISSION` locally). The default `"off"` sends no log-derived data to any provider. `"signals"` allows only operator-initiated structured signal refinement. `"excerpts"` also permits bounded sanitized excerpts in incident investigations when `ai.incidentEvidence=true`. No mode shares logs when `logs.enabled=false`.
 
-An internal-hosted, OpenAI-API-compatible endpoint is the recommended
-default — sanitized evidence never leaves your cluster or private network.
-A third-party provider such as OpenAI is also supported, but sends that
-evidence outside your environment; treat enabling it as a deliberate
-data-governance decision for your organization, not a configuration choice.
+To use **Investigate deeper** for structured signals, leave `ai.incidentEvidence=false` and enable `logs.enabled` with transmission set to `"signals"` or `"excerpts"`. The incident-evidence UI hides that separate refinement action. With incident evidence enabled and transmission set to `"signals"`, the initial investigation sends no log content. Local review of container logs remains independent of the transmission setting.
+
+Upgrades with no transmission setting remain `"off"`, even if incident evidence was already enabled. To restore structured signals, explicitly set `logs.transmission="signals"`. To restore incident excerpts, explicitly set `logs.transmission="excerpts"` and `ai.incidentEvidence=true`. For a local dashboard, set `OPSCART_AI_LOG_TRANSMISSION=signals` or `excerpts` and, for excerpts, `OPSCART_AI_INCIDENT_EVIDENCE=true`. Restart the dashboard after changing the setting. The dashboard only proposes changes; it makes no workload mutations.
+
+Use an approved HTTPS endpoint. The dashboard rejects plaintext HTTP for
+remote providers at startup, including in-cluster services. If your inference
+server only speaks HTTP, terminate TLS at an approved gateway and review
+the remaining network path. The dashboard must trust the issuer and the
+certificate must cover the configured host. Check gateway forwarding and
+data retention before enabling evidence sharing. The chart does not expose
+a plaintext override.
 
 ### Azure Foundry with Workload Identity
 
@@ -273,22 +279,24 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 | `kubeconfig.existingSecret` | empty | Existing Secret holding dashboard kubeconfigs. See [multi-cluster setup](../../docs/Multi-Cluster.md). |
 | `kubeconfig.keys` | `[config]` | Secret keys to mount as kubeconfig files, in merge order. |
 | `image.repository` | `ghcr.io/opscart/opscart-dashboard` | Image repository |
-| `image.tag` | `v1.17.0` | Image tag |
+| `image.tag` | `v1.18.0` | Image tag |
 | `image.pullPolicy` | `Always` | Pull policy |
 | `persistence.enabled` | `true` | Persist incident history on a PVC |
 | `persistence.size` | `1Gi` | PVC size |
 | `persistence.storageClassName` | `""` | StorageClass (empty = cluster default) |
 | `persistence.existingClaim` | `""` | Use a pre-created PVC |
+| `pricing.source` | `none` | Dashboard pricing source. `none` makes no external pricing request. `auto`/`embedded` (identical for Azure) both query the public Azure Retail Prices API for Azure nodes; only `none` guarantees no requests; `aws-api` queries the AWS Price List API. The CLI is unaffected. |
 | `logs.enabled` | `true` | Enable bounded, non-persistent current/previous container log preview |
+| `logs.transmission` | `"off"` | Maximum AI log sharing: `"off"`, `"signals"`, or `"excerpts"` |
 | `ai.enabled` | `false` | Enable manual AI analysis |
-| `ai.incidentEvidence` | `false` | Enable incident-specific collection and sanitized excerpt transmission |
+| `ai.incidentEvidence` | `false` | Enable incident-specific evidence; excerpts also require explicit `logs.transmission="excerpts"` |
 | `rbac.create` | `true` | Create host ClusterRole and binding |
 | `tolerations` | `[]` | Pod scheduling tolerations |
 | `podLabels` | `{}` | Extra pod labels. Chart selectors and required identity labels take precedence |
 | `podAnnotations` | `{}` | Extra pod annotations |
 | `ai.authMode` | `api-key` | API key or `workload-identity` for Foundry |
 | `ai.provider` | `openai` | Provider adapter |
-| `ai.baseURL` | `https://api.openai.com/v1` | Responses API base URL |
+| `ai.baseURL` | `https://api.openai.com/v1` | HTTPS Responses API base URL |
 | `ai.model` | `""` | Required model name when enabled |
 | `ai.timeout` | `30s` | Provider request timeout |
 | `ai.existingSecret` | `""` | Existing Secret containing the provider credential |
@@ -304,11 +312,32 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 ## Security
 
 - Runs as non-root (UID 65534)
-- Read-only ClusterRole (`get`/`list`; includes `pods/log` access by default and removes it when `logs.enabled=false`)
-- Core scanning and embedded pricing require no cloud credentials. Optional AWS
+- Read-only ClusterRole (`get`/`list`/`watch`; includes `get` on `pods/log` by default and removes it when `logs.enabled=false`)
+- Core scanning requires no cloud credentials; the dashboard makes no pricing requests unless `pricing.source` opts in (Azure Retail Prices API needs no credentials). Optional AWS
   public pricing uses workload identity; see
   [Cost Intelligence](../../docs/07-Cost-Intelligence.md).
 - No agents, no mutations
 - Image built FROM scratch
 - The optional `volumePermissions` init container runs as root by
   design (one-shot chown); disabled by default
+
+## Pricing (dashboard)
+
+`pricing.source` defaults to `none`: the dashboard makes **no** external pricing
+request. Node pool discovery, scheduling evidence, Capacity Simulation, Resource
+Hygiene and all operational findings work without pricing. Pool pricing is
+reported as unavailable, and the JSON monetary fields (`total_monthly_cost`,
+`monthly_cost` and per-pool costs) keep their names and types but read `0`
+because they cannot distinguish "unavailable" from zero; check each pool's
+`pricing_available` field. Zero does not mean the infrastructure is free.
+
+To opt in, set `pricing.source` to `auto` or `embedded` (public Azure Retail
+Prices API, Azure nodes only) or `aws-api` (AWS Price List API; requires AWS
+credentials such as workload identity). Any other value fails `helm template`
+and `helm install`.
+
+**Upgrading:** earlier releases priced Azure clusters automatically. After
+upgrading, pricing stays off until you set `pricing.source=auto`. The
+`opscart-scan` CLI is unaffected. The dashboard reads `OPSCART_PRICING_SOURCE`
+(the CLI reads the same variable), so do not export `none` in a shell used to
+run `opscart-scan cloud-costs`.

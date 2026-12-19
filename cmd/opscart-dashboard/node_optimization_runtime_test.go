@@ -3,6 +3,7 @@ package main
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
@@ -33,7 +34,7 @@ func TestSnapshotResourceCopyDereferencesIndependently(t *testing.T) {
 // placeholder "no candidate evaluated" entry (pkg/analyzer contract, not
 // something this migration changes) rather than an empty slice.
 func TestBuildNodeOptimizationHandlesEmptyResourcesWithoutPanicking(t *testing.T) {
-	recommendations, savings := buildNodeOptimization(clusterstate.ClusterResources{}, nil)
+	recommendations, savings := buildNodeOptimization(clusterstate.ClusterResources{}, nil, analyzer.NodeOptimizationSnapshotMetadata{})
 	if len(recommendations) != 1 {
 		t.Fatalf("got %d recommendations from empty resources, want the 1 placeholder observation entry", len(recommendations))
 	}
@@ -59,7 +60,9 @@ func liveNodeFixture(name string, cpuCores, memGB int64, labels map[string]strin
 			Allocatable: corev1.ResourceList{
 				corev1.ResourceCPU:    *resource.NewQuantity(cpuCores, resource.DecimalSI),
 				corev1.ResourceMemory: *resource.NewQuantity(memGB*1024*1024*1024, resource.BinarySI),
+				corev1.ResourcePods:   *resource.NewQuantity(110, resource.DecimalSI),
 			},
+			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
 		},
 	}
 }
@@ -160,14 +163,14 @@ func TestBuildNodeOptimizationFeasibilityIsUnaffectedByCostPoolPricing(t *testin
 		Pods: []*corev1.Pod{},
 	}
 
-	recsWithoutCost, savingsWithoutCost := buildNodeOptimization(resources, nil)
+	recsWithoutCost, savingsWithoutCost := buildNodeOptimization(resources, nil, analyzer.NodeOptimizationSnapshotMetadata{})
 	recsWithCost, _ := buildNodeOptimization(resources, &models.CloudCostReport{
 		Currency: "USD",
 		NodePoolCosts: []models.NodePoolCost{{
 			Name: "default", VMSize: "Standard_D4", Region: "eastus", OS: "linux",
 			Priority: "Regular", Provider: "unknown", PricingAvailable: true, PricePerNodeMonth: 100,
 		}},
-	})
+	}, analyzer.NodeOptimizationSnapshotMetadata{})
 
 	if !reflect.DeepEqual(recsWithoutCost, recsWithCost) {
 		t.Fatalf("cost's pool pricing changed feasibility recommendations:\nwithout cost: %+v\nwith cost:    %+v",
@@ -245,5 +248,46 @@ func TestNodeOptimizationEndToEndViaRunAnalysisPass(t *testing.T) {
 	}
 	if len(state.scan.nodeOptimizationSavings) != len(state.scan.nodeOptimization) {
 		t.Fatal("expected nodeOptimizationSavings aligned 1:1 with nodeOptimization")
+	}
+}
+
+// The simulation model must carry the acquisition snapshot's own identity and
+// timing, never the cost report's timestamp or page time.
+func TestNodeOptimizationCarriesAcquisitionSnapshotMetadata(t *testing.T) {
+	state := &dashboardState{costAnalyzer: analyzer.NewNodePoolCostAnalyzer("")}
+	nodesObserved := time.Date(2026, 12, 18, 9, 0, 1, 0, time.UTC)
+	podsObserved := time.Date(2026, 12, 18, 9, 0, 3, 0, time.UTC)
+
+	cs := clusterstate.NewClusterState("cluster-a")
+	cs.Update(clusterstate.ClusterResources{
+		Nodes: []*corev1.Node{liveNodeFixture("node-a", 4, 16, map[string]string{
+			"node.kubernetes.io/instance-type": "Standard_D4",
+			"topology.kubernetes.io/region":    "eastus",
+			"kubernetes.io/os":                 "linux",
+			"kubernetes.io/arch":               "amd64",
+		})},
+		Pods: []*corev1.Pod{},
+	})
+	cs.SetResourceState(clusterstate.ResourceNodes, clusterstate.ResourceState{Synced: true, ObservedAt: nodesObserved})
+	cs.SetResourceState(clusterstate.ResourcePods, clusterstate.ResourceState{Synced: true, ObservedAt: podsObserved})
+	cs.SetAcquisitionState(clusterstate.AcquisitionHealthy)
+	snapshot := cs.Publish()
+
+	scan := buildClusterScan(state, snapshot)
+	if len(scan.nodeOptimization) == 0 {
+		t.Fatal("expected node optimization recommendations")
+	}
+	for _, rec := range scan.nodeOptimization {
+		got := rec.Model.Snapshot
+		if got.ClusterID != "cluster-a" || got.Generation != snapshot.Generation() || !got.PublishedAt.Equal(snapshot.PublishedAt()) ||
+			!got.NodesObservedAt.Equal(nodesObserved) || !got.PodsObservedAt.Equal(podsObserved) {
+			t.Fatalf("snapshot metadata = %+v, want the acquisition snapshot's identity and times", got)
+		}
+		if scan.report != nil && got.PublishedAt.Equal(scan.report.Timestamp) && !scan.report.Timestamp.IsZero() {
+			t.Fatalf("snapshot time equals the cost report timestamp %v", scan.report.Timestamp)
+		}
+		if rec.Classification != analyzer.NodeOptimizationClassificationNoApplicableCandidate {
+			t.Fatalf("single-node pool classification = %q, want no_applicable_candidate", rec.Classification)
+		}
 	}
 }

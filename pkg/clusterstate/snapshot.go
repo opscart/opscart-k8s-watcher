@@ -171,12 +171,13 @@ func (r ClusterResources) clone() ClusterResources {
 // this package pays is O(objects) pointer copies per read, never
 // O(object size) data copies.
 type ClusterSnapshot struct {
-	clusterID      string
-	generation     uint64
-	publishedAt    time.Time
-	acquisition    AcquisitionState
-	resources      ClusterResources
-	resourceStates map[ResourceKind]ResourceState
+	clusterID        string
+	generation       uint64
+	publishedAt      time.Time
+	acquisition      AcquisitionState
+	acquisitionSince time.Time
+	resources        ClusterResources
+	resourceStates   map[ResourceKind]ResourceState
 }
 
 // ClusterID identifies which cluster this snapshot belongs to.
@@ -195,6 +196,11 @@ func (s *ClusterSnapshot) PublishedAt() time.Time { return s.publishedAt }
 
 // Acquisition is the trustworthiness of this snapshot's evidence.
 func (s *ClusterSnapshot) Acquisition() AcquisitionState { return s.acquisition }
+
+// AcquisitionSince is when the cluster entered its current acquisition
+// state, or zero if it never left its initial state. A consumer can use it
+// to tell results produced before a recovery from results produced after.
+func (s *ClusterSnapshot) AcquisitionSince() time.Time { return s.acquisitionSince }
 
 // Trustworthy reports whether this snapshot's evidence may be used to
 // advance absence-based incident lifecycle decisions. See

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
+	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes/fake"
@@ -44,6 +45,18 @@ func TestAvailabilityStates(t *testing.T) {
 		{"recent scan but acquisition failing", func(s *dashboardState) {
 			s.scan, s.observation.CompletedAt, s.initFailure = fresh, now.Add(-time.Second), acquisition.FailureAuthentication
 		}, availStale, "Authentication failed"},
+		{"scan predates the latest recovery", func(s *dashboardState) {
+			s.scan, s.observation.CompletedAt = fresh, now.Add(-time.Second)
+			s.acquisition = runtimeIn(clusterstate.AcquisitionHealthy)
+		}, availStale, "Synchronization incomplete"},
+		{"scan completed after the latest recovery", func(s *dashboardState) {
+			s.acquisition = runtimeIn(clusterstate.AcquisitionHealthy)
+			s.scan, s.observation.CompletedAt = fresh, time.Now()
+		}, availReporting, ""},
+		{"acquisition untrustworthy without a failure category", func(s *dashboardState) {
+			s.acquisition = runtimeIn(clusterstate.AcquisitionResyncing)
+			s.scan, s.observation.CompletedAt = fresh, time.Now()
+		}, availStale, "Synchronization incomplete"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			state := &dashboardState{ctx: "x"}
@@ -54,6 +67,15 @@ func TestAvailabilityStates(t *testing.T) {
 			}
 		})
 	}
+}
+
+// runtimeIn returns an unstarted runtime whose latest snapshot is in state,
+// entered just now.
+func runtimeIn(state clusterstate.AcquisitionState) *acquisition.Runtime {
+	rt := acquisition.NewRuntime("x", fake.NewSimpleClientset())
+	rt.ClusterState().SetAcquisitionState(state)
+	rt.ClusterState().Publish()
+	return rt
 }
 
 func TestClientErrorClassificationNeverCarriesRawText(t *testing.T) {

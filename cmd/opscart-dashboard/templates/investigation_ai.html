@@ -4,46 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>AI Analysis — {{if .NodeScoped}}{{.NodeName}}{{else if .NamespaceScoped}}{{.Namespace}}{{else}}{{.PodName}}{{end}}</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 {{template "base" .}}
+<link rel="stylesheet" href="/static/dashboard.css">
+<link rel="stylesheet" href="/static/investigation.css">
+<link rel="stylesheet" href="/static/investigation_ai.css">
+<script defer src="/static/investigation.js"></script>
 <style>
-.main{
-  --bg:#0b0f1a;--surface:#141a2c;--surface-hover:#202844;--border:#232b45;
-  --text-muted:#8a96ad;--text-secondary:#aab4c8;--inv-inset:#0e1424;
-  --inv-shadow-sm:0 1px 2px rgba(0,0,0,.4);
-  background:var(--bg);
-}
-.inv-tabs{display:flex;gap:.5rem;margin-bottom:1.5rem;border-bottom:1px solid var(--border)}
-.inv-tab{display:inline-flex;align-items:center;padding:.6rem 1rem;color:var(--text-muted);font-size:.85rem;font-weight:600;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
-.inv-tab:hover{color:var(--text)}
-.inv-tab.active{color:var(--primary-light);border-bottom-color:var(--primary-light)}
-.inv-tab-state{margin-left:.25rem;border-radius:999px;padding:.12rem .38rem;background:rgba(148,163,184,.12);color:var(--text-muted);font-size:.58rem;text-transform:uppercase;letter-spacing:.05em}
-.ai-setup{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:1.25rem;margin-bottom:1.5rem;box-shadow:var(--inv-shadow-sm)}
-.ai-setup h2{font-size:1rem;margin-bottom:.45rem}.ai-setup p{max-width:760px;color:var(--text-secondary);font-size:.84rem;line-height:1.6}
-.ai-setup-list{margin:.9rem 0 .9rem 1.2rem;color:var(--text-secondary);font-size:.82rem;line-height:1.7}
-.ai-setup code{color:var(--primary-light);font-size:.8rem}.ai-setup a{color:var(--primary-light);font-size:.8rem;font-weight:600;text-decoration:none}.ai-setup a:hover{text-decoration:underline}
-.ai-disclaimer{display:flex;align-items:flex-start;gap:.75rem;background:rgba(245,158,11,.06);border:1px solid rgba(245,158,11,.32);border-radius:var(--radius-sm);padding:.9rem 1.1rem;margin-bottom:1.5rem;font-size:.82rem;color:var(--text)}
-.ai-disclaimer svg{flex-shrink:0;color:var(--warning);margin-top:2px}
-
-/* --- compact header: identity, status, generate button, meta, pod details --- */
-.ai-head{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1rem 1.25rem;margin-bottom:1.5rem;box-shadow:var(--inv-shadow-sm)}
-.ai-head-top{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
-.ai-head-left{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;min-width:0}
-.ai-head-resource{font-weight:700;font-size:1rem;color:var(--text);overflow-wrap:anywhere}
-.ai-head-ns{color:var(--text-muted);font-size:.85rem;overflow-wrap:anywhere}
-.ai-head-class{background:var(--primary-bg);color:var(--primary-light);border-radius:999px;padding:.2rem .65rem;font-size:.72rem;font-weight:700}
-.ai-head-right{display:flex;align-items:center;gap:.6rem;flex-shrink:0}
-.ai-status{display:inline-flex;align-items:center;border-radius:999px;padding:.28rem .7rem;font-size:.68rem;font-weight:750;text-transform:uppercase;letter-spacing:.06em;background:rgba(99,102,241,.12);color:var(--primary-light)}
-.ai-status.stale{background:rgba(245,158,11,.14);color:#fbbf24}
-.ai-status.error,.ai-status.not-generated,.ai-status.not-configured{background:rgba(100,116,139,.14);color:#94a3b8}
-.ai-status.generating{background:rgba(56,189,248,.14);color:#38bdf8}
-.ai-status.generated{background:rgba(34,197,94,.14);color:#4ade80}
-.ai-generate-btn{height:32px;border:1px solid var(--primary);border-radius:var(--radius-xs);background:var(--primary);color:#fff;padding:0 .9rem;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer}
-.ai-generate-btn:hover{background:var(--primary-light);border-color:var(--primary-light)}
-.ai-generate-btn:disabled{opacity:.55;cursor:wait}
-.ai-secondary-btn{height:32px;border:1px solid var(--border);border-radius:var(--radius-xs);background:transparent;color:var(--text);padding:0 .9rem;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer}
-.ai-secondary-btn:hover{background:var(--surface-hover)}
-.ai-secondary-btn:disabled{opacity:.5;cursor:wait}
+/* Investigate deeper and its local signal preview dialog. */
 .ai-investigate-btn {
   background: rgba(99, 102, 241, 0.12);
   border-color: rgba(129, 140, 248, 0.55);
@@ -58,7 +25,6 @@
   outline: 2px solid var(--primary-light);
   outline-offset: 2px;
 }
-.ai-refined-note{margin-top:.4rem;padding:.55rem .75rem;border-radius:var(--radius-xs);background:rgba(99,102,241,.1);color:var(--primary-light);font-size:.78rem}
 /* Fixed, viewport-relative overlay — deliberately not relying on a native
    <dialog>'s own centering margin, since this page's global reset
    (base.html: *{margin:0}) would otherwise cancel it out. position:fixed
@@ -83,226 +49,161 @@
 .ai-preview-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:.5rem}
 .ai-preview-status{font-size:.8rem;color:var(--text-secondary);margin-bottom:.6rem}
 .ai-preview-status.error{color:var(--danger)}
-.ai-message{color:var(--text-secondary);font-size:.82rem;line-height:1.5;margin-top:.5rem}
-.ai-head-meta{margin-top:.35rem;font-size:.72rem;color:var(--text-muted);overflow-wrap:anywhere}
-.ai-error{display:block;color:var(--danger);font-size:.82rem;margin-top:.4rem}
-.ai-pod-details{margin-top:.6rem}
-.ai-pod-details summary{cursor:pointer;font-size:.76rem;color:var(--primary-light);list-style:none;display:inline-flex;align-items:center;gap:.3rem}
-.ai-pod-details summary::-webkit-details-marker{display:none}
-.ai-pod-details summary::before{content:"▸";display:inline-block;transition:transform .12s}
-.ai-pod-details[open] summary::before{transform:rotate(90deg)}
-.ai-pod-body{margin-top:.5rem;font-size:.78rem;color:var(--text-secondary);font-family:ui-monospace,Menlo,monospace}
-.ai-pod-row{display:flex;gap:.5rem;padding:.22rem 0;overflow-wrap:anywhere}
-.ai-pod-row span:first-child{color:var(--text-muted);min-width:110px;flex-shrink:0}
-
-/* --- AI assessment --- */
-.ai-assessment{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1rem 1.25rem;margin-bottom:1.25rem;box-shadow:var(--inv-shadow-sm)}
-.ai-assessment h2{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);margin-bottom:.6rem;font-weight:700}
-.ai-assessment p{color:var(--text-secondary);font-size:.9rem;line-height:1.6;overflow-wrap:anywhere}
-
-/* --- possible causes / read-only checks, side by side --- */
-.ai-two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-bottom:1.25rem}
-.ai-panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1rem 1.1rem;box-shadow:var(--inv-shadow-sm);min-width:0}
-.ai-panel h2{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);margin:0 0 .75rem;font-weight:700}
-.ai-panel>p{color:var(--text-secondary);font-size:.85rem}
-.ai-item{margin-bottom:.65rem}
-.ai-item:last-child{margin-bottom:0}
-.ai-item-line{font-size:.85rem;display:flex;gap:.4rem;color:var(--text-secondary);overflow-wrap:anywhere}
-.ai-item-line b{color:var(--text);flex-shrink:0}
-.ai-item details{margin-top:.25rem}
-.ai-item details summary{cursor:pointer;font-size:.72rem;color:var(--primary-light);list-style:none}
-.ai-item details summary::-webkit-details-marker{display:none}
-.ai-item details[open] summary{margin-bottom:.3rem}
-.ai-item-full{font-size:.78rem;color:var(--text-secondary);padding-left:.1rem;line-height:1.55;overflow-wrap:anywhere}
-
-.ai-needed{margin-top:.85rem;padding-top:.75rem;border-top:1px solid var(--border)}
-.ai-needed h3{font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);margin:0 0 .4rem;font-weight:700}
-.ai-needed ul{margin:0;padding-left:1.05rem;font-size:.78rem;color:var(--text-secondary)}
-.ai-needed li{margin-bottom:.2rem;overflow-wrap:anywhere}
-
-/* --- collapsed evidence sections --- */
-.ai-evidence-toggle{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:.75rem;overflow:hidden}
-.ai-evidence-toggle summary{cursor:pointer;padding:.85rem 1.1rem;font-size:.85rem;font-weight:700;color:var(--text);display:flex;justify-content:space-between;align-items:center;list-style:none}
-.ai-evidence-toggle summary::-webkit-details-marker{display:none}
-.ai-evidence-toggle summary .ai-chev{color:var(--text-muted);font-size:.78rem;transition:transform .12s}
-.ai-evidence-toggle[open] summary .ai-chev{transform:rotate(90deg)}
-.ai-evidence-body{padding:0 1.1rem 1rem;border-top:1px solid var(--border)}
-.ai-ev-row{padding:.55rem 0;border-bottom:1px solid rgba(35,42,69,.6);font-size:.82rem}
-.ai-ev-row:last-child{border-bottom:none}
-.ai-ev-label{color:var(--text-muted);font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.15rem}
-.ai-ev-value{white-space:pre-wrap;font-family:ui-monospace,Menlo,monospace;font-size:.78rem;color:var(--text-secondary);overflow-wrap:anywhere}
-.ai-ev-note{font-size:.72rem;color:var(--text-muted);font-style:italic;padding:.7rem 0 .2rem}
-
-/* --- accessibility: visible keyboard focus on every interactive element this page adds --- */
-.main .ai-generate-btn:focus-visible,
-.main .inv-tab:focus-visible,
-.main .ai-pod-details summary:focus-visible,
-.main .ai-item details summary:focus-visible,
-.main .ai-evidence-toggle summary:focus-visible,
-.main .ai-setup a:focus-visible{
-  outline:2px solid var(--primary-light);outline-offset:2px;border-radius:var(--radius-xs);
-}
-
-@media(max-width:768px){
-  .ai-two-col{grid-template-columns:1fr}
-  .ai-head-top{align-items:flex-start}
-}
+.ai-preview-dialog .ai-generate-btn,.ai-preview-dialog .ai-secondary-btn{height:32px;border:1px solid var(--border);border-radius:var(--radius-xs);background:transparent;color:var(--text);padding:0 .9rem;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer}
+.ai-preview-dialog .ai-generate-btn{border-color:var(--primary);background:var(--primary);color:#fff}
+.ai-preview-dialog button:disabled{opacity:.55;cursor:wait}
+.ai-preview-dialog button:focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 </style>
 </head>
 <body>
 <div class="layout">
 {{template "sidebar.html" .}}
-<main class="main">
-  <div class="page-hdr">
-    <div>
-      <h1>AI Analysis</h1>
-      <p>{{.Identity}}</p>
-    </div>
-    <div class="page-meta">
-      <a class="back-link" href="{{.BackURL}}">{{if eq .ActivePage "incidents"}}← Back to Incidents{{else}}← Back to War Room{{end}}</a>
-    </div>
-  </div>
-
-  {{template "investigation-tabs" .}}
-
-  {{if and .AIConfigured (not .IncidentEvidenceEnabled)}}
-  <div class="ai-disclaimer">
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></svg>
-    <div>AI-generated hypothesis. Verify it against cluster evidence before acting. OpsCart did not execute any action.</div>
-  </div>
-  {{end}}
+<main class="main oc-ui inv inv-ai">
+  {{template "inv-header" .}}
 
   {{if not .AIConfigured}}
-  <section class="ai-setup" aria-labelledby="ai-setup-title">
+  <section class="oc-panel ai-setup" aria-labelledby="ai-setup-title">
     <h2 id="ai-setup-title">Configure AI analysis</h2>
+    <p>AI analysis is not enabled for this OpsCart installation, so no AI request can be made from this page. Kubernetes evidence remains available on the Evidence tab{{if .LocalLogReads}}, including on-demand container logs{{end}}.</p>
     <p>A platform administrator can enable an approved AI provider through the OpsCart deployment configuration. Credentials stay in an existing Kubernetes Secret.</p>
     <ol class="ai-setup-list">
       <li>Create or select a Secret containing the provider API key.</li>
       <li>Set <code>ai.enabled</code>, <code>ai.provider</code>, <code>ai.baseURL</code>, <code>ai.model</code>, <code>ai.existingSecret</code>, and <code>ai.apiKeyKey</code> in Helm values.</li>
       <li>Upgrade the release and wait for the dashboard rollout to complete.</li>
     </ol>
-    <a href="{{.SettingsHref}}">View AI configuration status →</a>
+    <p class="ai-setup-links"><a href="{{.EvidenceTabHref}}">← Back to Evidence</a> <a href="{{.SettingsHref}}">View AI configuration status →</a></p>
   </section>
   {{end}}
 
-  <section class="ai-head">
-    <div class="ai-head-top">
-      <div class="ai-head-left">
-        <span class="ai-head-resource">{{if .NodeScoped}}Node/{{.NodeName}}{{else if .NamespaceScoped}}Namespace/{{.Namespace}}{{else}}{{.WorkloadLabel}}{{end}}</span>
-        {{if and (not .NodeScoped) (not .NamespaceScoped)}}<span class="ai-head-ns">{{.Namespace}}</span>{{end}}
-        <span class="ai-head-class">{{issueTypeLabel .IssueType}}</span>
-        <span class="ai-status {{.StatusClass}}" id="ai-status">{{.Status}}</span>
-      </div>
-      <div class="ai-head-right">
-        {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<button class="ai-secondary-btn ai-investigate-btn" id="ai-investigate-deeper" type="button" data-preview-endpoint="{{.LogSignalsPreviewEndpoint}}" data-refine-endpoint="{{.RefineEndpoint}}" data-selector="{{.Selector}}" data-back-url="{{.BackURL}}" data-refine-timeout-ms="{{.AITimeoutMillis}}">Investigate deeper</button>{{end}}
-        {{if and .CanGenerate .IncidentEvidenceEnabled}}<button class="ai-secondary-btn" id="ai-preview-evidence" type="button" data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.Selector}}">Preview evidence</button>{{end}}
-        {{if .CanGenerate}}<button class="ai-generate-btn" id="ai-generate" type="button" data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}"{{if .Previewed}} data-snapshot="{{.Previewed.ID}}"{{end}} data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
-      </div>
-    </div>
-    {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<div class="ai-message" id="ai-investigate-result" role="status" hidden></div><button class="ai-secondary-btn" id="ai-investigate-cancel" type="button" hidden>Cancel inspection</button><details id="ai-investigate-details" hidden><summary>Local inspection details</summary><span>Unclassified error-like patterns observed locally: <span id="ai-investigate-unknown-count"></span></span></details><a id="ai-investigate-return" href="{{.BackURL}}" hidden>Return to War Room</a>{{end}}
+  {{if and .AIConfigured (not .IncidentEvidenceEnabled)}}
+  <p class="ai-disclaimer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></svg>
+    AI-generated hypothesis. Verify it against cluster evidence before acting. OpsCart did not execute any action.</p>
+  {{end}}
 
-    {{if and .CanGenerate .IncidentEvidenceEnabled}}<section class="ai-panel" id="ai-evidence-preview"{{if not .Previewed}} hidden{{end}}>
-      <h2>{{if .Result}}Preview for next investigation{{else}}Evidence to send{{end}}</h2>
-      <p class="ai-ev-note" id="ai-evidence-note">{{if .Previewed}}Sanitized evidence{{if .Previewed.Container}} for {{.Previewed.Container}} ({{.Previewed.Run}} run){{end}}, captured {{.Previewed.CapturedAt}}. Investigate sends exactly this evidence. A later restart does not change it.{{end}}</p>
-      <div id="ai-evidence-items">{{if .Previewed}}{{range .Previewed.Items}}<div class="ai-ev-row"><div class="ai-ev-label">[{{.Index}}] {{.Summary}}</div><pre class="ai-ev-value" style="white-space:pre-wrap">{{.Details}}</pre></div>{{end}}{{end}}</div>
-    </section>{{end}}
+  {{$before := and .CanGenerate (not .Result)}}
+  <section class="ai-head" aria-label="AI analysis status">
+    <div class="ai-bar">
+      <h2>AI Analysis</h2>
+      <span class="ai-status {{.StatusClass}}" id="ai-status" data-status="{{.Status}}" role="status">{{.StatusLabel}}</span>
+      {{if .Result}}<p class="ai-times">{{if .EvidenceCaptured}}Evidence captured {{.EvidenceCaptured}}{{end}}{{if .GeneratedAt}} · Generated {{.GeneratedAt}}{{end}}{{if .Provider}} · {{.Provider}} · {{.Model}}{{end}}{{if not .IncidentResult}} · Model-reported confidence: {{.Result.Confidence}}{{end}}</p>{{end}}
+      {{if not $before}}<div class="ai-actions">{{template "ai-actions" .}}</div>{{end}}
+    </div>
+    <div class="ai-message-row{{if eq .Status "STALE"}} ai-stale{{end}}">
     <div
       id="ai-message"
       class="{{if and .Refined (eq .Status "GENERATED")}}ai-refined-note{{else}}ai-message{{end}}">
-      {{if eq .Status "STALE"}}{{.StaleReason}}{{else if and .IncidentEvidenceEnabled .CanGenerate}}{{if not .Result}}Investigate sends workload evidence and available sanitized log excerpts to your configured AI provider.{{end}}{{else}}{{.Message}}{{end}}
+      {{if eq .Status "STALE"}}{{.StaleReason}}{{else if and .IncidentEvidenceEnabled .CanGenerate}}{{if not .Result}}{{if .LogExcerptsAllowed}}Investigate sends workload evidence and available sanitized log excerpts to your configured AI provider.{{else}}Investigate sends Kubernetes evidence. AI log sharing is disabled by server policy.{{template "ai-local-logs" .}}{{end}}{{end}}{{else}}{{.Message}}{{end}}
     </div>
+    </div>
+    <p class="ai-attempt" id="ai-attempt" role="status" hidden></p>
+    <p class="ai-error" id="ai-error" role="alert" hidden></p>
+    {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<div class="ai-deeper"><div class="ai-message" id="ai-investigate-result" role="status" hidden></div><button class="ai-secondary-btn" id="ai-investigate-cancel" type="button" hidden>Cancel inspection</button><details id="ai-investigate-details" hidden><summary>Local inspection details</summary><span>Unclassified error-like patterns observed locally: <span id="ai-investigate-unknown-count"></span></span></details><a id="ai-investigate-return" href="{{.BackURL}}" hidden>Return to War Room</a></div>{{end}}
+  </section>
 
-    {{if or .EvidenceCaptured .GeneratedAt .Provider}}
-    <div class="ai-head-meta">{{if .EvidenceCaptured}}Evidence captured {{.EvidenceCaptured}}{{end}}{{if .GeneratedAt}} · Generated {{.GeneratedAt}}{{end}}{{if .Provider}} · Provider: {{.Provider}} · {{.Model}}{{end}}{{if and .Result (not .IncidentEvidenceEnabled)}} · Model-reported confidence: {{.Result.Confidence}}{{end}}</div>
-    {{end}}
-    <span class="ai-error" id="ai-error" role="alert" hidden></span>
-    {{if or .PodName .ContainerName}}
-    <details class="ai-pod-details">
-      <summary>Pod details</summary>
-      <div class="ai-pod-body">
-        {{if .PodName}}<div class="ai-pod-row"><span>Pod</span><span>{{.PodName}}</span></div>{{end}}
-        {{if .ContainerName}}<div class="ai-pod-row"><span>Container</span><span>{{.ContainerName}}</span></div>{{end}}
-      </div>
+  {{if $before}}
+  <section class="oc-panel ai-before" aria-labelledby="ai-before-title">
+    <p class="inv-eyebrow">Before {{if .IncidentEvidenceEnabled}}investigation{{else}}generation{{end}}</p>
+    <h2 id="ai-before-title">Review what leaves the cluster</h2>
+    <p>{{if .IncidentEvidenceEnabled}}Investigate{{else}}Generate{{end}} sends the request to the configured provider{{if .RuntimeProvider}}, <strong>{{.RuntimeProvider}}</strong> with model <strong>{{.RuntimeModel}}</strong>{{end}}. Nothing is sent until you choose it. Preview evidence is optional: it prepares the exact request locally, shows the destination and full body, and makes no provider call.</p>
+    <p>{{template "ai-log-policy" .}}</p>
+    <div class="ai-actions">{{template "ai-actions" .}}</div>
+    {{if and .CurrentEvidence (not .Previewed)}}
+    <details class="ai-current" id="ai-current-evidence">
+      <summary>Scan evidence prepared locally ({{len .CurrentEvidence}} items)</summary>
+      <p class="ai-ev-note">Prepared from the latest scan and incident history — not yet sent or analyzed.{{if .IncidentEvidenceEnabled}} Investigate adds the pod state, events and any permitted log evidence it collects; preview to see the complete request.{{end}}</p>
+      <div class="ai-ev-list">{{range .CurrentEvidenceRows}}<div class="ai-ev-row"><div class="ai-ev-label">{{.Heading}}</div><pre class="ai-ev-value">{{.Details}}</pre></div>{{end}}</div>
     </details>
     {{end}}
   </section>
+  {{template "ai-preview" .}}
+  {{end}}
 
   {{if .Result}}
-  <section class="ai-assessment">
-    <h2>{{if .IncidentEvidenceEnabled}}Finding{{else}}AI assessment{{end}}</h2>
-    <p>{{.Result.Summary}}</p>
-  </section>
+  <div class="ai-result" data-kind="{{if .IncidentResult}}incident{{else}}scan{{end}}">
+    <div class="ai-main">
+      {{$finding := .Finding}}
+      <section class="oc-panel ai-finding" aria-labelledby="ai-finding-title">
+        <h2 class="inv-eyebrow" id="ai-finding-title">{{if eq .Status "STALE"}}Earlier {{if .IncidentResult}}finding{{else}}assessment{{end}}{{else if .IncidentResult}}Finding{{else}}AI assessment{{end}}</h2>
+        <p class="ai-finding-text">{{$finding.Text}}</p>
+        {{template "ai-refs" $finding.Refs}}
+      </section>
 
-  {{if .IncidentEvidenceEnabled}}
-  {{with .Result.Recommendations}}{{with index . 0}}
-  <div class="ai-two-col">
-    <section class="ai-panel"><h2>{{if eq $.Result.ActionKind "remediation"}}Remediation{{else}}Next check{{end}}</h2><p>{{.Action}}</p></section>
-    <section class="ai-panel"><h2>Verify</h2><p>{{.Rationale}}</p></section>
+      {{if .IncidentResult}}
+      {{with .Steps}}
+      <section class="oc-panel ai-steps" aria-label="{{if $.Remediation}}Remediation{{else}}Next check{{end}} and verification">
+        {{if eq $.Status "STALE"}}<p class="ai-historical">From the earlier result. Check it against the current evidence before acting on it.</p>{{end}}
+        {{range $step := .}}
+        <div class="ai-step"><span class="ai-num" aria-hidden="true">{{$step.Number}}</span><div>
+          <h3>{{if $.Remediation}}Remediation{{else}}Next check{{end}}</h3>
+          <p>{{$step.Action.Text}}</p>{{template "ai-refs" $step.Action.Refs}}
+        </div></div>
+        <div class="ai-step"><span class="ai-num" aria-hidden="true">{{inc $step.Number}}</span><div>
+          <h3 class="ai-verify">Verify</h3>
+          <p>{{$step.Verify}}</p>
+        </div></div>
+        {{end}}
+      </section>
+      {{end}}
+      {{with .Result.MissingEvidence}}
+      <section class="oc-panel ai-needed" aria-labelledby="ai-needed-title"><h2 id="ai-needed-title">Evidence needed</h2><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></section>
+      {{end}}
+      {{else}}
+      <section class="oc-panel ai-checks" aria-label="Assessment details">
+        {{if eq .Status "STALE"}}<p class="ai-historical">From the earlier assessment. Check it against the current evidence before acting on it.</p>{{end}}
+        <h2>Possible causes</h2>
+        {{if .Result.LikelyCauses}}
+        {{range $i, $cause := .Result.LikelyCauses}}
+        <div class="ai-item">
+          <div class="ai-item-line"><b>{{inc $i}}.</b><span>{{$cause.Title}}</span></div>
+          {{if $cause.Rationale}}<details><summary>More</summary><div class="ai-item-full">{{$cause.Rationale}}</div></details>{{end}}
+        </div>
+        {{end}}
+        {{else}}<p>No likely causes identified from the supplied evidence.</p>{{end}}
+        <div class="ai-part">
+          <h2>Read-only checks</h2>
+          {{if .Result.Recommendations}}
+          {{range $i, $rec := .Result.Recommendations}}
+          <div class="ai-item">
+            <div class="ai-item-line"><b>{{inc $i}}.</b><span>{{$rec.Action}}</span></div>
+            {{if $rec.Rationale}}<details><summary>More</summary><div class="ai-item-full">{{$rec.Rationale}}</div></details>{{end}}
+          </div>
+          {{end}}
+          {{else}}<p>No recommendations returned.</p>{{end}}
+        </div>
+        {{if .Result.MissingEvidence}}
+        <div class="ai-part">
+          <h2>What's needed next</h2>
+          <ul>{{range .Result.MissingEvidence}}<li>{{.}}</li>{{end}}</ul>
+        </div>
+        {{end}}
+      </section>
+      {{end}}
+    </div>
+
+    <aside class="oc-panel ai-used" aria-labelledby="ai-used-title">
+      <h2 class="inv-eyebrow" id="ai-used-title">{{if .IncidentResult}}Evidence used for this result{{else}}Evidence supplied by OpsCart{{end}}</h2>
+      {{if .GenerationEvidence}}
+      <p class="ai-used-meta">{{len .GenerationEvidence}} {{if eq (len .GenerationEvidence) 1}}item{{else}}items{{end}} sent with this {{if .Refined}}refined {{end}}request{{if .IncidentResult}}{{with .CitedCount}} · {{.}} cited by the result{{end}}{{end}}</p>
+      <div class="ai-ev-tools" data-ev-tools="ai-used-list"><button type="button" data-ev-open="1">Expand all</button><button type="button" data-ev-open="0">Collapse all</button></div>
+      <div class="ai-ev-list" id="ai-used-list">{{range .UsedEvidence}}
+        <details class="ai-ev-row" id="ai-ev-{{.Index}}"><summary><span class="ai-ev-num">[{{.Index}}]</span> <span class="ai-ev-sum">{{.Heading}}</span>{{if .Cited}} <span class="ai-cited">Cited</span>{{end}}</summary><pre class="ai-ev-value">{{.Details}}</pre></details>{{end}}
+      </div>
+      {{if .IncidentResult}}{{if not .ExcerptSent}}<p class="ai-ev-note ai-gap">No container log excerpt was sent with this request.{{with .LogGapRef}} Item [{{.}}] records why.{{end}}</p>{{end}}{{end}}
+      {{else}}<p class="ai-ev-note">Generation-time evidence was not retained.</p>{{end}}
+      {{if not .IncidentResult}}
+      <details class="ai-evidence-toggle">
+        <summary>Evidence cited by AI ({{len .Result.EvidenceUsed}})</summary>
+        <p class="ai-ev-note">Unverified — the model's own claim of what it used, not server-confirmed provenance.</p>
+        {{if .Result.EvidenceUsed}}{{range .Result.EvidenceUsed}}<div class="ai-ev-row"><pre class="ai-ev-value">{{.}}</pre></div>{{end}}{{else}}<p class="ai-ev-note">No evidence references returned.</p>{{end}}
+      </details>
+      {{end}}
+      {{if .Provider}}<p class="ai-used-foot">{{.Provider}} · {{.Model}}</p>{{end}}
+    </aside>
   </div>
-  {{end}}{{else}}{{with .Result.MissingEvidence}}
-  <section class="ai-panel"><h2>Evidence needed</h2><p>{{index . 0}}</p></section>
-  {{end}}{{end}}
-  {{else}}
-  <div class="ai-two-col">
-    <section class="ai-panel">
-      <h2>Possible causes</h2>
-      {{if .Result.LikelyCauses}}
-      {{range $i, $cause := .Result.LikelyCauses}}
-      <div class="ai-item">
-        <div class="ai-item-line"><b>{{inc $i}}.</b><span>{{$cause.Title}}</span></div>
-        {{if $cause.Rationale}}<details><summary>More</summary><div class="ai-item-full">{{$cause.Rationale}}</div></details>{{end}}
-      </div>
-      {{end}}
-      {{else}}<p>No likely causes identified from the supplied evidence.</p>{{end}}
-    </section>
-    <section class="ai-panel">
-      <h2>Read-only checks</h2>
-      {{if .Result.Recommendations}}
-      {{range $i, $rec := .Result.Recommendations}}
-      <div class="ai-item">
-        <div class="ai-item-line"><b>{{inc $i}}.</b><span>{{$rec.Action}}</span></div>
-        {{if $rec.Rationale}}<details><summary>More</summary><div class="ai-item-full">{{$rec.Rationale}}</div></details>{{end}}
-      </div>
-      {{end}}
-      {{else}}<p>No recommendations returned.</p>{{end}}
-      {{if .Result.MissingEvidence}}
-      <div class="ai-needed">
-        <h3>What's needed next</h3>
-        <ul>{{range .Result.MissingEvidence}}<li>{{.}}</li>{{end}}</ul>
-      </div>
-      {{end}}
-    </section>
-  </div>
+  {{if .CanGenerate}}{{template "ai-preview" .}}{{end}}
   {{end}}
 
-  <details class="ai-evidence-toggle">
-    <summary>{{if .IncidentEvidenceEnabled}}View evidence used ({{len .GenerationEvidence}} items){{else}}Evidence supplied by OpsCart{{end}} <span class="ai-chev">▸</span></summary>
-    <div class="ai-evidence-body">
-      {{if .GenerationEvidence}}{{range $i, $ev := .GenerationEvidence}}<div class="ai-ev-row"><div class="ai-ev-label">{{if $.IncidentEvidenceEnabled}}[{{inc $i}}] {{end}}{{.Summary}}</div><div class="ai-ev-value">{{.Details}}</div></div>{{end}}{{else}}<div class="ai-ev-note">Generation-time evidence was not retained.</div>{{end}}
-    </div>
-  </details>
-
-  {{if not .IncidentEvidenceEnabled}}
-  <details class="ai-evidence-toggle">
-    <summary>Evidence cited by AI <span class="ai-chev">▸</span></summary>
-    <div class="ai-evidence-body">
-      <div class="ai-ev-note">Unverified — the model's own claim of what it used, not server-confirmed provenance.</div>
-      {{if .Result.EvidenceUsed}}{{range .Result.EvidenceUsed}}<div class="ai-ev-row"><div class="ai-ev-value">{{.}}</div></div>{{end}}{{else}}<div class="ai-ev-note">No evidence references returned.</div>{{end}}
-    </div>
-  </details>
-  {{end}}
-
-  {{else if .CurrentEvidence}}
-  <details class="ai-evidence-toggle">
-    <summary>Evidence supplied by OpsCart <span class="ai-chev">▸</span></summary>
-    <div class="ai-evidence-body">
-      <div class="ai-ev-note">Prepared for generation — not yet analyzed.</div>
-      {{range .CurrentEvidence}}<div class="ai-ev-row"><div class="ai-ev-label">{{.Summary}}</div><div class="ai-ev-value">{{.Details}}</div></div>{{end}}
-    </div>
-  </details>
-  {{end}}
-
-  <div class="footer">OpsCart FinOps Engine &middot; AI Analysis &middot; {{.Identity}}</div>
+  <footer class="inv-foot">OpsCart · AI Analysis · {{.Identity}}</footer>
 </main>
 </div>
 {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}
@@ -330,24 +231,122 @@
   </div>
 </dialog>
 {{end}}
+{{/* The page's actions. Rendered once: in the before-generation panel when
+     nothing has been generated yet, otherwise in the status row. */}}
+{{define "ai-actions"}}
+{{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<button class="ai-secondary-btn ai-investigate-btn" id="ai-investigate-deeper" type="button" data-preview-endpoint="{{.LogSignalsPreviewEndpoint}}" data-refine-endpoint="{{.RefineEndpoint}}" data-selector="{{.Selector}}" data-back-url="{{.BackURL}}" data-refine-timeout-ms="{{.AITimeoutMillis}}">Investigate deeper</button>{{end}}
+{{if .CanGenerate}}<button class="ai-secondary-btn" id="ai-preview-evidence" type="button" data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.Selector}}">{{if .Result}}Preview next investigation{{else}}Preview evidence{{end}}</button>
+<button class="ai-generate-btn" id="ai-generate" type="button" data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}"{{if .Previewed}} data-snapshot="{{.Previewed.ID}}"{{end}} data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
+{{end}}
+
+{{/* What the effective server policy lets the first request carry from logs. */}}
+{{define "ai-log-policy"}}{{if not .IncidentEvidenceEnabled}}No container log content is sent: Generate sends the published scan and incident history.{{else if .LogExcerptsAllowed}}Log sharing allows one sanitized excerpt from the selected container run when one is available. Credential redaction applies before the excerpt is captured; hosts, identifiers and personal data in application messages can remain.{{else}}No container log content is sent: AI log sharing for incident evidence is off by server policy.{{template "ai-local-logs" .}}{{end}}{{end}}
+
+{{/* Whether this server reads container logs at all, independent of AI log sharing. */}}
+{{define "ai-local-logs"}}{{if .LocalLogReads}} Container logs can still be read on demand on the Evidence tab.{{else}} Container log reads are also disabled on this server.{{end}}{{end}}
+
+{{/* What a previewed request carries from logs. The page
+     script's describeLogs() uses the same wording. */}}
+{{define "ai-preview-logs"}}{{if .Previewed.ExcerptIncluded}}Includes a sanitized container log excerpt. Credential redaction was applied before it was captured; hosts, identifiers and personal data in application messages can remain.{{else if not .IncidentEvidenceEnabled}}No container log content is included. This request carries the published scan and incident history.{{else if .LogExcerptsAllowed}}No container log excerpt is included.{{with .Previewed.LogGapRef}} Item [{{.}}] records why.{{end}}{{else}}No container log content is included. AI log sharing for incident evidence is off by server policy.{{end}}{{end}}
+
+{{/* A previewed request's delivery state. "Not sent" only for a snapshot no
+     Investigate has submitted; once one has, delivery stays unconfirmed. */}}
+{{define "ai-delivery"}}{{if and .Previewed .Previewed.Attempted}}<span class="ai-unsent" id="ai-delivery" data-delivery="unconfirmed">Delivery unconfirmed</span>{{else}}<span class="ai-unsent" id="ai-delivery" data-delivery="unsent">Not sent</span>{{end}}{{end}}
+
+{{/* Evidence numbers the server bound to a finding or action. */}}
+{{define "ai-refs"}}{{with .}}<p class="ai-refs">Evidence {{range .}}<a class="ai-ref" href="#ai-ev-{{.}}">[{{.}}]</a> {{end}}</p>{{end}}{{end}}
+
+{{/* A previewed request: the provider's disclosed destination and the exact
+     body. Before a result it is "Evidence to send"; after one it is a
+     separate disclosure below the result, so its evidence is never mistaken
+     for the evidence that result used. */}}
+{{define "ai-preview"}}
+{{if .Result}}<details class="oc-panel ai-preview ai-next" id="ai-evidence-preview"{{if not .Previewed}} hidden{{end}} open data-incident="{{.IncidentEvidenceEnabled}}" data-excerpts="{{.LogExcerptsAllowed}}">
+  <summary class="ai-preview-head"><h2 id="ai-preview-heading">Preview for next investigation</h2> {{template "ai-delivery" .}}</summary>
+{{else}}<section class="oc-panel ai-preview" id="ai-evidence-preview"{{if not .Previewed}} hidden{{end}} aria-labelledby="ai-preview-heading" data-incident="{{.IncidentEvidenceEnabled}}" data-excerpts="{{.LogExcerptsAllowed}}">
+  <div class="ai-preview-head"><h2 id="ai-preview-heading" tabindex="-1">Evidence to send</h2> {{template "ai-delivery" .}}</div>
+{{end}}
+  <p class="ai-ev-note" id="ai-evidence-note">{{with .Previewed}}Captured {{.CapturedAt}}{{if .Container}} for {{.Container}} ({{.Run}} run){{end}}.{{end}} {{if and .Previewed .Previewed.Attempted}}Submitted earlier; OpsCart cannot confirm whether the provider received it. Submitting again sends this request again.{{if .Result}} The evidence used for the result above is unchanged.{{end}}{{else if .Result}}Not yet sent. The evidence used for the result above is unchanged.{{else}}Review the destination and request before sending.{{end}}</p>
+  <dl class="ai-pv-meta">
+    <div><dt>Provider</dt><dd id="ai-pv-provider">{{with .Previewed}}{{.Disclosure.Provider}}{{end}}</dd></div>
+    <div><dt>Destination</dt><dd id="ai-pv-destination">{{with .Previewed}}{{.Disclosure.Destination}}{{end}}</dd></div>
+    <div><dt>Model</dt><dd id="ai-pv-model">{{with .Previewed}}{{.Disclosure.Model}}{{end}}</dd></div>
+    <div><dt>Captured</dt><dd id="ai-pv-captured">{{with .Previewed}}{{.CapturedAt}}{{end}}</dd></div>
+  </dl>
+  <p class="ai-pv-logs" id="ai-pv-logs">{{if .Previewed}}{{template "ai-preview-logs" .}}{{end}}</p>
+  <h3>Request identity</h3>
+  <pre class="ai-ev-value ai-pv-identity" id="ai-disclosure">{{with .Previewed}}{{.Disclosure.Summary}}{{end}}</pre>
+  <div class="ai-ev-head"><h3>Selected evidence</h3><div class="ai-ev-tools" data-ev-tools="ai-evidence-items"><button type="button" data-ev-open="1">Expand all</button><button type="button" data-ev-open="0">Collapse all</button></div></div>
+  <div class="ai-ev-list" id="ai-evidence-items">{{with .Previewed}}{{range .Items}}<details class="ai-ev-item"{{if eq .Type "log_excerpt"}} open{{end}}><summary><span class="ai-ev-num">[{{.Index}}]</span> <span class="ai-ev-sum">{{.Heading}}</span></summary><pre class="ai-ev-value">{{.Details}}</pre></details>{{end}}{{end}}</div>
+  <details id="ai-wire" class="ai-wire">
+    <summary>Full request body including instructions</summary>
+    <pre class="ai-ev-value" id="ai-wire-body" tabindex="0" aria-label="Full request body">{{with .Previewed}}{{.Disclosure.Body}}{{end}}</pre>
+  </details>
+{{if .Result}}</details>{{else}}</section>{{end}}
+{{end}}
 <script>
+// The snapshot query parameter names the preview this page was opened with
+// (from the Evidence tab, or the last preview here). It is kept only while that
+// preview is the one attached to Investigate, so neither a reload nor history
+// navigation brings back one that was replaced, rejected or already used.
+// Other parameters and the fragment are kept.
+function aiSnapshotURL(id){
+  var url=new URL(location.href);
+  if(id)url.searchParams.set('snapshot',id);else url.searchParams.delete('snapshot');
+  return url;
+}
+function aiReplaceSnapshot(id){
+  var url=aiSnapshotURL(id);
+  if(url.href!==location.href)history.replaceState(history.state,'',url.href);
+}
 (function(){
   var button=document.getElementById('ai-generate');
   var status=document.getElementById('ai-status');
-  var message=document.getElementById('ai-message');
+  var attempt=document.getElementById('ai-attempt');
   var error=document.getElementById('ai-error');
   if(!button)return;
+  var busy=false;
+  // A result already on the page stays exactly as it is, with its evidence,
+  // times and any stale warning, whatever happens to a later attempt.
+  var hasResult=!!document.querySelector('.ai-result');
+  function setStatus(code,label,cls){
+    status.textContent=label;
+    status.dataset.status=code;
+    status.className=cls;
+  }
+  // The previewed request's delivery state, shown only with that preview.
+  function setDelivery(state,label,note){
+    var badge=document.getElementById('ai-delivery');
+    var text=document.getElementById('ai-evidence-note');
+    if(badge){badge.dataset.delivery=state;badge.textContent=label;}
+    if(text&&note)text.textContent=note;
+  }
+  // A status code alone never proves non-delivery: a proxy can answer for the
+  // server. Only OpsCart's own evidence_preview_expired rejection, written
+  // before any provider call, shows this attempt sent nothing. Anything else
+  // leaves delivery unconfirmed.
   button.addEventListener('click',function(){
+    // One request at a time: repeated clicks and Enter presses are ignored
+    // until this one finishes.
+    if(busy)return;
+    busy=true;
     button.disabled=true;
+    var preview=document.getElementById('ai-preview-evidence');
+    var deeper=document.getElementById('ai-investigate-deeper');
+    if(preview)preview.disabled=true;
+    if(deeper)deeper.disabled=true;
+    var before={code:status.dataset.status,label:status.textContent,cls:status.className};
     var originalLabel=button.textContent;
     var incident=button.dataset.incident==='true';
     var regenerate=button.dataset.regenerate==='1';
+    var snapshot=button.dataset.snapshot||'';
     button.textContent=incident?'Investigating…':regenerate?'Regenerating…':'Generating…';
     error.hidden=true;
     error.textContent='';
-    status.textContent='GENERATING';
-    status.className='ai-status generating';
-    message.textContent=incident?'Collecting incident evidence and requesting the finding…':'Generating an analysis from the captured evidence. No cluster action will be performed.';
+    setStatus('GENERATING','Generating','ai-status generating');
+    attempt.textContent='Submission in progress. '+(incident?'Collecting incident evidence and requesting the finding…':'Generating an analysis from the captured evidence. No cluster action will be performed.');
+    attempt.hidden=false;
+    if(snapshot)setDelivery('sending','Submission in progress','Submitting exactly this request to the provider.');
     var endpoint=button.dataset.endpoint;
     endpoint+=(endpoint.indexOf('?')===-1?'?':'&')+(regenerate?'regenerate=1':'');
     fetch(endpoint,{
@@ -356,23 +355,54 @@
       body:(function(){
         var fields={issue:button.dataset.selector};
         // Evidence the operator previewed is sent exactly as shown.
-        if(button.dataset.snapshot)fields.snapshot=button.dataset.snapshot;
+        if(snapshot)fields.snapshot=snapshot;
         return new URLSearchParams(fields).toString();
       })()
     }).then(function(response){
       return response.json().catch(function(){return{message:'AI analysis request failed.'}}).then(function(payload){
-        if(!response.ok)throw new Error(payload.message||'AI analysis request failed.');
+        if(!response.ok){
+          var err=new Error(payload.message||'AI analysis request failed.');
+          err.reason=payload.reason;
+          err.status=response.status;
+          throw err;
+        }
         return payload;
       });
     }).then(function(){
-      window.location.reload();
+      // The preview was used: drop it from the URL so the reloaded page
+      // cannot offer it, or an older one, as the next request.
+      var next=aiSnapshotURL('');
+      if(next.href===location.href)location.reload();else location.replace(next.href);
     }).catch(function(err){
-      status.textContent='ERROR';
-      status.className='ai-status error';
-      error.textContent=err.message||'AI analysis request failed.';
-      message.textContent=error.textContent;
+      var text=(err&&err.status&&err.message)||'AI analysis could not be generated';
+      if(!/[.!?]$/.test(text))text+='.';
+      var expired=!!(err&&err.reason==='evidence_preview_expired');
+      var delivery=expired?'This attempt sent nothing to the provider.':'Delivery to the provider is unconfirmed.';
+      attempt.hidden=true;
+      attempt.textContent='';
+      if(expired){
+        // An expired or changed preview is never submitted again: the
+        // operator previews again or investigates without one.
+        delete button.dataset.snapshot;
+        aiReplaceSnapshot('');
+        var panel=document.getElementById('ai-evidence-preview');
+        if(panel)panel.hidden=true;
+      }else if(snapshot){
+        setDelivery('unconfirmed','Analysis failed · Delivery unconfirmed',
+          'Analysis failed. OpsCart cannot confirm whether the provider received this request. Nothing is retried automatically; '+originalLabel+' submits this request again.');
+      }
+      if(hasResult){
+        setStatus(before.code,before.label,before.cls);
+        error.textContent='Latest attempt failed at '+new Date().toLocaleTimeString()+': '+text+' '+delivery+' The result below is from the earlier investigation and is unchanged.';
+      }else{
+        setStatus('ERROR','Failed','ai-status error');
+        error.textContent=text+' '+delivery;
+      }
       error.hidden=false;
+      busy=false;
       button.disabled=false;
+      if(preview)preview.disabled=false;
+      if(deeper)deeper.disabled=false;
       button.textContent=originalLabel;
     });
   });
@@ -385,12 +415,33 @@
   var items=document.getElementById('ai-evidence-items');
   var note=document.getElementById('ai-evidence-note');
   var errorBox=document.getElementById('ai-error');
+  var current=document.getElementById('ai-current-evidence');
+  var afterResult=panel.tagName==='DETAILS';
+  function setText(id,text){document.getElementById(id).textContent=text;}
+  // Same wording as the ai-preview-logs template.
+  function describeLogs(payload){
+    var excerpt=false,gap=0;
+    payload.items.forEach(function(item){
+      if(item.type==='log_excerpt')excerpt=true;
+      if(!gap&&item.summary==='Container log availability')gap=item.index;
+    });
+    if(excerpt)return 'Includes a sanitized container log excerpt. Credential redaction was applied before it was captured; hosts, identifiers and personal data in application messages can remain.';
+    if(panel.dataset.incident!=='true')return 'No container log content is included. This request carries the published scan and incident history.';
+    if(panel.dataset.excerpts==='true')return 'No container log excerpt is included.'+(gap?' Item ['+gap+'] records why.':'');
+    return 'No container log content is included. AI log sharing for incident evidence is off by server policy.';
+  }
   previewBtn.addEventListener('click',function(){
+    if(previewBtn.disabled)return;
     previewBtn.disabled=true;
     var label=previewBtn.textContent;
     previewBtn.textContent='Collecting…';
     errorBox.hidden=true;
+    generateBtn.disabled=true;
+    // A new preview replaces any earlier one; until it arrives nothing
+    // previewed is attached to Investigate, in the page or its URL.
     delete generateBtn.dataset.snapshot;
+    aiReplaceSnapshot('');
+    panel.hidden=true;
     fetch(previewBtn.dataset.endpoint,{
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/x-www-form-urlencoded'},
@@ -401,23 +452,69 @@
         return payload;
       });
     }).then(function(payload){
+      var d=payload.disclosure;
+      setText('ai-pv-provider',d.provider);
+      setText('ai-pv-destination',d.destination);
+      setText('ai-pv-model',d.model);
+      setText('ai-pv-captured',payload.captured_at);
+      setText('ai-pv-logs',describeLogs(payload));
+      document.getElementById('ai-disclosure').textContent=d.summary;
+      document.getElementById('ai-wire-body').textContent=d.body;
+      document.getElementById('ai-wire').open=false;
       while(items.firstChild)items.removeChild(items.firstChild);
       payload.items.forEach(function(item){
-        var row=document.createElement('div');row.className='ai-ev-row';
-        var key=document.createElement('div');key.className='ai-ev-label';key.textContent='['+item.index+'] '+item.summary;
-        var value=document.createElement('pre');value.className='ai-ev-value';value.style.whiteSpace='pre-wrap';value.textContent=item.details;
-        row.appendChild(key);row.appendChild(value);items.appendChild(row);
+        var row=document.createElement('details');row.className='ai-ev-item';
+        row.open=item.type==='log_excerpt';
+        var head=document.createElement('summary');
+        var num=document.createElement('span');num.className='ai-ev-num';num.textContent='['+item.index+']';
+        var sum=document.createElement('span');sum.className='ai-ev-sum';sum.textContent=item.heading||item.summary;
+        head.appendChild(num);head.appendChild(document.createTextNode(' '));head.appendChild(sum);
+        var value=document.createElement('pre');value.className='ai-ev-value';value.textContent=item.details;
+        row.appendChild(head);row.appendChild(value);items.appendChild(row);
       });
-      note.textContent='Sanitized evidence captured '+payload.captured_at+'. Investigate sends exactly this evidence; nothing is sent until then. A later restart does not change it.';
-      panel.hidden=false;
+      note.textContent='Captured '+payload.captured_at+'. '+(afterResult?'Not yet sent. The evidence used for the result above is unchanged.':'Review the destination and request before sending.');
+      if(current)current.hidden=true;
+      var badge=document.getElementById('ai-delivery');
+      if(badge){badge.dataset.delivery='unsent';badge.textContent='Not sent';}
       generateBtn.dataset.snapshot=payload.snapshot_id;
+      aiReplaceSnapshot(payload.snapshot_id);
+      panel.hidden=false;
+      if(afterResult)panel.open=true;
+      (afterResult?panel.querySelector('summary'):document.getElementById('ai-preview-heading')).focus();
+      panel.scrollIntoView({block:'start'});
     }).catch(function(err){
-      errorBox.textContent=err.message||'Evidence preview failed.';
+      // Say what Investigate would now send: the earlier preview is gone.
+      errorBox.textContent=(err.message||'Evidence preview failed.')+' No preview is attached; '+generateBtn.textContent.trim()+' captures current evidence when you choose it.';
       errorBox.hidden=false;
     }).finally(function(){
+      generateBtn.disabled=false;
       previewBtn.disabled=false;
       previewBtn.textContent=label;
     });
+  });
+})();
+(function(){
+  // Expand all / Collapse all act only on their own list: the result's
+  // evidence or the next request's.
+  document.querySelectorAll('[data-ev-tools]').forEach(function(tools){
+    tools.addEventListener('click',function(event){
+      var button=event.target.closest('button[data-ev-open]');
+      var list=document.getElementById(tools.dataset.evTools);
+      if(!button||!list)return;
+      list.querySelectorAll('details').forEach(function(item){item.open=button.dataset.evOpen==='1';});
+    });
+  });
+})();
+(function(){
+  // An evidence number in a finding opens that item in the evidence list.
+  document.addEventListener('click',function(event){
+    var link=event.target.closest('a.ai-ref');
+    var item=link&&document.getElementById(link.getAttribute('href').slice(1));
+    if(!item)return;
+    event.preventDefault();
+    item.open=true;
+    item.scrollIntoView({block:'nearest'});
+    item.querySelector('summary').focus();
   });
 })();
 (function(){

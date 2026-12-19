@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 const (
@@ -74,7 +75,13 @@ func logPreviewEnabledFromEnv() bool {
 }
 
 func readPodLogs(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, options *corev1.PodLogOptions) ([]byte, error) {
-	return clientset.CoreV1().Pods(namespace).GetLogs(podName, options).DoRaw(ctx)
+	return podLogRequest(clientset, namespace, podName, options).DoRaw(ctx)
+}
+
+// podLogRequest is the pod log request shared by the log viewer and the
+// readiness reader. Each caller chooses its own options and limits.
+func podLogRequest(clientset kubernetes.Interface, namespace, podName string, options *corev1.PodLogOptions) *rest.Request {
+	return clientset.CoreV1().Pods(namespace).GetLogs(podName, options)
 }
 
 func (srv *server) configuredCluster(ctx string) bool {
@@ -87,16 +94,23 @@ func (srv *server) configuredCluster(ctx string) bool {
 }
 
 func isActiveInvestigationTarget(scan *clusterScan, namespace, podName, issueType string) bool {
+	_, ok := activeInvestigationIssue(scan, namespace, podName, issueType)
+	return ok
+}
+
+// activeInvestigationIssue is the latest scan's finding for this pod and
+// issue type, as the War Room lists it (including its severity rules).
+func activeInvestigationIssue(scan *clusterScan, namespace, podName, issueType string) (warRoomIssue, bool) {
 	if scan == nil {
-		return false
+		return warRoomIssue{}, false
 	}
 	for _, issue := range collectWarRoomIssues(scan, 0) {
 		issuePod := strings.SplitN(issue.Resource, "/", 2)[0]
 		if issue.Namespace == namespace && issuePod == podName && issue.Type == issueType {
-			return true
+			return issue, true
 		}
 	}
-	return false
+	return warRoomIssue{}, false
 }
 
 func validInvestigationLogType(issueType string) bool {

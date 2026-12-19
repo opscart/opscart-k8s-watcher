@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Nodes — {{.Subtitle}}</title>
+<script>document.documentElement.className+=' js'</script>
+{{template "base" .}}
+<link rel="stylesheet" href="/static/dashboard.css">
+<link rel="stylesheet" href="/static/nodes.css">
+<script defer src="/static/nodes.js"></script>
+</head>
+<body>
+<div class="layout">
+{{.Sidebar}}
+<main class="main oc-ui nd">
+  <header class="oc-head nd-head">
+    <div>
+      <h1>Nodes</h1>
+      <p class="nd-sub">{{.Subtitle}}</p>
+    </div>
+    {{if .LastScan}}<p class="nd-scan">Last successful scan <time>{{.LastScan}}</time></p>{{end}}
+  </header>
+
+  {{if .Excluded}}
+  <section class="oc-panel nd-excluded" role="status" aria-label="Clusters not reporting">
+    <h2>{{len .Excluded}} of {{.Clusters}} cluster{{if ne .Clusters 1}}s{{end}} not reporting</h2>
+    <p>{{if .Unavailable}}No cluster is reporting, so node inventory is unavailable.{{else}}These clusters are excluded from every count and row below.{{end}}</p>
+    <ul>{{range .Excluded}}<li><b>{{.Label}}</b> <span class="nd-state">{{.State}}</span>{{if .Reason}} · {{.Reason}}{{end}} · Last successful scan: {{.LastScan}}</li>{{end}}</ul>
+  </section>
+  {{end}}
+
+  {{if .Unavailable}}
+  <section class="oc-panel nd-empty"><h2>Node inventory unavailable</h2><p>0 of {{.Clusters}} clusters are reporting. No node data is shown, and no totals are implied.</p></section>
+  {{else if .NoNodes}}
+  <section class="oc-panel nd-empty"><h2>No node inventory available</h2><p>The latest scan did not include any nodes.</p></section>
+  {{else}}
+
+  <nav class="oc-panel oc-metrics nd-tiles" aria-label="Node summary">
+    <a href="{{.NodesHref}}"{{if and (eq .Q.Tab "nodes") (not .Q.Filtered)}} aria-current="page"{{end}}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6.5 12 1l10 5.5v11L12 23 2 17.5zM2 6.5 12 12l10-5.5M12 12v11"/></svg>
+      <span><strong>{{.Total}}</strong>Nodes</span></a>
+    <a href="{{.ReadyHref}}"{{if eq .Q.Cond "ready"}} aria-current="page"{{end}}>
+      <svg class="{{if .Stale}}muted{{else}}good{{end}}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
+      <span><strong>{{.Ready}}</strong>Ready{{if .Stale}} (last known){{end}}</span></a>
+    <a href="{{.PressureHref}}"{{if eq .Q.Cond "pressure"}} aria-current="page"{{end}}>
+      <svg class="warn" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v7m0 4v.1"/></svg>
+      <span><strong{{if .Pressure}} class="warn"{{end}}>{{.Pressure}}</strong>Under pressure</span></a>
+    <a href="{{.PoolsHref}}"{{if eq .Q.Tab "pools"}} aria-current="page"{{end}}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+      <span><strong>{{.PoolCnt}}</strong>Node pools</span></a>
+  </nav>
+
+  <div class="oc-head nd-toolbar">
+    <div class="nd-tabs" role="group" aria-label="Node views">
+      <a href="{{.NodesHref}}"{{if eq .Q.Tab "nodes"}} aria-current="page"{{end}}>Nodes <span>{{.Total}}</span></a>
+      <a href="{{.PoolsHref}}"{{if eq .Q.Tab "pools"}} aria-current="page"{{end}}>Node pools <span>{{.PoolCnt}}</span></a>
+      <a href="{{.Q.CapacityHref}}">Capacity simulation</a>
+    </div>
+    <form class="nd-filters" method="get" action="/infrastructure" role="search">
+      {{if .Q.AllScope}}<input type="hidden" name="scope" value="all">{{else if .Q.Cluster}}<input type="hidden" name="cluster" value="{{.Q.Cluster}}">{{end}}
+      {{if ne .Q.Tab "nodes"}}<input type="hidden" name="tab" value="{{.Q.Tab}}">{{end}}
+      {{if .Q.Sort}}<input type="hidden" name="sort" value="{{.Q.Sort}}"><input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
+      <label class="nd-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" name="q" value="{{.Q.Search}}" placeholder="Find a node" aria-label="Find a node by name"></label>
+      <select name="pool" aria-label="Filter by node pool"><option value="">All pools</option>
+        {{range .PoolOptions}}<option value="{{.}}"{{if eq . $.Q.Pool}} selected{{end}}>{{.}}</option>{{end}}</select>
+      <select name="cond" aria-label="Filter by condition"><option value="">All conditions</option>
+        {{range .CondOptions}}<option value="{{.Value}}"{{if eq .Value $.Q.Cond}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+      <button type="submit" class="nd-apply">Apply</button>
+      {{if .Q.Filtered}}<a class="nd-clear" href="{{.ClearHref}}">Clear filters</a>{{end}}
+    </form>
+  </div>
+
+  {{if eq .Q.Tab "pools"}}
+  <div class="oc-panel nd-panel">
+    {{if .Pools}}
+    <div class="nd-scroll"><table class="nd-pools" aria-label="Node pools">
+      <thead><tr><th scope="col">Pool</th>{{if .Q.AllScope}}<th scope="col">Cluster</th>{{end}}<th scope="col">VM SKU</th><th scope="col">Nodes</th><th scope="col">Status</th>
+        <th scope="col">CPU requests<small>Requests as a share of allocatable capacity</small></th>
+        <th scope="col">Memory requests<small>Requests as a share of allocatable capacity</small></th>
+        <th scope="col">Pods</th><th scope="col">Zones</th><th scope="col">Kubelet</th></tr></thead>
+      <tbody>{{range .Pools}}
+        <tr><td data-label="Pool"><a href="{{.NodesHref}}" aria-label="View nodes in pool {{.Name}}{{if $.Q.AllScope}} of cluster {{.ClusterLabel}}{{end}}">{{.Name}}</a></td>
+          {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}
+          <td data-label="VM SKU">{{.VMSize}}<small class="nd-sub">{{.Capacity}} · {{.Mode}} pool</small></td>
+          <td class="nd-num" data-label="Nodes">{{.Nodes}}<small class="nd-sub">Autoscaling: {{.Autoscaling}}</small></td>
+          <td class="nd-pills" data-label="Status"><span class="nd-pill tone-{{if $.Stale}}muted{{else}}good{{end}}">{{.Ready}} ready{{if $.Stale}} (last known){{end}}</span>{{if .NotReady}}<span class="nd-pill tone-bad">{{.NotReady}} not ready</span>{{end}}{{if .Unknown}}<span class="nd-pill tone-warn">{{.Unknown}} unknown</span>{{end}}{{if .UnderPressure}}<span class="nd-pill tone-warn">{{.UnderPressure}} under pressure</span>{{end}}</td>
+          <td data-label="CPU requests">{{template "nd-bar" .CPU}}</td><td data-label="Memory requests">{{template "nd-bar" .Mem}}</td>
+          <td class="nd-num" data-label="Pods">{{.Pods}}</td><td data-label="Zones">{{.Zones}}</td><td data-label="Kubelet">{{.Kubelet}}</td></tr>
+      {{end}}</tbody></table></div>
+    {{else}}<p class="nd-empty-row">No node pools match these filters. <a href="{{.ClearHref}}">Clear filters</a></p>{{end}}
+  </div>
+  {{else}}
+  <div class="oc-panel nd-panel">
+    {{if .Nodes}}
+    <div class="nd-scroll"><table class="nd-table" aria-label="Nodes">
+      <thead><tr>
+        <th scope="col" aria-sort="{{.Q.SortState "node"}}"><a href="{{.Q.SortHref "node"}}">Node</a></th>
+        {{if .Q.AllScope}}<th scope="col" aria-sort="{{.Q.SortState "cluster"}}"><a href="{{.Q.SortHref "cluster"}}">Cluster</a></th>{{end}}
+        <th scope="col" aria-sort="{{.Q.SortState "status"}}"><a href="{{.Q.SortHref "status"}}">Status</a></th>
+        <th scope="col" aria-sort="{{.Q.SortState "cpu"}}"><a href="{{.Q.SortHref "cpu"}}">CPU requests</a><small>Requests as a share of allocatable capacity</small></th>
+        <th scope="col" aria-sort="{{.Q.SortState "mem"}}"><a href="{{.Q.SortHref "mem"}}">Memory requests</a><small>Requests as a share of allocatable capacity</small></th>
+        <th scope="col" aria-sort="{{.Q.SortState "pods"}}"><a href="{{.Q.SortHref "pods"}}">Pods</a></th>
+        <th scope="col" aria-sort="{{.Q.SortState "kubelet"}}"><a href="{{.Q.SortHref "kubelet"}}">Kubelet</a></th>
+      </tr></thead>
+      {{range .Nodes}}
+      <tbody class="nd-node{{if .Open}} expanded{{end}}" data-cluster="{{.Cluster}}" data-node="{{.Name}}" data-status="{{.Status}}">
+        <tr class="nd-row">
+          <td data-label="Node"><button type="button" class="nd-toggle" aria-expanded="{{.Open}}" aria-controls="{{.ID}}"><span class="nd-name">{{.Name}}</span></button></td>
+          {{if $.Q.AllScope}}<td data-label="Cluster">{{.ClusterLabel}}</td>{{end}}
+          <td class="nd-pills" data-label="Status"><span class="nd-pill tone-{{.StatusTone}}">{{template "nd-ico" .StatusTone}}{{.StatusLabel}}</span>{{if .Cordoned}}<span class="nd-pill tone-muted">Cordoned</span>{{end}}{{if .UnderPressure}}<span class="nd-pill tone-warn">Under pressure</span>{{end}}{{if .NetworkDown}}<span class="nd-pill tone-warn">Network unavailable</span>{{end}}</td>
+          <td data-label="CPU requests">{{template "nd-bar" .CPU}}</td>
+          <td data-label="Memory requests">{{template "nd-bar" .Mem}}</td>
+          <td class="nd-num" data-label="Pods">{{.Pods}}</td>
+          <td class="nd-num" data-label="Kubelet">{{.Kubelet}}</td>
+        </tr>
+        <tr class="nd-detail" id="{{.ID}}"><td colspan="{{$.Colspan}}">{{template "nd-detail" .}}</td></tr>
+      </tbody>
+      {{end}}
+    </table></div>
+    <footer class="oc-head nd-pager">
+      <span role="status">Showing {{.Pager.From}}–{{.Pager.To}} of {{.Pager.Total}} node{{if ne .Pager.Total 1}}s{{end}}{{if .Q.Filtered}} (filtered){{end}}</span>
+      <nav aria-label="Node pages">
+        {{if .Pager.PrevHref}}<a href="{{.Pager.PrevHref}}" rel="prev">Previous</a>{{end}}
+        <span>Page {{.Pager.Page}} of {{.Pager.Pages}}</span>
+        {{if .Pager.NextHref}}<a href="{{.Pager.NextHref}}" rel="next">Next</a>{{end}}
+      </nav>
+    </footer>
+    {{else}}
+    <p class="nd-empty-row">{{if .NoMatch}}No nodes match these filters. <a href="{{.ClearHref}}">Clear filters</a>{{else}}No nodes to show.{{end}}</p>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if .ClusterScans}}
+  <details class="nd-scans"><summary>Last successful scan per cluster</summary>
+    <ul>{{range .ClusterScans}}<li><b>{{.Label}}</b> {{.LastScan}}</li>{{end}}</ul></details>
+  {{end}}
+  {{end}}
+</main>
+</div>
+</body>
+</html>
+
+{{define "nd-detail"}}
+<div class="nd-expanded">
+  <div class="nd-panels">
+    <section class="nd-card" aria-labelledby="{{.ID}}-info">
+      <h2 id="{{.ID}}-info">Node information</h2>
+      <dl class="nd-kv">
+        <div><dt>Node pool</dt><dd>{{.Pool}}</dd></div>
+        <div><dt>Kubernetes version</dt><dd>{{.Kubelet}}</dd></div>
+        <div><dt>Operating system</dt><dd>{{template "nd-bounded" .OSImage}}</dd></div>
+        <div><dt>Container runtime</dt><dd>{{.Runtime}}</dd></div>
+        <div><dt>Node age</dt><dd>{{.Age}}</dd></div>
+        <div><dt>Availability zone</dt><dd>{{.Zone}}</dd></div>
+        <div><dt>Scheduling</dt><dd>{{.SchedulingLabel}}</dd></div>
+        <div><dt>CPU requests</dt><dd>{{.CPU.Exact}}{{if .CPU.Known}} ({{.CPU.PctText}}){{end}}</dd></div>
+        <div><dt>Memory requests</dt><dd>{{.Mem.Exact}}{{if .Mem.Known}} ({{.Mem.PctText}}){{end}}</dd></div>
+        <div><dt>Taints</dt><dd>{{if .Taints}}<ul class="nd-list">{{range .Taints}}<li>{{template "nd-bounded" .}}</li>{{end}}</ul>{{else}}None{{end}}</dd></div>
+        <div><dt>Labels</dt><dd>{{if .Labels}}<details class="nd-more"><summary>Show {{len .Labels}} labels<span class="nd-sr"> (allowlisted node labels)</span></summary><ul class="nd-list">{{range .Labels}}<li>{{template "nd-bounded" .}}</li>{{end}}</ul></details>{{else}}None reported{{end}}</dd></div>
+      </dl>
+    </section>
+    <section class="nd-card" aria-labelledby="{{.ID}}-cond">
+      <h2 id="{{.ID}}-cond">Node conditions{{if .LastKnown}} (last known){{end}}</h2>
+      <ul class="nd-conds">{{range .Conditions}}<li class="tone-{{.Tone}}">{{template "nd-ico" .Tone}}<span>{{.Label}}</span><b>{{.State}}</b></li>{{end}}</ul>
+      <details class="nd-condmore"><summary>View node conditions <span aria-hidden="true">→</span></summary>
+        <dl>{{range .Conditions}}<div><dt>{{.Label}}</dt><dd><b>{{.State}}</b>{{if .Reason}} · Reason: {{.Reason}}{{end}}<br>Last transition: {{.Transition}}{{if .Message.Short}}<br>{{template "nd-bounded" .Message}}{{end}}</dd></div>{{end}}</dl>
+        {{if .Placement.Present}}<div class="nd-placement"><p>Existing node-health findings: {{range .Placement.Findings}}<a href="{{.URL}}">{{.Type}} <span aria-hidden="true">→</span></a> {{end}}</p>
+          <p>{{.Placement.Workloads}} workload group{{if ne .Placement.Workloads 1}}s{{end}} · {{.Placement.Pods}} pod{{if ne .Placement.Pods 1}}s{{end}} currently placed on this node. Correlated by node placement — not a claim of causation.</p></div>{{end}}
+      </details>
+    </section>
+  </div>
+  <section class="nd-card nd-work" aria-labelledby="{{.ID}}-work">
+    <h2 id="{{.ID}}-work">Workloads on this node{{if .LastKnown}} (last known){{end}}</h2>
+    {{if .PodsListed}}
+    <p class="nd-sub">Showing {{.PreviewCount}} of {{.Pods}} pod{{if ne .Pods 1}}s{{end}}{{if gt .Pods .PreviewCount}} · findings first{{end}}</p>
+    {{if .Preview}}
+    <table class="nd-podtable" aria-label="Workloads on {{.Name}}">
+      <thead><tr><th scope="col">Namespace</th><th scope="col">Workload</th><th scope="col">Status</th><th scope="col">Restarts</th><th scope="col">Action</th></tr></thead>
+      <tbody>{{range .Preview}}{{template "nd-pod-row" .}}{{end}}</tbody>
+    </table>
+    {{else}}<p class="nd-note">No scheduled Running or Pending pods on this node.</p>{{end}}
+    {{else}}
+    <p class="nd-sub">{{.Pods}} pod{{if ne .Pods 1}}s{{end}} reported</p>
+    <p class="nd-note">Pod placement detail is unavailable for this scan.</p>
+    {{end}}
+  </section>
+  <div class="nd-actions">
+    {{if .PodsListed}}<a class="nd-primary" href="{{.PodsHref}}" data-pods-toggle aria-expanded="false" aria-controls="{{.ID}}-all">View all pods</a>{{end}}
+    <a class="nd-secondary" href="{{.IncidentsHref}}">View related incidents</a>
+    <div class="nd-kubectl" data-command="{{.Command.Text}}">
+      <button type="button" class="nd-copy" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Copy kubectl command</button>
+      <details class="nd-cmd"><summary>Show kubectl command</summary><code>{{.Command.Text}}</code></details>
+      <span class="nd-copystatus" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+  {{if .Command.Note}}<p class="nd-note nd-warnnote" role="note">{{.Command.Note}}</p>{{end}}
+  <div class="nd-allpods" id="{{.ID}}-all" hidden></div>
+</div>
+{{end}}

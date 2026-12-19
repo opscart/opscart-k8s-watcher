@@ -1,0 +1,114 @@
+{{/* Supporting evidence for a live workload page: pod events and the focus
+     container's configured resources and probes, side by side. */}}
+{{define "inv-supporting"}}
+<div class="inv-grid inv-support">
+  <section class="oc-panel" aria-labelledby="inv-events-title">
+    <div class="oc-head"><h2 id="inv-events-title">Recent events</h2>{{if .Events}}<span class="inv-muted">{{len .Events}} most recent, this pod only</span>{{end}}</div>
+    {{if .EventsUnavailable}}
+    <p class="inv-empty" data-state="unavailable">Kubernetes events could not be read for this pod, so they are unknown — not empty.</p>
+    {{else if .Events}}
+    <ul class="inv-events">
+      {{range .Events}}
+      <li class="inv-event" data-type="{{.Type}}">
+        <div class="inv-event-head"><span class="inv-evt-kind">{{if eq .Type "Warning"}}Warning{{else}}{{.Type}}{{end}}</span><b>{{.Reason}}</b><span class="inv-muted">{{count .Count}}× · {{.Age}} ago</span></div>
+        <p>{{.Message}}</p>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="inv-empty" data-state="empty">Kubernetes currently reports no events for this pod. Events are retained for a limited time, so older events may have expired.</p>
+    {{end}}
+  </section>
+
+  <section class="oc-panel" aria-labelledby="inv-spec-title">
+    <div class="oc-head"><h2 id="inv-spec-title">Resources and probes</h2>{{with .ContainerSpec}}<span class="inv-muted">Configured on {{$.ContainerName}}</span>{{end}}</div>
+    {{with .ContainerSpec}}
+    <div class="inv-rows">
+      {{template "inv-row" (rowOf "CPU request / limit" (printf "%s / %s" .CPURequest .CPULimit))}}
+      {{template "inv-row" (rowOf "Memory request / limit" (printf "%s / %s" .MemoryRequest .MemoryLimit))}}
+      {{range .Probes}}<div class="inv-row"><span class="inv-scope-key">{{.Kind}} probe</span><span class="inv-scope-value{{if not .Handler}} inv-unknown{{end}}">{{or .Handler "Not configured"}}{{if .Timing}}<small class="inv-probe-timing">{{.Timing}}</small>{{end}}</span></div>{{end}}
+    </div>
+    <p class="inv-muted inv-small">Configured values from the pod spec. Actual usage is not measured here.</p>
+    {{else}}
+    <p class="inv-empty" data-state="unavailable">The focus container's specification is not available.</p>
+    {{end}}
+  </section>
+</div>
+{{end}}
+
+{{/* Recommended investigation steps; receives a []investigationHint. */}}
+{{define "inv-hints"}}
+{{if .}}
+<details class="oc-panel inv-fold" open>
+  <summary><h2>Recommended investigation</h2><span class="inv-muted">{{len .}} {{if gt (index . 0).Step 1}}further {{end}}step{{if ne (len .) 1}}s{{end}}</span></summary>
+  <ol class="inv-hints">
+    {{range .}}
+    <li class="inv-hint" data-confidence="{{.Confidence}}">
+      <div class="inv-hint-head">{{if .Step}}<span class="inv-step">Step {{.Step}}</span>{{end}}
+        <span class="inv-conf" data-confidence="{{.Confidence}}">{{if eq .Confidence "high"}}High{{else if eq .Confidence "medium"}}Medium{{else}}Low{{end}}<span class="inv-sr"> confidence</span></span>
+        <b>{{.Title}}</b></div>
+      <p>{{.Reason}}</p>
+      {{if .Command}}{{template "inv-command" .Command}}{{end}}
+    </li>
+    {{end}}
+  </ol>
+</details>
+{{end}}
+{{end}}
+
+{{/* Read-only kubectl commands; receives a []string. */}}
+{{define "inv-commands"}}
+{{if .}}
+<details class="oc-panel inv-fold" open>
+  <summary><h2>Investigation commands</h2><span class="inv-muted">read-only</span></summary>
+  <div class="inv-cmds">{{range .}}{{template "inv-command" .}}{{end}}</div>
+</details>
+{{end}}
+{{end}}
+
+{{define "inv-blast"}}
+{{if or .BlastSiblings .BlastServices .BlastIngresses .BlastNamespacePods}}
+<details class="oc-panel inv-fold" open>
+  <summary><h2>Blast radius</h2>{{if .OwnerName}}<span class="inv-muted">{{.OwnerKind}}/{{.OwnerName}}</span>{{end}}</summary>
+  <div class="inv-tiles">
+    <div class="inv-tile"><span>{{.OwnerKind}}</span><b>{{.OwnerName}}</b></div>
+    <div class="inv-tile"><span>Namespace</span><b>{{.Namespace}}</b></div>
+    {{if .BlastTotal}}<div class="inv-tile"{{if eq .BlastHealthy 0}} data-tone="bad"{{end}}><span>Replica Health</span><b>{{.BlastHealthy}}/{{.BlastTotal}} healthy{{if eq .BlastHealthy 0}} <small>(100% failure)</small>{{end}}</b></div>{{end}}
+    {{if .BlastNsTotal}}<div class="inv-tile"{{if lt .BlastNsHealthy .BlastNsTotal}} data-tone="warn"{{else}} data-tone="good"{{end}}><span>Other pods in namespace</span><b>{{.BlastNsHealthy}}/{{.BlastNsTotal}} healthy</b></div>{{end}}
+    {{if .CustomerImpact}}<div class="inv-tile" data-tone="{{if eq .CustomerImpact "possible-external"}}bad{{else if eq .CustomerImpact "internal"}}good{{end}}"><span>Customer Impact</span>
+      <b>{{if eq .CustomerImpact "possible-external"}}Possible external traffic{{else if eq .CustomerImpact "internal"}}Internal workload{{else}}Unknown{{end}}</b></div>{{end}}
+  </div>
+  {{if .BlastSiblings}}
+  <h3 class="inv-subhead">Sibling Pods</h3>
+  <ul class="inv-chips">{{range .BlastSiblings}}<li data-tone="{{if .Healthy}}good{{else}}bad{{end}}">{{.Name}} <span>({{.Phase}})</span></li>{{end}}</ul>
+  {{end}}
+  {{if .BlastServices}}
+  <h3 class="inv-subhead">Services routing to this workload</h3>
+  <div class="inv-tiles">{{range .BlastServices}}<div class="inv-tile"><span>{{.Type}}</span><b>{{.Name}}</b>{{if .Ports}}<small>{{.Ports}}</small>{{end}}</div>{{end}}</div>
+  {{end}}
+  {{if .BlastIngresses}}
+  <h3 class="inv-subhead">Ingress exposed</h3>
+  <ul class="inv-list">{{range .BlastIngresses}}<li{{if .External}} data-tone="bad"{{end}}><code>{{.Host}}{{.Path}}</code><span class="inv-tag">{{if .External}}External{{else}}Internal{{end}}</span></li>{{end}}</ul>
+  {{end}}
+  {{if .BlastNamespacePods}}
+  <h3 class="inv-subhead">Other pods in namespace</h3>
+  <ul class="inv-list">{{range .BlastNamespacePods}}<li><code>{{.WorkloadName}}</code><span class="inv-bar" aria-hidden="true"><i style="width:{{div (mul .Healthy 100) .Total}}%"></i></span><span{{if ne .Healthy .Total}} class="bad"{{else}} class="good"{{end}}>{{.Healthy}}/{{.Total}}</span></li>{{end}}</ul>
+  {{end}}
+  {{if .BlastSharedConf}}
+  <h3 class="inv-subhead">Deployments sharing same config</h3>
+  <ul class="inv-list">{{range .BlastSharedConf}}<li><b>{{.DeploymentName}}</b><span class="inv-muted">shares: {{range $i,$v := .SharedItems}}{{if $i}}, {{end}}{{$v}}{{end}}</span></li>{{end}}</ul>
+  {{end}}
+</details>
+{{end}}
+{{end}}
+
+{{define "inv-related"}}
+<details class="oc-panel inv-fold">
+  <summary><h2>Related resources</h2><span class="inv-muted">{{len .ConfigMaps}} ConfigMap{{if ne (len .ConfigMaps) 1}}s{{end}} · {{len .Secrets}} Secret{{if ne (len .Secrets) 1}}s{{end}} · {{len .PVCs}} PVC{{if ne (len .PVCs) 1}}s{{end}} referenced</span></summary>
+  <div class="inv-related">
+    <div><h3 class="inv-subhead">ConfigMaps</h3>{{if .ConfigMaps}}<ul>{{range .ConfigMaps}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}<p class="inv-muted">None referenced</p>{{end}}</div>
+    <div><h3 class="inv-subhead">Secrets</h3>{{if .Secrets}}<ul>{{range .Secrets}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}<p class="inv-muted">None referenced</p>{{end}}</div>
+    <div><h3 class="inv-subhead">PVCs</h3>{{if .PVCs}}<ul>{{range .PVCs}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}<p class="inv-muted">None referenced</p>{{end}}</div>
+  </div>
+</details>
+{{end}}

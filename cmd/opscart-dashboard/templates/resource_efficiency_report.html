@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Resource Hygiene report — {{.Report.Model.Cluster}}</title>
+<style>
+body{font:14px system-ui,sans-serif;color:#14243b;max-width:1200px;margin:2rem auto;padding:0 1rem}
+h1,h2{color:#172554}
+table{border-collapse:collapse;width:100%;margin:1rem 0}
+th,td{border:1px solid #cbd5e1;padding:.45rem;text-align:left;vertical-align:top}
+th{background:#e2e8f0}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.notice{border:2px solid #b45309;background:#fffbeb;padding:1rem}
+.cards{display:flex;gap:1rem;flex-wrap:wrap}
+.cards div{border:1px solid #cbd5e1;padding:1rem;min-width:140px}
+small{color:#475569}
+@media print{body{margin:0}tr{break-inside:avoid}}
+</style>
+</head>
+<body>
+{{- $r := .Report}}{{$m := .Report.Model}}
+<h1>Resource Hygiene report</h1>
+{{if .Stale}}<p class="notice"><strong>HISTORICAL EVIDENCE — STALE CLUSTER.</strong> Results reflect the last known scan and are not current resource state.</p>{{end}}
+<p>Cluster: {{$m.Cluster}} · Evidence status: {{$m.Status}} · Scanned: {{$m.ScanTime}} · Generated: {{$m.GeneratedAt}}</p>
+<p>Scope: {{$r.Scope}} · Filters: {{$r.Filters}} · Coverage: {{$m.CoverageText}}</p>
+<section class="cards">
+<div><strong>{{len $r.Resources}}</strong><br>{{plural (len $r.Resources) "Resource" "Resources"}} for review</div>
+<div><strong>{{len $r.Rows}}</strong><br>{{plural (len $r.Rows) "Finding" "Findings"}}</div>
+<div><strong>{{$r.Storage.Label}}</strong><br>Known requested storage<br><small>{{$r.Storage.Status}} — {{$r.Storage.Detail}}</small></div>
+<div><strong>{{$r.Storage.Unknown}}</strong><br>Unknown PVC {{plural $r.Storage.Unknown "request" "requests"}}</div>
+</section>
+<h2>Categories</h2>
+<ul>{{range $r.Categories}}<li>{{.Label}}: {{.Count}} {{plural .Count "finding" "findings"}}</li>{{end}}</ul>
+<h2>Namespaces</h2>
+<ul>{{range $r.Namespaces}}<li>{{.Label}}: {{.Count}} {{plural .Count "finding" "findings"}}</li>{{end}}</ul>
+<h2>Detailed inventory</h2>
+<p>One row per finding; resource identity repeats when a resource has multiple findings. Empty age or capacity values are explained by their status column (Unknown or Not applicable); they never mean zero.</p>
+<table>
+<thead><tr>{{range .Headers}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr>{{range .}}<td{{if .Number}} class="num"{{end}}>{{.Text}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table>
+<h2>Methodology and limitations</h2>
+<p>Only findings from the recorded Kubernetes audit are included. Operational failures are handled by War Room and Incidents. Requested PVC capacity is neither measured idle storage nor confirmed reclaimable capacity, and unknown requests are never counted as zero. Resource age is time since creation, not duration in the observed state. Zero replicas may be intentional; retained ReplicaSets may be needed for rollback. Missing or incomplete evidence does not prove absence. No utilization or financial conclusion is made. All timestamps are UTC.</p>
+{{if $m.Warnings}}<h2>Coverage warnings</h2>
+<ul>{{range $m.Warnings}}<li>{{.Category}}: check incomplete</li>{{end}}</ul>{{end}}
+</body>
+</html>

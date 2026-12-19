@@ -97,7 +97,8 @@ type warRoomAICacheEntry struct {
 	// log_signals item (see ai_log_signals.go) — the page must show the
 	// refined-result disclosure instead of the plain generated-result one
 	// whenever this is true.
-	Refined bool
+	Refined          bool
+	IncidentEvidence bool
 
 	// ResolvedNamespace/ResolvedPodName/ResolvedContainerName/ResolvedIssueType
 	// are the server-resolved focus pod, target container, and canonical
@@ -112,6 +113,7 @@ type warRoomAICacheEntry struct {
 	// See resolveAILogSignalsTargetWithFallback.
 	ResolvedNamespace     string
 	ResolvedPodName       string
+	resolvedPodUID        string
 	ResolvedContainerName string
 	ResolvedIssueType     string
 

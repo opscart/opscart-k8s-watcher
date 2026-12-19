@@ -73,14 +73,12 @@ func (srv *server) renderRetainedInvestigation(w http.ResponseWriter, ctx string
 		data.IncidentStatus = rec.Status
 		data.HasIncidentRecord = true
 	}
-	if events, err := srv.db.GetIncidentTimeline(ctx, fp); err == nil {
-		data.Timeline = events
-		if n := len(events); n > 0 {
-			last := events[n-1]
-			data.RecordedSeverity = last.Severity
-			if last.RestartCount > 0 {
-				data.RecordedRestarts = int32(last.RestartCount)
-			}
+	srv.loadTimeline(&data, ctx, fp)
+	if n := len(data.Timeline); n > 0 {
+		last := data.Timeline[n-1]
+		data.RecordedSeverity = last.Severity
+		if last.RestartCount > 0 {
+			data.RecordedRestarts = int32(last.RestartCount)
 		}
 	}
 	data.OperationalSummary = fmt.Sprintf(

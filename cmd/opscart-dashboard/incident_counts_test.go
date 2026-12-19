@@ -73,7 +73,7 @@ func TestLiveCriticalCountsAgreeAcrossSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := &dashboardState{ctx: "prod", db: db, scan: scan, observation: scanObservation{CompletedAt: now}, costAnalyzer: nil}
-	persistAnalysis(state, scan, now)
+	persistAnalysis(state, scan, now, alwaysTrusted)
 
 	const live = 4 // 3 pods + 1 node, regardless of workload grouping
 	sidebar := countCriticalIssues(scan)
@@ -113,7 +113,8 @@ func TestLiveCriticalCountsAgreeAcrossSurfaces(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.handleIncidentsPage(rec, httptest.NewRequest(http.MethodGet, "/incidents?cluster=prod", nil))
 	page := rec.Body.String()
-	if !strings.Contains(page, "<b>5</b> open critical") || !strings.Contains(page, "4 live critical findings now") {
+	if !strings.Contains(page, `<strong class="bad">5</strong>Critical open`) ||
+		!strings.Contains(page, `<strong class="bad">4</strong> live critical findings now`) {
 		t.Errorf("registry labels do not distinguish open incidents (5) from live findings (4): %s", page[:min(len(page), 200)])
 	}
 	if strings.Contains(page, "active critical") || strings.Contains(page, "critical active") {
@@ -145,7 +146,7 @@ func TestRepeatedProbeAndCrashLoopTransitionsForOneWorkload(t *testing.T) {
 		now := time.Now()
 		scan := scanWith(now, []analyzer.StalePod{crashPod(pod, status)})
 		state.lastPersistedAt = time.Time{} // let every pass persist
-		persistAnalysis(state, scan, now)
+		persistAnalysis(state, scan, now, alwaysTrusted)
 
 		if live := countCriticalIssues(scan); live != 1 {
 			t.Fatalf("transition %d: live critical findings = %d, want exactly 1", i, live)
@@ -180,10 +181,10 @@ func TestRetainedIncidentIsNotLiveAndIsNotResolvedImmediately(t *testing.T) {
 	pod := "checkout-5d8f7c9b6-xk2lp"
 
 	with := scanWith(time.Now(), []analyzer.StalePod{crashPod(pod, "CrashLoopBackOff")})
-	persistAnalysis(state, with, time.Now())
+	persistAnalysis(state, with, time.Now(), alwaysTrusted)
 	without := scanWith(time.Now(), nil)
 	state.lastPersistedAt = time.Time{}
-	persistAnalysis(state, without, time.Now())
+	persistAnalysis(state, without, time.Now(), alwaysTrusted)
 
 	if live := countCriticalIssues(without); live != 0 {
 		t.Fatalf("live critical = %d after the finding disappeared", live)

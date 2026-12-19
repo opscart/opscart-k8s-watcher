@@ -18,6 +18,7 @@ import (
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awspricing "github.com/aws/aws-sdk-go-v2/service/pricing"
+	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/billing"
@@ -93,9 +94,12 @@ type server struct {
 	snapshots               *evidenceSnapshotStore
 	backgroundWG            sync.WaitGroup
 	incidentEvidenceEnabled bool
+	logTransmission         aianalysis.LogTransmission
 	logsEnabled             bool
 	kubeClientFor           kubeClientFactory
+	kubeConfigFor           kubeConfigResolver // the config source of kubeClientFor
 	clientRetry             clientRetry
+	liveness                acquisition.Liveness // zero uses the defaults
 	podLogReader            podLogReaderFunc
 	investigationMu         sync.RWMutex
 	latestInvestigation     investigationObservation
@@ -126,6 +130,11 @@ type server struct {
 	// OPSCART_AZURE_BILLING_CONFIG is unset, meaning billing stays disabled
 	// for every cluster, the documented default. Read-only after startup.
 	billingConfig *billing.Config
+
+	// kubectlContexts maps a cluster alias to the kubeconfig context kubectl
+	// should target. An alias missing here has no known context (Nodes page
+	// kubectl command, nodes_kubectl.go).
+	kubectlContexts map[string]string
 }
 
 func newServer(clusterList []string, db store.Store, retentionDays int, dbPersistent bool) *server {
@@ -146,9 +155,12 @@ func newServer(clusterList []string, db store.Store, retentionDays int, dbPersis
 		// before (or absent) AI configuration applies its own validated
 		// value via configureAITimeout — see that method's doc comment.
 		aiTimeout: aianalysis.DefaultTimeout,
+
+		kubectlContexts: legacyKubectlContexts(clusterList),
 		kubeClientFor: func(ctx string, localCounters *apiCounters) (kubernetes.Interface, error) {
 			return kubeClientWithCounters(ctx, localCounters)
 		},
+		kubeConfigFor:            kubeConfigFor,
 		podLogReader:             readPodLogs,
 		aiLogSignalsPreviewCache: newAILogSignalsPreviewCache(aiLogSignalsPreviewCacheCapacity, aiLogSignalsPreviewTTL, time.Now),
 		aiOperationCooldown:      newAIOperationCooldown(aiOperationCooldownWindow, time.Now),
@@ -197,7 +209,10 @@ func (srv *server) getState(ctx string) *dashboardState {
 	s.costAnalyzer = analyzer.NewNodePoolCostAnalyzer(region)
 	providerOverride, _ := analyzer.ParseCloudProviderOverride(cloudProvider)
 	s.costAnalyzer.SetCloudProviderOverride(providerOverride)
-	if pricingSource == "aws-api" {
+	switch {
+	case pricingDisabled():
+		s.costAnalyzer.DisablePricing()
+	case pricingSource == "aws-api":
 		s.costAnalyzer.SetPricingProvider(getAWSPricingProvider())
 	}
 
@@ -260,7 +275,7 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 	state := srv.getState(ctx)
 
 	state.mu.RLock()
-	scan := state.scan
+	scan, completed := state.scan, state.observation.CompletedAt
 	state.mu.RUnlock()
 
 	if scan == nil {
@@ -269,12 +284,15 @@ func (srv *server) handleOverviewPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		state.mu.RLock()
-		scan = state.scan
+		scan, completed = state.scan, state.observation.CompletedAt
 		state.mu.RUnlock()
 	}
 
 	since := readLastViewedCursor(r)
 	data := buildOverviewData(scan, ctx, srv.clusterList, srv.db, since)
+	if !completed.IsZero() {
+		data.ScannedAtMS = completed.UnixMilli()
+	}
 	if srv.db != nil {
 		if earliest, err := store.GetEarliestRetainedObservation(srv.db, ctx); err == nil && !earliest.IsZero() {
 			data.EarliestRetainedObservation = earliest.Local().Format("2006-01-02 15:04 MST")
@@ -325,6 +343,10 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/api/investigation/ai/refine", srv.handleAIRefine)
 	mux.HandleFunc("/warroom", srv.handleWarRoomPage)
 	mux.HandleFunc("/infrastructure", srv.handleInfrastructurePage)
+	mux.HandleFunc("/infrastructure/capacity-placements", srv.handleCapacityPlacements)
+	mux.HandleFunc("/infrastructure/capacity-candidates", srv.handleCapacityCandidates)
+	mux.HandleFunc("/infrastructure/node-pods", srv.handleNodePods)
+	mux.HandleFunc("/infrastructure/node-incidents", srv.handleNodeIncidents)
 	mux.HandleFunc("/namespaces", srv.handleNamespacesPage)
 	mux.HandleFunc("/optimizations", srv.handleOptimizationsPage)
 	mux.HandleFunc("/node-optimization", srv.handleNodeOptimizationPage)
@@ -332,8 +354,10 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/investigate", srv.handleInvestigationPage)
 	mux.HandleFunc("/api/investigation/logs", srv.handleInvestigationLogs)
 	mux.HandleFunc("/incidents", srv.handleIncidentsPage)
+	mux.HandleFunc("/incidents/export.csv", srv.handleIncidentsExport)
 	mux.HandleFunc("/security", srv.handleSecurityPage)
 	mux.HandleFunc("/waste", srv.handleWastePage)
+	mux.HandleFunc("/api/resource-efficiency/export", srv.handleResourceEfficiencyExport)
 	mux.HandleFunc("/settings", srv.handleSettingsPage)
 	mux.HandleFunc("/settings/diagnostics", srv.handleDiagnostics)
 	mux.HandleFunc("/metrics", srv.handleMetrics)
@@ -349,109 +373,6 @@ func (srv *server) newMux() http.Handler {
 }
 
 // ── HTTP handlers ─────────────────────────────────────────────────────────────
-
-func (srv *server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" && r.URL.Path != "/costs" {
-		http.NotFound(w, r)
-		return
-	}
-	ctx := srv.activeCtx(r)
-	state := srv.getState(ctx)
-
-	// A cached-billing-rows page/size was requested: this branch is
-	// strictly cache-only and must be handled BEFORE the empty-HTML
-	// fallback below, which calls state.refresh() (an Azure/Kubernetes
-	// acquisition call). Falling through into that fallback would mean a
-	// pagination link — Previous/Next, or a typed-in ?billingPage= URL —
-	// could trigger a real refresh merely because this cluster's page
-	// cache happened to be empty. It never does: renderCachedBillingPage
-	// reads only state.scan and billing.Runtime.Snapshot() (itself a
-	// cached read, never a network call), and renders a safe placeholder
-	// instead of a scan if this cluster has no cached scan yet.
-	if billingPage, billingPageSize, requested := billingPaginationParams(r); requested {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-		fmt.Fprint(w, srv.renderCachedBillingPage(state, ctx, billingPage, billingPageSize))
-		return
-	}
-
-	state.mu.RLock()
-	page := state.htmlPage
-	state.mu.RUnlock()
-
-	if page == "" {
-		if err := state.refresh(srv.clusterList); err != nil {
-			srv.writeUnavailable(w, r, ctx)
-			return
-		}
-		state.mu.RLock()
-		page = state.htmlPage
-		state.mu.RUnlock()
-	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	fmt.Fprint(w, page)
-}
-
-// renderCachedBillingPage renders the Cost page for a billing-rows
-// pagination request using ONLY whatever is already cached for this
-// cluster context — never triggering a scan refresh or a billing refresh.
-// If this cluster has no cached scan yet (e.g. its first hit is a
-// pagination link before an unpaginated /costs visit populated the
-// cache), it renders a minimal, explicit "not loaded yet" placeholder
-// instead of a mostly-empty full page — still without triggering any
-// refresh, and still preserving ctx in its own link back to /costs.
-func (srv *server) renderCachedBillingPage(state *dashboardState, ctx string, billingPage, billingPageSize int) string {
-	state.mu.RLock()
-	scan := state.scan
-	state.mu.RUnlock()
-
-	if scan == nil {
-		return renderBillingPaginationUnavailablePage(ctx)
-	}
-
-	var billingSnapshot billing.Snapshot
-	if state.billingRuntime != nil {
-		billingSnapshot = state.billingRuntime.Snapshot()
-	}
-	return renderCostPage(scan, ctx, srv.clusterList, billingSnapshot, state.billingRuntime != nil, billingPage, billingPageSize)
-}
-
-// renderBillingPaginationUnavailablePage is the safe fallback a billing-
-// rows pagination request renders when this cluster has no cached scan
-// yet. It must never itself trigger the refresh that would populate that
-// cache — see handleDashboard and renderCachedBillingPage.
-func renderBillingPaginationUnavailablePage(activeCtx string) string {
-	costsURL := "/costs"
-	if activeCtx != "" {
-		costsURL += "?cluster=" + url.QueryEscape(activeCtx)
-	}
-	return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Cost Intelligence</title></head><body><main class="main"><p class="section-note">No cached scan is available yet for this cluster. Billing-rows pagination reads only already-cached data and never triggers a refresh. Open <a href="` +
-		template.HTMLEscapeString(costsURL) +
-		`">the Cost page</a> to load the initial scan, then retry pagination.</p></main></body></html>`
-}
-
-// billingPaginationParams reports whether the request asked for a specific
-// cached-billing-rows page (?billingPage=N) or page size
-// (?billingPageSize=N). A malformed value is treated the same as an absent
-// one (0) rather than rejected — paginateBillingRows already validates and
-// bounds 0/out-of-range values into a safe default.
-func billingPaginationParams(r *http.Request) (page, pageSize int, requested bool) {
-	q := r.URL.Query()
-	pageStr := q.Get("billingPage")
-	sizeStr := q.Get("billingPageSize")
-	if pageStr == "" && sizeStr == "" {
-		return 0, 0, false
-	}
-	if n, err := strconv.Atoi(pageStr); err == nil {
-		page = n
-	}
-	if n, err := strconv.Atoi(sizeStr); err == nil {
-		pageSize = n
-	}
-	return page, pageSize, true
-}
 
 func (srv *server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -585,6 +506,16 @@ type sidebarCluster struct {
 	Href     string
 	Label    string
 	IsActive bool
+	sidebarScope
+}
+
+// sidebarScope overrides the picker's "All clusters" destination for a page
+// that has its own aggregate view. Zero means the Fleet overview. It rides on
+// the cluster entries because every page struct that renders the shared
+// sidebar already supplies them; the template reads the first entry.
+type sidebarScope struct {
+	AllHref    string
+	AllCurrent bool
 }
 
 // calcIncidentScore returns 0-100 score. Lower = worse.
@@ -765,7 +696,10 @@ func sidebarBasePath(activePage string) string {
 
 // buildSidebar returns a complete <aside>…</aside> sidebar, shared by all sub-pages.
 func buildSidebar(activePage, activeCtx, clusterName string, clusterList []string, criticalCount int) string {
+	return renderSidebar(sidebarDataFor(activePage, activeCtx, clusterName, clusterList, criticalCount))
+}
 
+func sidebarDataFor(activePage, activeCtx, clusterName string, clusterList []string, criticalCount int) sidebarData {
 	q := ""
 	if activeCtx != "" {
 		q = "?cluster=" + url.QueryEscape(activeCtx)
@@ -802,7 +736,10 @@ func buildSidebar(activePage, activeCtx, clusterName string, clusterList []strin
 		Clusters:        clusters,
 		CriticalCount:   criticalCount,
 	}
+	return data
+}
 
+func renderSidebar(data sidebarData) string {
 	var buf strings.Builder
 	if err := getSidebarTmpl().Execute(&buf, data); err != nil {
 		log.Printf("sidebar template: %v", err)
@@ -821,19 +758,25 @@ var getSidebarTmpl = sync.OnceValue(func() *template.Template {
 // ── Overview page (executive summary) ─────────────────────────────────────────
 
 type overviewPageData struct {
-	ClusterName  string
-	ActiveCtx    string
-	ClusterList  []costClusterLink
-	DashURL      string
-	InfraURL     string
-	NSsURL       string
-	OptURL       string
-	WrURL        string
-	CostsURL     string
-	ScannedAtMS  int64
-	CostsHref    string
-	VerdictLine1 string
-	VerdictLine2 string
+	Impact          overviewTriage
+	ReviewResources int
+
+	HasPodAudit, HasSecurityScore, HasWasteAudit, HasCapacity bool
+	HasRequests, HasNetworkAudit                              bool
+	ActivityAvailable                                         bool
+	ClusterName                                               string
+	ActiveCtx                                                 string
+	ClusterList                                               []costClusterLink
+	DashURL                                                   string
+	InfraURL                                                  string
+	NSsURL                                                    string
+	OptURL                                                    string
+	WrURL                                                     string
+	CostsURL                                                  string
+	ScannedAtMS                                               int64
+	CostsHref                                                 string
+	VerdictLine1                                              string
+	VerdictLine2                                              string
 
 	// Sidebar aliases (matches sidebar.html template)
 	DashHref        string
@@ -854,7 +797,7 @@ type overviewPageData struct {
 	SavingsPotential             float64
 	SecurityScore                int
 	SecurityColor                string
-	WasteCount                   int
+	ReviewFindings               int // Resource Hygiene findings; excludes operational
 	MonthlyCost                  float64
 	CostAvailable                bool
 	CostCoverage                 string
@@ -862,14 +805,11 @@ type overviewPageData struct {
 	NonRootNotExplicitlyEnforced int
 	UnprotectedNamespaceCount    int
 	NodeOptimizationAvailable    bool
-	// NodeOptimizationProvenCount and NodeOptimizationAggregateSavingsText are
-	// optional enrichments of the connected-copy card: they only read the
-	// already-computed Status/SavingsProjection fields (see
-	// buildOverviewData), never re-derive simulation or pricing logic.
-	NodeOptimizationHasProvenCandidate   bool
-	NodeOptimizationProvenCount          int
-	NodeOptimizationHasAggregateSavings  bool
-	NodeOptimizationAggregateSavingsText string
+	// NodeOptimizationProvenCount is an optional enrichment of the capacity
+	// simulation footer: it only reads the already-computed recommendation
+	// Status (see buildOverviewData), never re-derives simulation logic.
+	NodeOptimizationHasProvenCandidate bool
+	NodeOptimizationProvenCount        int
 
 	// Incident Score
 	IncidentScore      int
@@ -926,16 +866,18 @@ type overviewPageData struct {
 }
 
 type topIssue struct {
-	Rank        int
-	Title       string
-	Subtitle    string
-	Action      string
-	Severity    string // "critical" | "high" | "medium" | "low"
-	SeverityLbl string // "CRITICAL" | "HIGH" | "MEDIUM" | "LOW"
-	CountText   string // "8 pods", "~$40/mo", "14 checks"
-	URL         string
-	ButtonLabel string // "Fix now →" | "View all N →" | "View →" (aggregated rows)
-	GroupSize   int    // number of underlying pods/incidents this row represents; 0 for aggregated rows
+	NamespaceTotal, Recurring int
+	RankReason                string
+	Rank                      int
+	Title                     string
+	Subtitle                  string
+	Action                    string
+	Severity                  string // "critical" | "high" | "medium" | "low"
+	SeverityLbl               string // "CRITICAL" | "HIGH" | "MEDIUM" | "LOW"
+	CountText                 string // "8 pods", "~$40/mo", "14 checks"
+	URL                       string
+	ButtonLabel               string // "Fix now →" | "View all N →" | "View →" (aggregated rows)
+	GroupSize                 int    // number of underlying pods/incidents this row represents; 0 for aggregated rows
 
 	// Matching key for cross-referencing this row against the incident
 	// registry (db.QueryIncidents) in enrichTopIssues. Empty for rows with
@@ -979,7 +921,8 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 	var costCoverage string
 	var podCount, nsCount, nodePoolCount int
 	var cpuUtil, memUtil int
-	var wasteCount, securityScore, secFailed int
+	var hasRequests bool
+	var reviewFindings, reviewResources, securityScore, secFailed int
 	var wrIssues []warRoomIssue
 	var featuredIssues []warRoomIssue
 	var criticalCount int
@@ -1032,8 +975,8 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 				usedCPU += p.CPURequested
 				totalMem += p.TotalMemoryCapacity
 				usedMem += p.MemoryRequested
-				podCount += p.NodeCount // fallback; real pod count below
 			}
+			hasRequests = totalCPU > 0 && totalMem > 0
 			if totalCPU > 0 {
 				cpuUtil = int((usedCPU / totalCPU) * 100)
 			}
@@ -1058,7 +1001,8 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		}
 
 		if scan.wasteAudit != nil {
-			wasteCount = analyzer.BuildWastePresentation(scan.wasteAudit).Counts.Findings
+			// Resource Hygiene semantics: operational findings stay in War Room.
+			reviewResources, reviewFindings = reviewTotals(analyzer.BuildWastePresentation(scan.wasteAudit))
 		}
 	}
 	// NodeOptimizationAvailable reflects whether the scan actually produced
@@ -1066,40 +1010,26 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 	// or placeholder — the overview card only claims availability when true.
 	nodeOptimizationAvailable := scan != nil && len(scan.nodeOptimization) > 0
 
-	// provenCount/aggregateSavings only read the already-computed Status and
-	// SavingsProjection fields produced during the scan (see
-	// BuildNodeOptimizationRecommendations and
-	// BuildNodeOptimizationSavingsProjections) — this never re-derives
-	// simulation feasibility or pricing itself. The aggregate is shown only
-	// when every proven pool's savings projection is Available; otherwise no
-	// aggregate figure is shown at all, so a partially priced fleet never
-	// implies a partial (and therefore misleading) total.
+	// provenCount only reads the already-computed recommendation Status; it
+	// never re-derives simulation feasibility.
 	var provenCount int
-	var aggregateSavings float64
-	allProvenPriced := true
 	if scan != nil {
-		for i, rec := range scan.nodeOptimization {
-			if rec.Status != analyzer.NodeOptimizationRecommendationSimulationPassed {
-				continue
-			}
-			provenCount++
-			if i < len(scan.nodeOptimizationSavings) && scan.nodeOptimizationSavings[i].Available &&
-				scan.nodeOptimizationSavings[i].EstimatedMonthlySavings != nil {
-				aggregateSavings += *scan.nodeOptimizationSavings[i].EstimatedMonthlySavings
-			} else {
-				allProvenPriced = false
+		for _, rec := range scan.nodeOptimization {
+			if rec.Status == analyzer.NodeOptimizationRecommendationSimulationPassed {
+				provenCount++
 			}
 		}
 	}
-	hasAggregateSavings := provenCount > 0 && allProvenPriced
 	incidentScore, incidentScoreColor, incidentScoreLabel := calcIncidentScore(scan)
 	_ = secFailed // reserved for future use
 
 	topIssues := buildTopIssues(scan, wrIssues, activeCtx)
+	annotateQueue(topIssues, wrIssues, nil)
 
 	var trend *store.OverviewTrend
 	var scoreboard *store.MemoryScoreboard
 	var recentEvents []changeLine
+	var activityAvailable bool
 	var changesSinceLastView []changeLine
 	if db != nil {
 		if t, err := db.GetOverviewTrend(activeCtx); err == nil {
@@ -1109,12 +1039,13 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 			scoreboard = sb
 		}
 		if events, err := db.GetRecentEvents(activeCtx, time.Now().Add(-recentEventsWindow), recentEventsLimit); err == nil {
+			activityAvailable = true
 			recentEvents = formatChangeLines(events)
 		}
 		if changes, err := db.GetChangesSince(activeCtx, since, overviewRecentEventsLimit); err == nil {
 			changesSinceLastView = formatChangeLines(changes)
 		}
-		topIssues = enrichTopIssues(topIssues, db, activeCtx)
+		topIssues = enrichTopIssues(topIssues, db, activeCtx, wrIssues)
 	}
 	// Same topIssues slice Top 5 and the fix-one-thing banner render — one
 	// source of truth for "the worst issue" (see buildOverviewVerdict).
@@ -1156,64 +1087,75 @@ func buildOverviewData(scan *clusterScan, activeCtx string, clusterList []string
 		}
 	}
 
+	var scannedAt int64
+	if scan != nil && scan.report != nil && !scan.report.Timestamp.IsZero() {
+		scannedAt = scan.report.Timestamp.UnixMilli()
+	}
 	return overviewPageData{
-		ClusterName:                          clusterName,
-		ActiveCtx:                            activeCtx,
-		ClusterList:                          clusters,
-		DashURL:                              "/" + q,
-		InfraURL:                             "/infrastructure" + q,
-		NSsURL:                               "/namespaces" + q,
-		OptURL:                               "/optimizations" + q,
-		WrURL:                                "/warroom" + q,
-		CostsURL:                             "/costs" + q,
-		ScannedAtMS:                          time.Now().UnixMilli(),
-		CriticalCount:                        criticalCount,
-		SavingsPotential:                     savings,
-		SecurityScore:                        securityScore,
-		PrivilegedContainers:                 privilegedContainers,
-		NonRootNotExplicitlyEnforced:         runningAsRoot,
-		UnprotectedNamespaceCount:            unprotectedNamespaces,
-		WasteCount:                           wasteCount,
-		NodeOptimizationAvailable:            nodeOptimizationAvailable,
-		NodeOptimizationHasProvenCandidate:   provenCount > 0,
-		NodeOptimizationProvenCount:          provenCount,
-		NodeOptimizationHasAggregateSavings:  hasAggregateSavings,
-		NodeOptimizationAggregateSavingsText: formatNodeOptimizationMonthly(aggregateSavings),
-		MonthlyCost:                          monthlyCost,
-		CostAvailable:                        costAvailable,
-		CostCoverage:                         costCoverage,
-		TopIssues:                            topIssues,
-		HasTopIssue:                          hasTopIssue,
-		TopIssueName:                         topIssueName,
-		TopIssueNS:                           topIssueNS,
-		TopIssueTrend:                        topIssueTrend,
-		TopIssueReopen:                       topIssueReopen,
-		FeaturedIssues:                       featuredIssues,
-		HasFeatured:                          len(featuredIssues) > 0,
-		NodePoolCount:                        nodePoolCount,
-		PodCount:                             podCount,
-		CPUUtilization:                       cpuUtil,
-		MemUtilization:                       memUtil,
-		UtilizationStatus:                    utilizationStatus(cpuUtil, memUtil),
-		NamespaceCount:                       nsCount,
-		Version:                              Version,
-		DashHref:                             "/" + q,
-		CostsHref:                            "/costs" + q,
-		InfraHref:                            "/infrastructure" + q,
-		NsHref:                               "/namespaces" + q,
-		OptHref:                              "/node-optimization" + q,
-		WrHref:                               "/warroom" + q,
-		IncidentsHref:                        "/incidents" + q,
-		SecurityHref:                         "/security" + q,
-		WasteHref:                            "/waste" + q,
-		DiagnosticsHref:                      "/settings/diagnostics" + q,
-		SettingsHref:                         "/settings" + q,
-		ActivePage:                           "dashboard",
-		Clusters:                             convertToSidebarClusters(clusterList, activeCtx, "/"),
-		IncidentScore:                        incidentScore,
-		IncidentScoreColor:                   incidentScoreColor,
-		IncidentScoreLabel:                   incidentScoreLabel,
-		Trend:                                trend,
+		ClusterName:                        clusterName,
+		ActiveCtx:                          activeCtx,
+		ClusterList:                        clusters,
+		DashURL:                            "/" + q,
+		InfraURL:                           "/infrastructure" + q,
+		NSsURL:                             "/namespaces" + q,
+		OptURL:                             "/optimizations" + q,
+		WrURL:                              "/warroom" + q,
+		CostsURL:                           "/costs" + q,
+		ScannedAtMS:                        scannedAt,
+		Impact:                             overviewImpact(scan, wrIssues),
+		ReviewResources:                    reviewResources,
+		HasRequests:                        hasRequests,
+		HasNetworkAudit:                    scan != nil && scan.netAudit != nil,
+		HasPodAudit:                        scan != nil && scan.secAudit != nil,
+		HasSecurityScore:                   scan != nil && scan.cisResult != nil,
+		HasWasteAudit:                      scan != nil && scan.wasteAudit != nil,
+		HasCapacity:                        nodePoolCount > 0,
+		ActivityAvailable:                  activityAvailable,
+		CriticalCount:                      criticalCount,
+		SavingsPotential:                   savings,
+		SecurityScore:                      securityScore,
+		PrivilegedContainers:               privilegedContainers,
+		NonRootNotExplicitlyEnforced:       runningAsRoot,
+		UnprotectedNamespaceCount:          unprotectedNamespaces,
+		ReviewFindings:                     reviewFindings,
+		NodeOptimizationAvailable:          nodeOptimizationAvailable,
+		NodeOptimizationHasProvenCandidate: provenCount > 0,
+		NodeOptimizationProvenCount:        provenCount,
+		MonthlyCost:                        monthlyCost,
+		CostAvailable:                      costAvailable,
+		CostCoverage:                       costCoverage,
+		TopIssues:                          topIssues,
+		HasTopIssue:                        hasTopIssue,
+		TopIssueName:                       topIssueName,
+		TopIssueNS:                         topIssueNS,
+		TopIssueTrend:                      topIssueTrend,
+		TopIssueReopen:                     topIssueReopen,
+		FeaturedIssues:                     featuredIssues,
+		HasFeatured:                        len(featuredIssues) > 0,
+		NodePoolCount:                      nodePoolCount,
+		PodCount:                           podCount,
+		CPUUtilization:                     cpuUtil,
+		MemUtilization:                     memUtil,
+		UtilizationStatus:                  utilizationStatus(cpuUtil, memUtil),
+		NamespaceCount:                     nsCount,
+		Version:                            Version,
+		DashHref:                           "/" + q,
+		CostsHref:                          "/costs" + q,
+		InfraHref:                          "/infrastructure" + q,
+		NsHref:                             "/namespaces" + q,
+		OptHref:                            "/node-optimization" + q,
+		WrHref:                             "/warroom" + q,
+		IncidentsHref:                      "/incidents" + q,
+		SecurityHref:                       "/security" + q,
+		WasteHref:                          "/waste" + q,
+		DiagnosticsHref:                    "/settings/diagnostics" + q,
+		SettingsHref:                       "/settings" + q,
+		ActivePage:                         "dashboard",
+		Clusters:                           convertToSidebarClusters(clusterList, activeCtx, "/"),
+		IncidentScore:                      incidentScore,
+		IncidentScoreColor:                 incidentScoreColor,
+		IncidentScoreLabel:                 incidentScoreLabel,
+		Trend:                              trend,
 
 		CostDeltaText:          costDeltaText,
 		IncidentScoreDeltaText: incidentScoreDeltaText,
@@ -1392,21 +1334,31 @@ func humanizeIssueType(issueType string) string {
 // Recent Events feeds: a short human phrase plus the EventReason driving
 // its colored dot (reusing the exact Detected/Resolved/Reopened/
 // RestartMilestone/SeverityChanged categories and casing the CSS already
-// defines for .change-dot — see overview.html).
+// defines for .change-dot — see overview.css).
 type changeLine struct {
+	event       store.RecentEvent
 	Phrase      string
 	EventReason string
 	OccurredAt  time.Time
 }
 
-// formatChangeLine turns a raw store.RecentEvent — which carries only
-// Resource/EventReason/OccurredAt, nothing else — into a short readable
-// phrase. Some illustrative designs for this feed show extra detail (a
-// restart-rate percentage, an incident's total active duration, a trend
-// judgment); none of that is available on RecentEvent without an extra
-// per-event query, which would be an N+1 pattern this function
-// deliberately avoids — so those clauses are omitted rather than
-// fabricated.
+func (line changeLine) ContextLabel() string {
+	label := issueTypeLabel(line.event.IssueType)
+	if line.event.Namespace == "" || isNodeIncidentFingerprint(line.event.Fingerprint) {
+		return label
+	}
+	return line.event.Namespace + " · " + label
+}
+
+// InvestigationLink uses the same node, namespace and workload targets as War Room.
+func (line changeLine) InvestigationLink(cluster string) string {
+	e := line.event
+	return warRoomIssueURL(warRoomIssue{
+		Namespace: e.Namespace, Type: e.IssueType, Resource: e.Resource,
+		IsNode: isNodeIncidentFingerprint(e.Fingerprint),
+	}, cluster)
+}
+
 func formatChangeLine(e store.RecentEvent) changeLine {
 	var phrase string
 	switch e.EventReason {
@@ -1428,7 +1380,7 @@ func formatChangeLine(e store.RecentEvent) changeLine {
 	default:
 		phrase = e.Resource
 	}
-	return changeLine{Phrase: phrase, EventReason: e.EventReason, OccurredAt: e.OccurredAt}
+	return changeLine{event: e, Phrase: phrase, EventReason: e.EventReason, OccurredAt: e.OccurredAt}
 }
 
 // formatChangeLines maps formatChangeLine over a whole feed.
@@ -1452,7 +1404,8 @@ func formatChangeLines(events []store.RecentEvent) []changeLine {
 	}
 
 	for _, e := range events {
-		if e.EventReason == "RestartMilestone" && e.Resource == lastResource && lastReason == "RestartMilestone" {
+		if e.EventReason == "RestartMilestone" && e.Resource == lastResource && lastReason == "RestartMilestone" &&
+			e.Fingerprint == out[len(out)-1].event.Fingerprint {
 			milestoneRun++
 			continue // skip — folded into the row already emitted
 		}
@@ -1645,6 +1598,10 @@ func investigateURL(namespace, resource, issueType, activeCtx string) string {
 
 func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string) []topIssue {
 	var issues []topIssue
+	scope := ""
+	if activeCtx != "" {
+		scope = "?cluster=" + url.QueryEscape(activeCtx)
+	}
 
 	// Group war room issues by Severity + Type
 	type groupKey struct {
@@ -1677,6 +1634,12 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 			break
 		}
 		grp := groups[k]
+		distinct := map[string]bool{}
+		for _, w := range grp {
+			if w.Namespace != "" {
+				distinct[w.Namespace] = true
+			}
+		}
 		count := len(grp)
 		sevLbl := strings.ToUpper(k.severity)
 
@@ -1700,19 +1663,20 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 		}
 
 		issues = append(issues, topIssue{
-			Title:       title,
-			Subtitle:    subtitle,
-			Action:      action,
-			Severity:    k.severity,
-			SeverityLbl: sevLbl,
-			CountText:   countText,
-			URL:         issueURL,
-			ButtonLabel: buttonLabel,
-			GroupSize:   count,
-			Namespace:   grp[0].Namespace,
-			Resource:    grp[0].Resource,
-			IssueType:   k.issueTyp,
-			IsNode:      grp[0].IsNode,
+			Title:          title,
+			Subtitle:       subtitle,
+			Action:         action,
+			Severity:       k.severity,
+			SeverityLbl:    sevLbl,
+			CountText:      countText,
+			URL:            issueURL,
+			ButtonLabel:    buttonLabel,
+			GroupSize:      count,
+			NamespaceTotal: len(distinct),
+			Namespace:      grp[0].Namespace,
+			Resource:       grp[0].Resource,
+			IssueType:      k.issueTyp,
+			IsNode:         grp[0].IsNode,
 		})
 		if grp[0].IsNode && !grp[0].IncidentFirstSeen.IsZero() {
 			issues[len(issues)-1].FirstDetectedLabel = humanAge(time.Since(grp[0].IncidentFirstSeen)) + " ago"
@@ -1731,7 +1695,7 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 				Severity:    "medium",
 				SeverityLbl: "MEDIUM",
 				CountText:   cost,
-				URL:         "/optimizations",
+				URL:         "/waste" + scope,
 				GroupSize:   len(wa.OrphanedPVCs),
 				ButtonLabel: fmt.Sprintf("View all %d →", len(wa.OrphanedPVCs)),
 			})
@@ -1746,7 +1710,7 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 			Severity:    "medium",
 			SeverityLbl: "MEDIUM",
 			CountText:   fmt.Sprintf("%d/%d failed", scan.cisResult.FailedChecks, scan.cisResult.TotalChecks),
-			URL:         "/warroom",
+			URL:         "/security" + scope,
 			ButtonLabel: "View →",
 		})
 	}
@@ -1760,7 +1724,7 @@ func buildTopIssues(scan *clusterScan, wrIssues []warRoomIssue, activeCtx string
 			Severity:    "low",
 			SeverityLbl: "LOW",
 			CountText:   fmt.Sprintf("%d workload%s", count, pluralS(count)),
-			URL:         "/optimizations",
+			URL:         "/waste" + scope,
 			ButtonLabel: "View →",
 		})
 	}
@@ -1884,11 +1848,11 @@ var postureOnlyIssueTypes = map[string]bool{
 // MemoryLine for rows with a match. Rows with no matching key (the
 // aggregated orphaned-PVCs/security-score/zero-replica rows) or no
 // corresponding active incident are left at their zero values.
-func enrichTopIssues(issues []topIssue, db store.Store, cluster string) []topIssue {
+func enrichTopIssues(issues []topIssue, db store.Store, cluster string, findings []warRoomIssue) []topIssue {
 	if db == nil || len(issues) == 0 {
 		return issues
 	}
-	items, _, err := db.QueryIncidents(store.IncidentFilter{
+	items, total, err := db.QueryIncidents(store.IncidentFilter{
 		Cluster: cluster,
 		Status:  "active",
 		PerPage: 200,
@@ -1897,6 +1861,9 @@ func enrichTopIssues(issues []topIssue, db store.Store, cluster string) []topIss
 		return issues
 	}
 
+	if len(findings) > 0 && total <= len(items) {
+		annotateQueue(issues, findings, items)
+	}
 	type matchKey struct{ namespace, resource, issueType string }
 	byKey := make(map[matchKey]store.IncidentSummary, len(items))
 	for _, it := range items {
@@ -2063,14 +2030,6 @@ var getOverviewTmpl = sync.OnceValue(func() *template.Template {
 			ParseFS(templateFS, "templates/base.html", "templates/sidebar.html", "templates/overview.html"),
 	)
 })
-
-func renderHTML(scan *clusterScan, activeCtx string, clusterList []string, billingSnapshot billing.Snapshot, billingConfigured bool) string {
-	// 0, 0: the default cached-billing-rows page (1) at the default page
-	// size — this is the pre-rendered page handleDashboard serves for the
-	// common, unpaginated request; see billingPaginationParams for the
-	// per-request override.
-	return renderCostPage(scan, activeCtx, clusterList, billingSnapshot, billingConfigured, 0, 0)
-}
 
 func confidenceColorHex(pct int) string {
 	if pct < 50 {

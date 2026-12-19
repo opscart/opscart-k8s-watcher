@@ -65,10 +65,10 @@ func TestHandleInvestigationPage_NamespaceScopedSkipsPodLookup(t *testing.T) {
 				t.Fatalf("expected 200 OK (namespace-scoped path never calls kubeClient), got %d: %s", rec.Code, rec.Body.String())
 			}
 			body := rec.Body.String()
-			if !strings.Contains(body, "Namespace Finding") {
-				t.Errorf("expected rendered page to contain the Namespace Finding section")
+			if !strings.Contains(body, "Namespace finding") {
+				t.Errorf("expected rendered page to contain the Namespace finding section")
 			}
-			if strings.Contains(body, "Blast Radius") {
+			if strings.Contains(body, "Blast radius") {
 				t.Errorf("namespace-scoped page should not render the Blast Radius section")
 			}
 			if strings.Contains(body, "critical infrastructure exposed") {
@@ -304,8 +304,8 @@ func TestRenderInvestigationTemplate_NamespaceScoped(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK rendering namespace-scoped template, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Namespace Finding") {
-		t.Errorf("expected rendered page to contain the Namespace Finding section")
+	if !strings.Contains(rec.Body.String(), "Namespace finding") {
+		t.Errorf("expected rendered page to contain the Namespace finding section")
 	}
 	if !strings.Contains(rec.Body.String(), "apiVersion: networking.k8s.io/v1") {
 		t.Errorf("expected rendered page to preserve the NetworkPolicy YAML")
@@ -328,8 +328,8 @@ func TestRenderInvestigationTemplateUsesFocusPodLabel(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, body)
 	}
-	if !strings.Contains(body, "Focus Pod") {
-		t.Errorf("expected Focus Pod label, got %q", body)
+	if !strings.Contains(body, `<span class="inv-sr">Focus pod: </span>fraud-detection-7cddf79d98-jxmtx`) {
+		t.Errorf("expected the focus pod to be labelled in the header, got %q", body)
 	}
 	if strings.Contains(body, "Current Pod") {
 		t.Errorf("rendered page retained Current Pod label")
@@ -358,9 +358,9 @@ func TestInvestigationClassificationIndependentFromCurrentStatus(t *testing.T) {
 
 	body := renderInvestigationBody(t, data)
 	assertInOrder(t, body,
-		"Classification", "Probe Failure",
-		"Pod Phase", "Running",
-		"Container State", "CrashLoopBackOff",
+		`title="Incident classification">Probe Failure<`,
+		">Pod phase<", ">Running<",
+		">Container state<", ">CrashLoopBackOff<",
 	)
 	for _, want := range []string{
 		"A probe failure incident is active for Deployment/fraud-detection.",
@@ -452,15 +452,21 @@ func TestInvestigationWorkloadSectionsAndLabels(t *testing.T) {
 			t.Errorf("workload page missing %q", want)
 		}
 	}
+	// Identity lives in the header; the summary and current observation lead,
+	// then logs, supporting evidence, further steps and secondary panels.
 	assertInOrder(t, body,
-		"Situation Briefing",
-		"Operational Identity",
-		"Current Observation",
-		"Recommended Investigation",
-		"Incident Timeline",
-		"Blast Radius",
-		"Related Resources",
+		`<h1>fraud-detection</h1>`,
+		`title="Incident classification">CrashLoopBackOff<`,
+		"Current observation",
+		"Deployment scoped",
+		"Recent events",
+		"Blast radius",
+		"Related resources",
+		"Incident timeline",
 	)
+	if !strings.Contains(body, "Recommended check") || !strings.Contains(body, "Check logs") {
+		t.Errorf("workload page lost its recommended check")
+	}
 }
 
 func TestInvestigationNamespaceSectionsAndEvidence(t *testing.T) {
@@ -483,35 +489,43 @@ func TestInvestigationNamespaceSectionsAndEvidence(t *testing.T) {
 
 	body := renderInvestigationBody(t, data)
 	for _, want := range []string{
-		"Namespace Finding", "Namespace", "Pods affected", "Finding",
+		"Namespace finding", "Namespace", "Pods affected", "Finding",
 		"apiVersion: networking.k8s.io/v1", "kind: NetworkPolicy",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("namespace page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "<h2>Investigation Commands</h2>") {
+	if strings.Contains(body, "<h2>Investigation commands</h2>") {
 		t.Errorf("namespace page duplicated a command already represented by Recommended Investigation")
 	}
 	assertInOrder(t, body,
-		"Situation Briefing",
-		"Namespace Finding",
-		"Recommended Investigation",
-		"Incident Timeline",
+		"Situation briefing",
+		"Namespace finding",
+		"Recommended investigation",
+		"Incident timeline",
 	)
 }
 
-func TestInvestigationRecentEventsHiddenWhenEmpty(t *testing.T) {
+// No events, events that could not be read, and events present are three
+// different facts; each renders its own state.
+func TestInvestigationRecentEventsStates(t *testing.T) {
 	empty := renderInvestigationBody(t, investigationPageData{Namespace: "default", PodName: "pod"})
-	if strings.Contains(empty, "<h2>Recent Events</h2>") {
-		t.Fatal("Recent Events section rendered without events")
+	if !strings.Contains(empty, `data-state="empty">Kubernetes currently reports no events for this pod`) {
+		t.Fatal("empty events are not stated as empty")
+	}
+	failed := renderInvestigationBody(t, investigationPageData{Namespace: "default", PodName: "pod", EventsUnavailable: true})
+	if !strings.Contains(failed, `data-state="unavailable">Kubernetes events could not be read`) || strings.Contains(failed, "reports no events") {
+		t.Fatal("an unreadable event list is shown as empty")
 	}
 	withEvent := renderInvestigationBody(t, investigationPageData{
 		Namespace: "default", PodName: "pod",
-		Events: []investigationEvent{{Type: "Warning", Reason: "BackOff", Age: "1m", Count: 1, Message: "retrying"}},
+		Events: []investigationEvent{{Type: "Warning", Reason: "BackOff", Age: "1 minute", Count: 3, Message: "retrying"}},
 	})
-	if !strings.Contains(withEvent, "<h2>Recent Events</h2>") {
-		t.Fatal("Recent Events section missing when events exist")
+	for _, want := range []string{`data-type="Warning"`, ">Warning<", "<b>BackOff</b>", "3× · 1 minute ago", "<p>retrying</p>"} {
+		if !strings.Contains(withEvent, want) {
+			t.Errorf("event list missing %q", want)
+		}
 	}
 }
 
@@ -523,7 +537,7 @@ func TestFirstDetectedLabelIncludesAbsoluteAndRelativeDate(t *testing.T) {
 		want      string
 	}{
 		{time.Date(2026, time.July, 29, 1, 0, 0, 0, location), "Jul 29 · today"},
-		{time.Date(2026, time.July, 10, 23, 0, 0, 0, location), "Jul 10 · 19 days"},
+		{time.Date(2026, time.July, 10, 23, 0, 0, 0, location), "Jul 10 · 19 days ago"},
 	}
 	for _, tc := range tests {
 		if got := firstDetectedLabelAt(tc.firstSeen, now); got != tc.want {

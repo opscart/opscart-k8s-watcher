@@ -129,13 +129,19 @@ var (
 )
 
 func newOpenAIProvider(config Config, baseURL *url.URL, authenticator requestAuthenticator) AIProvider {
+	var transport http.RoundTripper
+	if baseURL.Scheme == "http" {
+		// The opt-in local mock must never use environment proxies.
+		transport = &http.Transport{Proxy: nil}
+	}
 	return &openAIProvider{
 		providerName: config.Provider, authMode: config.AuthMode,
 		endpoint:      strings.TrimRight(baseURL.String(), "/") + "/responses",
 		model:         strings.TrimSpace(config.Model),
 		authenticator: authenticator,
 		client: &http.Client{
-			Timeout: config.Timeout,
+			Transport: transport,
+			Timeout:   config.Timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -183,7 +189,7 @@ func instructionsFor(req AnalysisRequest) string {
 	return analysisInstructions
 }
 
-func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest) (*AnalysisResponse, error) {
+func (provider *openAIProvider) requestBody(req AnalysisRequest) ([]byte, error) {
 	if err := validateRequest(req); err != nil {
 		return nil, fmt.Errorf("invalid analysis request: %w", err)
 	}
@@ -214,6 +220,14 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 		return nil, fmt.Errorf("encode AI provider request: %w", err)
 	}
 
+	return payload, nil
+}
+
+func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest) (*AnalysisResponse, error) {
+	payload, err := provider.requestBody(req)
+	if err != nil {
+		return nil, err
+	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, errors.New("create AI provider request")

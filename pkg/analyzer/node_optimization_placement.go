@@ -16,19 +16,35 @@ import (
 //   - no persistence
 //
 // It performs hard aggregate checks first, then deterministic multi-dimensional
-// best-fit-decreasing placement using CPU and memory requests.
+// best-fit-decreasing placement using CPU and memory requests and one Pod slot
+// per Pod.
 //
 // A placement failure from the heuristic is reported as placement_not_found,
 // not as proof that no valid Kubernetes placement exists.
+//
+// Direct callers are not bounded by a work budget; the snapshot pipeline
+// bounds its own calls (see node_optimization_budget.go).
 func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationResult {
+	return simulateSameShapeNodeCount(input, nil)
+}
+
+func nodeOptimizationSimulationCaveats() []string {
+	return []string{
+		"models CPU and memory requests and allocatable Pod count only",
+		"does not model scheduling constraints beyond supplied eligible-node sets, compiled hard topology spread constraints, and compiled required inter-Pod affinity",
+	}
+}
+
+// simulateSameShapeNodeCount charges meter before each unit of placement
+// work. When the meter refuses a charge, the simulation stops and returns a
+// budget-exceeded result that carries no placements: an unfinished
+// simulation is neither a fit nor a proof that no fit exists.
+func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimizationWorkMeter) NodeOptimizationResult {
 	result := NodeOptimizationResult{
 		CurrentNodes:   input.CurrentNodes,
 		CandidateNodes: input.CandidateNodes,
 		TotalPodCount:  len(input.Pods),
-		Caveats: []string{
-			"models CPU and memory requests only",
-			"does not model scheduling constraints beyond supplied eligible-node sets, compiled hard topology spread constraints, and compiled required inter-Pod affinity",
-		},
+		Caveats:        nodeOptimizationSimulationCaveats(),
 	}
 
 	if input.CurrentNodes <= 0 {
@@ -43,18 +59,12 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 	if input.NodeMemoryCapacityBytes <= 0 {
 		return invalidNodeOptimizationResult(result, "node_memory_capacity", "node memory capacity must be greater than zero")
 	}
-
-	candidateCount := int64(input.CandidateNodes)
-	candidateCPUCapacity, ok := checkedMulInt64(candidateCount, input.NodeCPUCapacityMilli)
-	if !ok {
-		return invalidNodeOptimizationResult(result, "candidate_cpu_capacity_overflow", "candidate CPU capacity exceeds the int64 representable range")
+	if input.NodePodCapacity <= 0 {
+		return invalidNodeOptimizationResult(result, "node_pod_capacity", "node allocatable Pod count must be greater than zero")
 	}
-	candidateMemoryCapacity, ok := checkedMulInt64(candidateCount, input.NodeMemoryCapacityBytes)
-	if !ok {
-		return invalidNodeOptimizationResult(result, "candidate_memory_capacity_overflow", "candidate memory capacity exceeds the int64 representable range")
+	if !meter.charge(nodeOptimizationValidationWork(input)) {
+		return budgetExceededNodeOptimizationResult(result, "before validation")
 	}
-	result.CandidateCPUCapacityMilli = candidateCPUCapacity
-	result.CandidateMemoryCapacityBytes = candidateMemoryCapacity
 
 	candidateNodeNames, explicitCandidateNames, err := normalizedCandidateNodeNames(input)
 	if err != "" {
@@ -149,6 +159,15 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 	}
 	result.TotalCPURequestMilli = totalCPURequestMilli
 	result.TotalMemoryRequestBytes = totalMemoryRequestBytes
+
+	capacity, capacityReason, capacityMessage := buildNodeOptimizationCandidateCapacity(input, candidateNodeNames, normalizedPods)
+	if capacityReason != "" {
+		return invalidNodeOptimizationResult(result, capacityReason, capacityMessage)
+	}
+	result.CandidateCPUCapacityMilli = capacity.cpuMilli
+	result.CandidateMemoryCapacityBytes = capacity.memBytes
+	result.CandidatePodCapacity = capacity.pods
+	result.UsableCandidateNodes = capacity.usableNodes
 	result = finalizeNodeOptimizationCapacity(result)
 	if result.Status == NodeOptimizationInvalidInput {
 		return result
@@ -156,9 +175,23 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 
 	if oversizedPod != nil {
 		result.Status = NodeOptimizationBlockedPodSize
+		var shortfalls []NodeOptimizationShortfall
+		if oversizedPod.CPURequestMilli > input.NodeCPUCapacityMilli {
+			shortfalls = append(shortfalls, NodeOptimizationShortfall{
+				Resource: "cpu_milli", Requested: oversizedPod.CPURequestMilli, Available: input.NodeCPUCapacityMilli,
+				Amount: oversizedPod.CPURequestMilli - input.NodeCPUCapacityMilli,
+			})
+		}
+		if oversizedPod.MemoryRequestBytes > input.NodeMemoryCapacityBytes {
+			shortfalls = append(shortfalls, NodeOptimizationShortfall{
+				Resource: "memory_bytes", Requested: oversizedPod.MemoryRequestBytes, Available: input.NodeMemoryCapacityBytes,
+				Amount: oversizedPod.MemoryRequestBytes - input.NodeMemoryCapacityBytes,
+			})
+		}
 		result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
-			Reason: "pod_exceeds_single_node",
-			Pod:    podDisplayName(*oversizedPod),
+			Reason:     "pod_exceeds_single_node",
+			Pod:        podDisplayName(*oversizedPod),
+			Shortfalls: shortfalls,
 			Message: fmt.Sprintf(
 				"pod requires %dm CPU and %d bytes memory; one candidate node provides %dm CPU and %d bytes memory",
 				oversizedPod.CPURequestMilli,
@@ -170,41 +203,58 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 		return result
 	}
 
+	// Pre-checks distinguish proofs from findings that only show the
+	// heuristic cannot succeed. Proofs win; an unproven finding ends the
+	// attempt as placement_not_found because placement cannot succeed either.
+	var unproven []NodeOptimizationBlocker
 	for _, pod := range validationPods {
-		if pod.EligibleNodeNames != nil && len(pod.EligibleNodeNames) == 0 {
+		if pod.EligibleNodeNames == nil || len(pod.EligibleNodeNames) != 0 {
+			continue
+		}
+		if nodeOptimizationPodMustMove(input, pod) {
 			result.Status = NodeOptimizationBlockedEligibility
 			result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
 				Reason:  "no_eligible_candidate_nodes",
 				Pod:     podDisplayName(pod),
-				Message: "pod has no eligible candidate nodes after applying modeled scheduling constraints",
+				Message: "pod has no eligible usable candidate nodes after applying modeled scheduling constraints",
 			})
 			return result
 		}
+		if len(unproven) == 0 {
+			unproven = append(unproven, NodeOptimizationBlocker{
+				Reason: "no_eligible_candidate_nodes",
+				Pod:    podDisplayName(pod),
+				Message: fmt.Sprintf(
+					"pod runs on retained node %s and has no eligible usable destination in a full repack; it may stay where it is, so this does not prove the candidate infeasible",
+					pod.sourceNodeName,
+				),
+			})
+		}
 	}
 
-	if result.TotalCPURequestMilli > result.CandidateCPUCapacityMilli {
-		result.Status = NodeOptimizationBlockedAggregate
-		result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
-			Reason: "aggregate_cpu_capacity",
-			Message: fmt.Sprintf(
-				"pod CPU requests total %dm but candidate capacity is %dm",
-				result.TotalCPURequestMilli,
-				result.CandidateCPUCapacityMilli,
-			),
-		})
+	provenAggregate, unprovenAggregate, aggregateInvalid := aggregateCapacityBlockers(result, validationPods, capacity, input)
+	if aggregateInvalid != "" {
+		return invalidNodeOptimizationResult(result, "staying_demand_overflow", aggregateInvalid)
 	}
-	if result.TotalMemoryRequestBytes > result.CandidateMemoryCapacityBytes {
+	if len(provenAggregate) > 0 {
 		result.Status = NodeOptimizationBlockedAggregate
-		result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
-			Reason: "aggregate_memory_capacity",
-			Message: fmt.Sprintf(
-				"pod memory requests total %d bytes but candidate capacity is %d bytes",
-				result.TotalMemoryRequestBytes,
-				result.CandidateMemoryCapacityBytes,
-			),
-		})
+		result.Blockers = append(result.Blockers, provenAggregate...)
+		return result
 	}
-	if len(result.Blockers) > 0 {
+	unproven = append(unproven, unprovenAggregate...)
+
+	sizeBlocker, charged := eligibleCapacityBlocker(validationPods, capacity, input, meter)
+	if !charged {
+		return budgetExceededNodeOptimizationResult(result, "during capacity checks")
+	}
+	if sizeBlocker != nil {
+		result.Status = NodeOptimizationBlockedPodSize
+		result.Blockers = append(result.Blockers, *sizeBlocker)
+		return result
+	}
+	if len(unproven) > 0 {
+		result.Status = NodeOptimizationPlacementNotFound
+		result.Blockers = append(result.Blockers, unproven...)
 		return result
 	}
 
@@ -244,31 +294,33 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 		return requiredAntiAffinitySortValue(pods[i]) < requiredAntiAffinitySortValue(pods[j])
 	})
 
-	type nodeBin struct {
-		name    string
-		cpuUsed int64
-		memUsed int64
-	}
-	bins := make([]nodeBin, input.CandidateNodes)
-	for i, name := range candidateNodeNames {
-		bins[i].name = name
-	}
+	bins := capacity.bins
+	interPod := nodeOptimizationInterPodIndexes{removedNodeName: input.removedNodeName}
 
 	for _, pod := range pods {
+		if !meter.charge(int64(len(bins))) {
+			return budgetExceededNodeOptimizationResult(result, "during placement")
+		}
 		bestIndex := -1
 		bestScore := 0.0
 		var bestCPUUsed, bestMemoryUsed int64
 		topologyBlockedReason := ""
 		affinityBlockedReason := ""
 		antiAffinityBlockedReason := ""
-		eligible := make(map[string]struct{}, len(pod.EligibleNodeNames))
-		for _, name := range pod.EligibleNodeNames {
-			eligible[name] = struct{}{}
-		}
+		podInterPod := interPod.forPod(pod)
+		// Bins and eligible names are both sorted and unique, so one forward
+		// cursor answers membership without building a per-Pod set.
+		eligibleCursor := 0
 
 		for i := range bins {
+			if !bins[i].usable {
+				continue
+			}
 			if pod.EligibleNodeNames != nil {
-				if _, ok := eligible[bins[i].name]; !ok {
+				for eligibleCursor < len(pod.EligibleNodeNames) && pod.EligibleNodeNames[eligibleCursor] < bins[i].name {
+					eligibleCursor++
+				}
+				if eligibleCursor == len(pod.EligibleNodeNames) || pod.EligibleNodeNames[eligibleCursor] != bins[i].name {
 					continue
 				}
 			}
@@ -292,8 +344,16 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 				result.Blockers[len(result.Blockers)-1].Pod = podDisplayName(pod)
 				return result
 			}
-			if nextCPU > input.NodeCPUCapacityMilli || nextMem > input.NodeMemoryCapacityBytes {
+			if nextCPU > input.NodeCPUCapacityMilli || nextMem > input.NodeMemoryCapacityBytes ||
+				bins[i].podsUsed >= input.NodePodCapacity {
 				continue
+			}
+
+			if units := topologySpreadWork(pod, result.Placements); units > 0 && !meter.charge(units) {
+				return budgetExceededNodeOptimizationResult(result, "during constraint evaluation")
+			}
+			if !podInterPod.admit(pod, result.Placements, meter) {
+				return budgetExceededNodeOptimizationResult(result, "during constraint evaluation")
 			}
 
 			topologyAllowed, topologyReason, topologyInvalidReason := topologySpreadAllowsPlacement(
@@ -316,9 +376,10 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 
 			affinityAllowed, affinityReason, affinityInvalidReason := requiredPodAffinityAllowsPlacement(
 				pod,
+				podInterPod,
+				i,
 				bins[i].name,
 				result.Placements,
-				input.removedNodeName,
 			)
 			if affinityInvalidReason != "" {
 				result = invalidNodeOptimizationResult(result, "pod_affinity_evidence", affinityInvalidReason)
@@ -334,9 +395,10 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 
 			antiAffinityAllowed, antiAffinityReason, antiAffinityInvalidReason := requiredPodAntiAffinityAllowsPlacement(
 				pod,
+				podInterPod,
+				i,
 				bins[i].name,
 				result.Placements,
-				input.removedNodeName,
 			)
 			if antiAffinityInvalidReason != "" {
 				result = invalidNodeOptimizationResult(result, "pod_anti_affinity_evidence", antiAffinityInvalidReason)
@@ -373,7 +435,7 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 		if bestIndex == -1 {
 			result.Status = NodeOptimizationPlacementNotFound
 			reason := "heuristic_placement_failed"
-			message := "deterministic CPU/memory best-fit placement could not place this pod; this does not prove that no valid Kubernetes placement exists"
+			message := "deterministic CPU/memory/Pod-slot best-fit placement could not place this pod; this does not prove that no valid Kubernetes placement exists"
 			if topologyBlockedReason != "" {
 				reason = "topology_spread_constraint"
 				message = topologyBlockedReason + "; deterministic placement could not prove a valid assignment"
@@ -394,6 +456,7 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 
 		bins[bestIndex].cpuUsed = bestCPUUsed
 		bins[bestIndex].memUsed = bestMemoryUsed
+		bins[bestIndex].podsUsed++
 		result.PlacedPodCount++
 		result.Placements = append(result.Placements, NodeOptimizationPlacement{
 			Namespace: pod.Namespace,
@@ -457,265 +520,6 @@ func requiredAffinitySortValue(pod NodeOptimizationPodInput) string {
 	}
 	sort.Strings(keys)
 	return strings.Join(keys, "\x00")
-}
-
-type nodeOptimizationInterPodPlacementContext struct {
-	Incoming      nodeOptimizationTopologyPod
-	Residents     []nodeOptimizationTopologyPod
-	RetainedNodes []NodeOptimizationSchedulingNode
-	NodesByName   map[string]NodeOptimizationSchedulingNode
-}
-
-func buildNodeOptimizationInterPodPlacementContext(
-	pod NodeOptimizationPodInput,
-	candidateNodeName string,
-	placements []NodeOptimizationPlacement,
-	removedNodeName string,
-) (nodeOptimizationInterPodPlacementContext, string) {
-	context := nodeOptimizationInterPodPlacementContext{}
-	state := pod.interPodAffinityState
-	if state == nil {
-		return context, fmt.Sprintf("pod %s has no compiled inter-Pod affinity state", podDisplayName(pod))
-	}
-
-	context.NodesByName = make(map[string]NodeOptimizationSchedulingNode, len(state.Nodes))
-	for _, node := range state.Nodes {
-		if node.Name == removedNodeName {
-			continue
-		}
-		context.RetainedNodes = append(context.RetainedNodes, node)
-		context.NodesByName[node.Name] = node
-	}
-	if _, ok := context.NodesByName[candidateNodeName]; !ok {
-		return context, fmt.Sprintf("candidate node %s is absent from inter-Pod affinity topology evidence", candidateNodeName)
-	}
-
-	incomingKey := namespacedKey(pod.Namespace, pod.Name)
-	incoming, ok := state.MovablePods[incomingKey]
-	if !ok {
-		return context, fmt.Sprintf("pod %s is absent from inter-Pod affinity movable-Pod evidence", podDisplayName(pod))
-	}
-	incoming.NodeName = candidateNodeName
-	context.Incoming = incoming
-
-	context.Residents = make([]nodeOptimizationTopologyPod, 0, len(state.FixedPods)+len(placements))
-	for _, fixed := range state.FixedPods {
-		if fixed.NodeName != removedNodeName {
-			context.Residents = append(context.Residents, fixed)
-		}
-	}
-	for _, placement := range placements {
-		key := namespacedKey(placement.Namespace, placement.PodName)
-		placedPod, found := state.MovablePods[key]
-		if !found {
-			return context, fmt.Sprintf(
-				"placed pod %s/%s is absent from inter-Pod affinity movable-Pod evidence",
-				placement.Namespace,
-				placement.PodName,
-			)
-		}
-		placedPod.NodeName = placement.NodeName
-		context.Residents = append(context.Residents, placedPod)
-	}
-	sort.Slice(context.Residents, func(i, j int) bool {
-		return nodeOptimizationTopologyPodSortKey(context.Residents[i]) < nodeOptimizationTopologyPodSortKey(context.Residents[j])
-	})
-	return context, ""
-}
-
-func requiredPodAffinityAllowsPlacement(
-	pod NodeOptimizationPodInput,
-	candidateNodeName string,
-	placements []NodeOptimizationPlacement,
-	removedNodeName string,
-) (bool, string, string) {
-	if len(pod.requiredAffinityTerms) == 0 {
-		return true, "", ""
-	}
-	if pod.interPodAffinityState == nil {
-		return false, "", fmt.Sprintf("pod %s has required affinity without compiled scheduling state", podDisplayName(pod))
-	}
-
-	context, contextReason := buildNodeOptimizationInterPodPlacementContext(pod, candidateNodeName, placements, removedNodeName)
-	if contextReason != "" {
-		return false, "", contextReason
-	}
-	for _, term := range pod.requiredAffinityTerms {
-		if reason := topologyEvidenceRequirementReason(context.RetainedNodes, term.TopologyRequirement); reason != "" {
-			return false, "", fmt.Sprintf(
-				"required pod affinity for pod %s cannot use %s: %s",
-				podDisplayName(pod),
-				term.TopologyKey,
-				reason,
-			)
-		}
-	}
-
-	matchingResidents := make([]nodeOptimizationTopologyPod, 0)
-	for _, resident := range context.Residents {
-		if requiredPodMatchesAllAffinityTerms(pod.requiredAffinityTerms, resident) {
-			matchingResidents = append(matchingResidents, resident)
-		}
-	}
-	if len(matchingResidents) == 0 {
-		if requiredPodMatchesAllAffinityTerms(pod.requiredAffinityTerms, context.Incoming) {
-			// Kubernetes permits the first Pod in a self-affine group only when no
-			// resident Pod matches the complete required term set anywhere.
-			return true, "", ""
-		}
-		return false, fmt.Sprintf(
-			"pod %s has no resident Pod matching its complete required affinity term set",
-			podDisplayName(pod),
-		), ""
-	}
-
-	for _, term := range pod.requiredAffinityTerms {
-		candidateDomain := topologyValueForKey(context.NodesByName[candidateNodeName].Topology, term.TopologyKey)
-		termSatisfied := false
-		for _, resident := range matchingResidents {
-			residentNode, found := context.NodesByName[resident.NodeName]
-			if !found {
-				return false, "", fmt.Sprintf(
-					"matching resident pod %s/%s references node %s outside required affinity evidence",
-					resident.Namespace,
-					resident.Name,
-					resident.NodeName,
-				)
-			}
-			if topologyValueForKey(residentNode.Topology, term.TopologyKey) == candidateDomain {
-				termSatisfied = true
-				break
-			}
-		}
-		if !termSatisfied {
-			return false, fmt.Sprintf(
-				"pod %s has no matching resident Pod in %s=%q for a required affinity term",
-				podDisplayName(pod),
-				term.TopologyKey,
-				candidateDomain,
-			), ""
-		}
-	}
-
-	return true, "", ""
-}
-
-func requiredPodMatchesAllAffinityTerms(
-	terms []nodeOptimizationRequiredPodAffinityTerm,
-	pod nodeOptimizationTopologyPod,
-) bool {
-	if len(terms) == 0 {
-		return false
-	}
-	for _, term := range terms {
-		if !requiredPodAffinityTermMatchesPod(term, pod) {
-			return false
-		}
-	}
-	return true
-}
-
-func requiredPodAntiAffinityAllowsPlacement(
-	pod NodeOptimizationPodInput,
-	candidateNodeName string,
-	placements []NodeOptimizationPlacement,
-	removedNodeName string,
-) (bool, string, string) {
-	if pod.interPodAffinityState == nil {
-		if len(pod.requiredAntiAffinityTerms) > 0 {
-			return false, "", fmt.Sprintf("pod %s has required anti-affinity without compiled scheduling state", podDisplayName(pod))
-		}
-		return true, "", ""
-	}
-	context, contextReason := buildNodeOptimizationInterPodPlacementContext(pod, candidateNodeName, placements, removedNodeName)
-	if contextReason != "" {
-		return false, "", contextReason
-	}
-
-	for _, term := range pod.requiredAntiAffinityTerms {
-		if reason := topologyEvidenceRequirementReason(context.RetainedNodes, term.TopologyRequirement); reason != "" {
-			return false, "", fmt.Sprintf(
-				"required pod anti-affinity for pod %s cannot use %s: %s",
-				podDisplayName(pod),
-				term.TopologyKey,
-				reason,
-			)
-		}
-	}
-	for _, resident := range context.Residents {
-		for _, term := range resident.RequiredAntiAffinityTerms {
-			if !requiredPodAffinityTermMatchesPod(term, context.Incoming) {
-				continue
-			}
-			if reason := topologyEvidenceRequirementReason(context.RetainedNodes, term.TopologyRequirement); reason != "" {
-				return false, "", fmt.Sprintf(
-					"required pod anti-affinity on resident pod %s/%s cannot use %s: %s",
-					resident.Namespace,
-					resident.Name,
-					term.TopologyKey,
-					reason,
-				)
-			}
-		}
-	}
-
-	for _, term := range pod.requiredAntiAffinityTerms {
-		candidateDomain := topologyValueForKey(context.NodesByName[candidateNodeName].Topology, term.TopologyKey)
-		for _, resident := range context.Residents {
-			if !requiredPodAffinityTermMatchesPod(term, resident) {
-				continue
-			}
-			residentNode, found := context.NodesByName[resident.NodeName]
-			if !found {
-				return false, "", fmt.Sprintf(
-					"matching resident pod %s/%s references node %s outside required anti-affinity evidence",
-					resident.Namespace,
-					resident.Name,
-					resident.NodeName,
-				)
-			}
-			if topologyValueForKey(residentNode.Topology, term.TopologyKey) == candidateDomain {
-				return false, fmt.Sprintf(
-					"pod %s required anti-affinity conflicts with resident pod %s/%s in %s=%q",
-					podDisplayName(pod),
-					resident.Namespace,
-					resident.Name,
-					term.TopologyKey,
-					candidateDomain,
-				), ""
-			}
-		}
-	}
-
-	for _, resident := range context.Residents {
-		residentNode, found := context.NodesByName[resident.NodeName]
-		if !found {
-			return false, "", fmt.Sprintf(
-				"resident pod %s/%s references node %s outside required anti-affinity evidence",
-				resident.Namespace,
-				resident.Name,
-				resident.NodeName,
-			)
-		}
-		for _, term := range resident.RequiredAntiAffinityTerms {
-			if !requiredPodAffinityTermMatchesPod(term, context.Incoming) {
-				continue
-			}
-			candidateDomain := topologyValueForKey(context.NodesByName[candidateNodeName].Topology, term.TopologyKey)
-			if topologyValueForKey(residentNode.Topology, term.TopologyKey) == candidateDomain {
-				return false, fmt.Sprintf(
-					"resident pod %s/%s required anti-affinity rejects pod %s in %s=%q",
-					resident.Namespace,
-					resident.Name,
-					podDisplayName(pod),
-					term.TopologyKey,
-					candidateDomain,
-				), ""
-			}
-		}
-	}
-
-	return true, "", ""
 }
 
 func topologySpreadAllowsPlacement(
@@ -857,6 +661,11 @@ func normalizeUniqueNodeNames(names []string, allowEmptySet bool) ([]string, str
 	if len(names) == 0 && !allowEmptySet {
 		return nil, "candidate node identities must not be empty"
 	}
+	if len(names) > 0 && strictlyIncreasingNonEmptyNames(names) {
+		// Already normalized: callers only read the result, so sharing the
+		// caller's slice avoids one copy and sort per Pod per removal attempt.
+		return names, ""
+	}
 	normalized := append([]string(nil), names...)
 	sort.Strings(normalized)
 	for i, name := range normalized {
@@ -871,6 +680,18 @@ func normalizeUniqueNodeNames(names []string, allowEmptySet bool) ([]string, str
 		return []string{}, ""
 	}
 	return normalized, ""
+}
+
+func strictlyIncreasingNonEmptyNames(names []string) bool {
+	if names[0] == "" {
+		return false
+	}
+	for i := 1; i < len(names); i++ {
+		if names[i-1] >= names[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func eligibleNodeCount(pod NodeOptimizationPodInput, candidateCount int) int {
@@ -973,19 +794,64 @@ func podDisplayName(pod NodeOptimizationPodInput) string {
 	return pod.Namespace + "/" + pod.Name
 }
 
+// simulateNMinusOneNodeRemoval tries each pool node as the removed node, in
+// name order, and returns the first removal that fits. When none fits, the
+// pool is blocked only if every candidate's removal is proven infeasible, and
+// the first node's proof is returned. Otherwise the first candidate without a
+// proof is returned, so a candidate-specific proof never stands for the pool.
+// meter bounds the whole pool: when it is exhausted before a fit is found, the
+// pool result is budget-exceeded for the first node, because unevaluated
+// candidates may still fit.
+//
+// Every candidate gets a compact attempt record: its status and first blocker
+// when evaluated, otherwise why it was not run. Only the selected result
+// keeps placements, so retained memory stays linear in the node count.
 func simulateNMinusOneNodeRemoval(
-	key CostPoolKey,
-	currentNodeNames []string,
-	nodeCPUCapacityMilli int64,
-	nodeMemoryCapacityBytes int64,
-	pods []NodeOptimizationPodInput,
-) (string, []string, NodeOptimizationResult) {
-	nodes := append([]string(nil), currentNodeNames...)
+	pool nodeOptimizationPoolSimulation,
+	meter *nodeOptimizationWorkMeter,
+) nodeOptimizationPoolOutcome {
+	pods := pool.pods
+	nodes := append([]string(nil), pool.nodeNames...)
 	sort.Strings(nodes)
+	work := NodeOptimizationSimulationWork{CandidateCount: len(nodes)}
+	attempts := make([]nodeOptimizationCandidateAttempt, len(nodes))
+	for i, name := range nodes {
+		attempts[i].node = name
+	}
+	finish := func(removed string, candidates []string, result NodeOptimizationResult, unevaluated NodeOptimizationNotEvaluatedReason) nodeOptimizationPoolOutcome {
+		work.WorkUnits, work.WorkAllowance = meter.usage()
+		markUnevaluatedCandidates(attempts, unevaluated)
+		return nodeOptimizationPoolOutcome{
+			removedNodeName:    removed,
+			candidateNodeNames: candidates,
+			result:             result,
+			work:               work,
+			attempts:           attempts,
+		}
+	}
+
+	// Attempts run one at a time and no result retains its input Pods, so the
+	// per-attempt Pod copies and their filtered eligible-node lists reuse one
+	// allocation for the whole pool.
+	// Counting names keeps the candidate-set test exact even for a repeated
+	// node name: a name stays a candidate while another occurrence remains.
+	poolNodeCounts := make(map[string]int, len(nodes))
+	for _, name := range nodes {
+		poolNodeCounts[name]++
+	}
+	eligibleNames := 0
+	for _, pod := range pods {
+		eligibleNames += len(pod.EligibleNodeNames)
+	}
+	attemptPods := make([]NodeOptimizationPodInput, len(pods))
+	eligibleArena := make([]string, 0, eligibleNames)
 
 	var firstRemoved string
 	var firstCandidates []string
 	var firstResult NodeOptimizationResult
+	unprovenIndex := -1
+	var unprovenCandidates []string
+	var unprovenResult NodeOptimizationResult
 	for removedIndex, removedNodeName := range nodes {
 		candidateNodeNames := make([]string, 0, len(nodes)-1)
 		for i, name := range nodes {
@@ -993,44 +859,73 @@ func simulateNMinusOneNodeRemoval(
 				candidateNodeNames = append(candidateNodeNames, name)
 			}
 		}
-
-		attemptPods := make([]NodeOptimizationPodInput, len(pods))
-		candidateSet := make(map[string]struct{}, len(candidateNodeNames))
-		for _, name := range candidateNodeNames {
-			candidateSet[name] = struct{}{}
+		if removedIndex == 0 {
+			firstRemoved = removedNodeName
+			firstCandidates = candidateNodeNames
 		}
+		if !meter.charge(removalAttemptWork(len(nodes), pods)) {
+			work.BudgetExceeded = true
+			break
+		}
+
+		eligibleArena = eligibleArena[:0]
 		for i, pod := range pods {
 			attemptPods[i] = pod
 			if pod.EligibleNodeNames == nil {
 				continue
 			}
-			attemptPods[i].EligibleNodeNames = make([]string, 0, len(pod.EligibleNodeNames))
+			start := len(eligibleArena)
 			for _, name := range pod.EligibleNodeNames {
-				if _, ok := candidateSet[name]; ok {
-					attemptPods[i].EligibleNodeNames = append(attemptPods[i].EligibleNodeNames, name)
+				count := poolNodeCounts[name]
+				if name == removedNodeName {
+					count--
+				}
+				if count > 0 {
+					eligibleArena = append(eligibleArena, name)
 				}
 			}
+			// A full slice expression keeps the list non-nil when empty and
+			// stops an append from reaching the next Pod's names.
+			attemptPods[i].EligibleNodeNames = eligibleArena[start:len(eligibleArena):len(eligibleArena)]
 		}
 
-		result := SimulateSameShapeNodeCount(NodeOptimizationInput{
-			PoolKey:                 key,
+		result := simulateSameShapeNodeCount(NodeOptimizationInput{
+			PoolKey:                 pool.key,
 			CurrentNodes:            len(nodes),
 			CandidateNodes:          len(candidateNodeNames),
-			NodeCPUCapacityMilli:    nodeCPUCapacityMilli,
-			NodeMemoryCapacityBytes: nodeMemoryCapacityBytes,
+			NodeCPUCapacityMilli:    pool.cpuMilli,
+			NodeMemoryCapacityBytes: pool.memBytes,
+			NodePodCapacity:         pool.podCapacity,
 			CandidateNodeNames:      candidateNodeNames,
 			removedNodeName:         removedNodeName,
+			fixedLoads:              pool.fixedLoads,
+			unavailableNodes:        pool.unavailableNodes,
 			Pods:                    attemptPods,
-		})
+		}, meter)
+		if result.Status == NodeOptimizationBudgetExceeded {
+			work.BudgetExceeded = true
+			break
+		}
+		work.CandidatesEvaluated++
+		attempts[removedIndex] = newNodeOptimizationCandidateAttempt(removedNodeName, result)
 		if removedIndex == 0 {
-			firstRemoved = removedNodeName
-			firstCandidates = candidateNodeNames
 			firstResult = result
 		}
 		if result.PlacementFound {
-			return removedNodeName, candidateNodeNames, result
+			return finish(removedNodeName, candidateNodeNames, result, NodeOptimizationNotEvaluatedFeasibleFound)
+		}
+		if unprovenIndex < 0 && !nodeOptimizationResultIsProof(result) {
+			unprovenIndex = removedIndex
+			unprovenCandidates = candidateNodeNames
+			unprovenResult = result
 		}
 	}
 
-	return firstRemoved, firstCandidates, firstResult
+	if work.BudgetExceeded {
+		return finish(firstRemoved, firstCandidates, budgetExceededPoolResult(len(nodes), len(pods), work), NodeOptimizationNotEvaluatedBudgetExhausted)
+	}
+	if unprovenIndex >= 0 {
+		return finish(nodes[unprovenIndex], unprovenCandidates, unprovenResult, "")
+	}
+	return finish(firstRemoved, firstCandidates, firstResult, "")
 }

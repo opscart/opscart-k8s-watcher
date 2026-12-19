@@ -274,6 +274,7 @@ type diagnosticsPageData struct {
 	Clusters        []sidebarCluster
 	Cluster         string
 	CompletedAt     string
+	Acquisition     acquisitionDiagnostics
 	Duration        string
 	Interval        string
 	Requests        uint64
@@ -316,6 +317,7 @@ func (srv *server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 		data.CompletedAt = obs.CompletedAt.Format(time.RFC3339)
 		data.Duration = obs.Duration.Round(time.Millisecond).String()
 	}
+	data.Acquisition = acquisitionDiagnosticsOf(state)
 	data.TopOperations = scannerDiagnosticOperations(obs.API)
 
 	srv.investigationMu.RLock()

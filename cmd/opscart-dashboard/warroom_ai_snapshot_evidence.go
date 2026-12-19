@@ -53,6 +53,7 @@ type warRoomAIContainerEvidence struct {
 }
 
 type warRoomAIWarningEventEvidence struct {
+	eventKey        string
 	reason          string
 	count           string
 	observedAtNanos int64
@@ -93,10 +94,17 @@ func buildWarRoomAIPodEvidenceIndex(
 		if namespace == "" {
 			namespace = event.InvolvedObject.Namespace
 		}
+		ref := event.InvolvedObject
+		pod := index.pods[namespace+"/"+ref.Name]
+		if (ref.Namespace != "" && ref.Namespace != namespace) ||
+			(pod.uid != "" && ref.UID != "" && pod.uid != string(ref.UID)) {
+			continue // Same name, different pod incarnation.
+		}
 		observedAt, observedAtKnown := warRoomAIEventObservedAt(event)
 		eventsByPod[namespace+"/"+event.InvolvedObject.Name] = append(
 			eventsByPod[namespace+"/"+event.InvolvedObject.Name],
 			warRoomAIWarningEventEvidence{
+				eventKey:        podEventKey(event, pod.uid),
 				reason:          warRoomAIReason(event.Reason),
 				count:           warRoomAIEventCount(event),
 				observedAtNanos: observedAt.UnixNano(),
@@ -257,6 +265,7 @@ func appendWarRoomAIPodEvidence(set *warRoomAIEvidenceSet, index *warRoomAIPodEv
 		// tracked warning events may change the stable hash.
 		set.appendStable(aianalysis.EvidenceItem{
 			Type: aianalysis.EvidenceEvent, Summary: "Warning Event observation",
+			PodEventKey: event.eventKey,
 			Details: fmt.Sprintf("reason=%s; count=%s; age_seconds=%s", event.reason, event.count, age),
 		}, fmt.Sprintf("reason=%s", event.reason))
 	}

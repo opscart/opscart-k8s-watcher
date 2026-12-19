@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -98,9 +97,9 @@ func TestActiveNodeInvestigationRendersIdentityObservationAndPlacement(t *testin
 	}})
 	body := requestNodeInvestigation(t, srv, "DiskPressure")
 	for _, want := range []string{
-		"Node Investigation", "Entity type", "Node name", "worker-21", "Node pool", "userpool",
+		"Node investigation", "Entity type", "Node name", "worker-21", "Node pool", "userpool",
 		"Condition type", "DiskPressure", "Incident status", "active",
-		"Current Observation", "DiskPressure · True", "KubeletHasDiskPressure",
+		"Current observation", "DiskPressure · True", "KubeletHasDiskPressure",
 		"kubelet reports disk pressure", "Last transition", "Aug 16, 2026",
 		"2 workload groups · 5 pods", "inventory", "StatefulSet", "db", "payments", "Deployment", "api",
 		"Correlated by node placement — not a claim of causation.", "DETECTED",
@@ -109,7 +108,7 @@ func TestActiveNodeInvestigationRendersIdentityObservationAndPlacement(t *testin
 			t.Errorf("active Node Investigation missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{"affected", "impacted", "caused by", "Focus Pod", "Container Logs"} {
+	for _, forbidden := range []string{"affected", "impacted", "caused by", "Focus Pod", "Container logs"} {
 		if strings.Contains(strings.ToLower(body), strings.ToLower(forbidden)) {
 			t.Errorf("active Node Investigation contains forbidden workload/causal text %q", forbidden)
 		}
@@ -133,7 +132,7 @@ func TestResolvedNodeInvestigationUsesRetainedEvidenceAndTimeline(t *testing.T) 
 	}
 	body := requestNodeInvestigation(t, newNodeInvestigationServer(t, "resolved", nil, events), "DiskPressure")
 	for _, want := range []string{
-		"Incident status", "resolved", "Last Retained Observation",
+		"Incident status", "resolved", "Last retained observation",
 		"No active Kubernetes condition is currently reported for this node.",
 		"Last reported reason", "KubeletHasDiskPressure", "Last reported message",
 		"Last retained placement snapshot", "2 workload groups · 5 pods", "DETECTED", "RESOLVED",
@@ -188,17 +187,13 @@ func TestNodeWarRoomLinkTargetsValidInvestigationRoute(t *testing.T) {
 }
 
 func TestIncidentRegistryNodeLinkTargetsNodeInvestigation(t *testing.T) {
-	rec := httptest.NewRecorder()
-	renderIncidents(rec, incidentsPageData{
-		ClusterParam: "prod",
-		Incidents: []store.IncidentSummary{{
-			Fingerprint: "cluster/Node/worker-21/DiskPressure", Resource: "worker-21",
-			IssueType: "DiskPressure", Severity: "low", Status: "active",
-		}},
-		Page: 1, PerPage: 50, TotalPages: 1, Total: 1,
+	registry, db := newIncidentServer(t, "prod")
+	upsertIncidents(t, db, "prod", store.IncidentData{
+		Fingerprint: "cluster/Node/worker-21/DiskPressure", Resource: "worker-21",
+		IssueType: "DiskPressure", Severity: "low", DetailsJSON: `{}`,
 	})
-	body := rec.Body.String()
-	for _, want := range []string{"Node/worker-21", "node=worker-21", "type=DiskPressure", "from=incidents"} {
+	_, body := getIncidents(t, registry, "/incidents?cluster=prod")
+	for _, want := range []string{"worker-21", "node=worker-21", "type=DiskPressure", "from=incidents"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("incident registry Node row missing %q", want)
 		}
@@ -206,16 +201,12 @@ func TestIncidentRegistryNodeLinkTargetsNodeInvestigation(t *testing.T) {
 	if strings.Contains(body, "pod=worker-21") {
 		t.Errorf("incident registry treated Node as a Pod")
 	}
-	marker := "window.location='"
-	start := strings.Index(body, marker)
-	if start < 0 {
-		t.Fatal("incident registry row has no navigation target")
+	links := investigateLinks(body)
+	if len(links) != 1 {
+		t.Fatalf("incident registry Node row has %d navigation targets, want 1", len(links))
 	}
-	start += len(marker)
-	end := strings.Index(body[start:], "'")
-	link := html.UnescapeString(body[start : start+end])
 	srv := newNodeInvestigationServer(t, "active", nil, nil)
-	req := httptest.NewRequest(http.MethodGet, link, nil)
+	req := httptest.NewRequest(http.MethodGet, links[0], nil)
 	page := httptest.NewRecorder()
 	srv.handleInvestigationPage(page, req)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "worker-21") || !strings.Contains(page.Body.String(), "DiskPressure") {

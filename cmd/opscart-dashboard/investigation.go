@@ -113,10 +113,14 @@ type investigationPageData struct {
 	EvidencePreviewAvailable bool
 	EvidencePreviewEndpoint  string
 	DefaultLogSource         string
-	WorkloadLabel            string
-	TrackingLabel            string
-	PodAge                   string
-	DescribeCommand          string
+	// LogsUnavailableReason explains a live workload page without the log
+	// viewer: "disabled" (log preview is off) or "inactive" (the finding is
+	// not in the latest scan). Empty when logs are available.
+	LogsUnavailableReason string
+	WorkloadLabel         string
+	TrackingLabel         string
+	PodAge                string
+	DescribeCommand       string
 
 	// Status
 	Phase         string
@@ -125,6 +129,13 @@ type investigationPageData struct {
 	StateReason   string // CrashLoopBackOff, ImagePullBackOff...
 	NotFound      bool   // Kubernetes answered NotFound: the pod no longer exists
 	FirstDetected string
+	// Observation and ContainerSpec describe the focus container from the live
+	// pod already read for this page; nil when no live pod was read.
+	Observation   *containerObservation
+	ContainerSpec *containerSpecView
+	// FailureEvidence is the most specific failure the read pod and its events
+	// support for the focus container; nil for classifications without one.
+	FailureEvidence *failureEvidence
 
 	// Namespace-scoped findings (unprotected_namespace, idle_namespace) — no pod involved
 	NamespaceScoped              bool
@@ -160,10 +171,13 @@ type investigationPageData struct {
 	BlastNsTotal       int                  // namespace-wide total pod count
 	CustomerImpact     string
 	Timeline           []store.IncidentEvent
+	TimelineChecked    bool // the timeline was looked up; render its section
+	TimelineFailed     bool // the lookup failed: history is unknown, not empty
 	// Sections
 	Hints              []investigationHint  // possible causes
 	Commands           []string             // investigation kubectl commands
 	Events             []investigationEvent // last 10, this pod only
+	EventsUnavailable  bool                 // the event read failed: events are unknown, not empty
 	ConfigMaps         []string
 	Secrets            []string
 	PVCs               []string
@@ -439,7 +453,9 @@ func resolveOwner(clientset kubernetes.Interface, pod *corev1.Pod) (kind, name s
 // podEvents returns the pod's most recent events. A failed read is returned
 // as an error, not as an empty list: "no events" and "events could not be
 // read" are different facts.
-func podEvents(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, n int) ([]investigationEvent, error) {
+// listPodEvents is the page's one event read for the pod. The page lists the
+// newest few (recentPodEvents) and derives failure evidence from all of them.
+func listPodEvents(ctx context.Context, clientset kubernetes.Interface, namespace, podName string) ([]corev1.Event, error) {
 	evList, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: fmt.Sprintf("involvedObject.name=%s,involvedObject.kind=Pod", podName),
 	})
@@ -447,8 +463,11 @@ func podEvents(ctx context.Context, clientset kubernetes.Interface, namespace, p
 		log.Printf("investigation: listing events for %s/%s: %v", namespace, podName, err)
 		return nil, err
 	}
+	return evList.Items, nil
+}
 
-	events := evList.Items
+func recentPodEvents(all []corev1.Event, n int, now time.Time) []investigationEvent {
+	events := append([]corev1.Event(nil), all...)
 	sort.Slice(events, func(i, j int) bool {
 		return events[i].LastTimestamp.After(events[j].LastTimestamp.Time)
 	})
@@ -460,7 +479,7 @@ func podEvents(ctx context.Context, clientset kubernetes.Interface, namespace, p
 	for _, e := range events {
 		age := "unknown"
 		if !e.LastTimestamp.IsZero() {
-			age = humanAge(time.Since(e.LastTimestamp.Time))
+			age = elapsedWords(now.Sub(e.LastTimestamp.Time))
 		}
 		out = append(out, investigationEvent{
 			Type:    e.Type,
@@ -470,7 +489,7 @@ func podEvents(ctx context.Context, clientset kubernetes.Interface, namespace, p
 			Count:   e.Count,
 		})
 	}
-	return out, nil
+	return out
 }
 
 func humanAge(d time.Duration) string {
@@ -904,9 +923,7 @@ func (srv *server) handleNodeInvestigation(w http.ResponseWriter, ctx, nodeName,
 				populateNodeEvidence(&data, retained, true)
 			}
 		}
-		if events, err := srv.db.GetIncidentTimeline(ctx, fp); err == nil {
-			data.Timeline = events
-		}
+		srv.loadTimeline(&data, ctx, fp)
 	}
 	if finding, ok := currentNodeFinding(scan, nodeName, issueType); ok {
 		data.CurrentNodeObservation = true
@@ -981,6 +998,14 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		ScannedAtMs:                time.Now().UnixMilli(),
 	}
 	data.investigationTabs = srv.buildInvestigationTabs(ctx, scan, issueType, namespace, podName, nodeName, from)
+	if nodeName != "" || namespaceScopedTypes[issueType] {
+		// Node and namespace pages show the last scan, not a live read, so
+		// their freshness is the last successful scan.
+		data.ScannedAtMs = 0
+		if last := state.availability(time.Now()).LastScan; !last.IsZero() {
+			data.ScannedAtMs = last.UnixMilli()
+		}
+	}
 	if nodeName != "" {
 		srv.handleNodeInvestigation(w, ctx, nodeName, issueType, scan, data)
 		return
@@ -999,13 +1024,11 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		}
 		data.OperationalSummary = buildOperationalSummary(&data)
 
-		fp := store.WorkloadFingerprintForPod(namespace, podName, issueType)
+		fp := namespaceIncidentFingerprint(namespace, issueType)
 		if rec, err := srv.db.GetIncidentHistory(ctx, fp); err == nil && rec != nil {
 			data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 		}
-		if events, err := srv.db.GetIncidentTimeline(ctx, fp); err == nil {
-			data.Timeline = events
-		}
+		srv.loadTimeline(&data, ctx, fp)
 		renderInvestigation(w, data)
 		return
 	}
@@ -1056,6 +1079,9 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 			fmt.Sprintf("kubectl get pods -n %s", namespace),
 			fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace),
 		}
+		// The pod is gone, but its retained incident history is not.
+		srv.loadTimeline(&data, ctx, store.WorkloadFingerprintForPod(namespace, podName, issueType))
+		data.RecordedSeverity = lastRecordedSeverity(data.Timeline)
 		renderInvestigation(w, data)
 		return
 	}
@@ -1079,8 +1105,13 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	// Status
 	data.Phase = string(pod.Status.Phase)
 	data.AgeDays = int(time.Since(pod.CreationTimestamp.Time).Hours() / 24)
-	data.PodAge = humanAge(time.Since(pod.CreationTimestamp.Time))
-	data.Severity = "critical"
+	data.PodAge = elapsedWords(time.Since(pod.CreationTimestamp.Time))
+	// Severity is the active finding's, by the War Room's rules. Without an
+	// active finding it stays empty here; the incident record may supply the
+	// last recorded severity below, otherwise the page shows it as unknown.
+	if issue, ok := activeInvestigationIssue(scan, namespace, podName, issueType); ok {
+		data.Severity = issue.Severity
+	}
 	for _, cs := range pod.Status.ContainerStatuses {
 		data.Restarts += cs.RestartCount
 		if state := effectiveContainerState(cs); state != "" && data.StateReason == "" && (issueType != store.IssueProbeFailure || cs.Name == probeTarget) {
@@ -1103,7 +1134,18 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	populateInvestigationLogContainers(&data, pod)
 	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 &&
 		isActiveInvestigationTarget(scan, namespace, podName, issueType)
-	data.EvidencePreviewAvailable = data.LogsAvailable && srv.incidentEvidenceEnabled && srv.aiProvider != nil &&
+	switch {
+	case data.LogsAvailable || len(data.LogContainers) == 0:
+	case !srv.logsEnabled:
+		data.LogsUnavailableReason = "disabled"
+	default:
+		data.LogsUnavailableReason = "inactive"
+	}
+	if data.ContainerName != "" {
+		data.Observation = buildInvestigationObservation(pod, data.ContainerName)
+		data.ContainerSpec = buildInvestigationContainerSpec(pod, data.ContainerName)
+	}
+	data.EvidencePreviewAvailable = data.LogsAvailable && srv.permitsLogExcerpts() && srv.aiProvider != nil &&
 		data.AIAvailable && data.IssueSelector != ""
 	data.EvidencePreviewEndpoint = evidencePreviewEndpoint(ctx)
 
@@ -1122,11 +1164,13 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		data.TrackingLabel = "Pod scoped"
 	}
 	data.DescribeCommand = fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace)
-	var eventsErr error
-	data.Events, eventsErr = podEvents(liveCtx, clientset, namespace, podName, 10)
+	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName)
+	data.Events = recentPodEvents(rawEvents, 10, time.Now())
 	if eventsErr != nil {
+		data.EventsUnavailable = true
 		data.PartialUnavailable = append(data.PartialUnavailable, "Kubernetes events ("+liveFailureLabel(eventsErr)+")")
 	}
+	data.FailureEvidence = buildFailureEvidence(issueType, pod, data.ContainerName, rawEvents, eventsErr == nil, time.Now())
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
 	data.Hints = investigationHints(issueType, probeTarget, data.Restarts, pod, namespace)
 
@@ -1166,9 +1210,8 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	if rec, err := srv.db.GetIncidentHistory(ctx, fp); err == nil && rec != nil {
 		data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 	}
-	if events, err := srv.db.GetIncidentTimeline(ctx, fp); err == nil {
-		data.Timeline = events
-	}
+	srv.loadTimeline(&data, ctx, fp)
+	data.RecordedSeverity = lastRecordedSeverity(data.Timeline)
 	// ── END NEW
 
 	// Investigation commands
@@ -1212,6 +1255,8 @@ var getInvestigationTmpl = sync.OnceValue(func() *template.Template {
 				"mul":                   func(a, b int) int { return a * b },
 				"issueTypeLabel":        issueTypeLabel,
 				"unrepresentedCommands": unrepresentedCommands,
+				"rowOf":                 rowOf,
+				"count":                 countLabel,
 				"div": func(a, b int) int {
 					if b == 0 {
 						return 0
@@ -1223,6 +1268,12 @@ var getInvestigationTmpl = sync.OnceValue(func() *template.Template {
 				"templates/base.html",
 				"templates/sidebar.html",
 				"templates/investigation_tabs.html",
+				"templates/investigation_header.html",
+				"templates/investigation_summary.html",
+				"templates/investigation_scope.html",
+				"templates/investigation_logs.html",
+				"templates/investigation_supporting.html",
+				"templates/investigation_timeline.html",
 				"templates/investigation.html"),
 	)
 })
@@ -1383,9 +1434,9 @@ func firstDetectedLabelAt(t, now time.Time) string {
 	case 0:
 		relative = "today"
 	case 1:
-		relative = "1 day"
+		relative = "1 day ago"
 	default:
-		relative = fmt.Sprintf("%d days", days)
+		relative = fmt.Sprintf("%s days ago", formatCount(days))
 	}
 	return t.Format("Jan 2") + " · " + relative
 }

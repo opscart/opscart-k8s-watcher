@@ -15,12 +15,14 @@
 // This package does not coordinate or schedule analyzer runs, does not
 // debounce or coalesce publications, and does not implement any watch,
 // reconnect, or relist logic of its own — all of that remains client-go's
-// job, and analyzer migration remains Phase 4's.
+// job, and analyzer migration remains Phase 4's. It does verify API contact
+// (liveness.go), because informer errors do not report every outage.
 package acquisition
 
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"k8s.io/client-go/informers"
@@ -83,13 +85,29 @@ type Runtime struct {
 	// syncs holds each kind's closure that copies its informer cache into
 	// ClusterState. Populated during construction and read-only afterward.
 	syncs map[clusterstate.ResourceKind]func()
+	// hasSynced holds each kind's informer sync check, for Health.
+	hasSynced map[clusterstate.ResourceKind]cache.InformerSynced
 
-	// healthMu guards degradedKinds — see health.go for the acquisition
-	// health model this supports.
-	healthMu      sync.Mutex
-	degradedKinds map[clusterstate.ResourceKind]Failure
+	// healthMu guards degradedKinds and contactFailure — see health.go for
+	// the acquisition health model and liveness.go for contact evidence.
+	healthMu       sync.Mutex
+	degradedKinds  map[clusterstate.ResourceKind]Failure
+	contactFailure Failure
+	// watchFailing holds kinds whose WATCH calls have failed since their
+	// last success (liveness.go).
+	watchFailing map[clusterstate.ResourceKind]watchFailure
 
-	cancel context.CancelFunc
+	// probe, liveness, lastContact and verifierDone belong to the contact
+	// verifier (liveness.go). lastContact is Unix nanoseconds, zero until
+	// the first evidence.
+	probe        func(context.Context) error
+	liveness     Liveness
+	lastContact  atomic.Int64
+	verifierDone chan struct{}
+	verification verification
+
+	startOnce sync.Once
+	cancel    context.CancelFunc
 }
 
 // NewRuntime creates the acquisition runtime for one cluster and registers
@@ -101,11 +119,17 @@ func NewRuntime(clusterID string, client kubernetes.Interface) *Runtime {
 		clusterID:     clusterID,
 		state:         clusterstate.NewClusterState(clusterID),
 		degradedKinds: make(map[clusterstate.ResourceKind]Failure),
+		watchFailing:  make(map[clusterstate.ResourceKind]watchFailure),
 		syncs:         make(map[clusterstate.ResourceKind]func()),
+		hasSynced:     make(map[clusterstate.ResourceKind]cache.InformerSynced),
+		probe:         versionProbe(client),
+		liveness:      Liveness{}.withDefaults(),
+		verifierDone:  make(chan struct{}),
 	}
 	// Both factories read through the evidence client so a successful WATCH
-	// can mark a degraded kind recovered — see watch_evidence.go.
-	observed := watchEvidenceClient{Interface: client, seen: r.watchEstablished}
+	// can mark a degraded kind recovered, and a persistently failing one
+	// degraded — see watch_evidence.go.
+	observed := watchEvidenceClient{Interface: client, report: r.watchResult}
 	r.factory = informers.NewSharedInformerFactory(observed, defaultResync)
 	r.eventFactory = informers.NewFilteredSharedInformerFactory(observed, defaultResync, "", tweakToPodWarningEvents)
 	r.registerResourceInformers()
@@ -121,23 +145,27 @@ func (r *Runtime) ClusterState() *clusterstate.ClusterState {
 
 // Start begins LIST/WATCH acquisition: it marks the cluster RESYNCING,
 // starts both informer factories (non-blocking — client-go runs them on
-// its own goroutines), and starts a background wait for initial sync that
-// marks the cluster HEALTHY once every required informer has synced.
-// Canceling ctx (or calling Stop) stops both factories; client-go handles
-// their shutdown.
+// its own goroutines), starts a background wait for initial sync that
+// marks the cluster HEALTHY once every required informer has synced, and
+// starts the contact verifier (liveness.go). Canceling ctx (or calling
+// Stop) stops all of them; client-go handles the factories' shutdown.
 //
-// Start does not block. Call WaitForSync if the caller needs to know when
-// (or whether) the initial sync actually completed.
+// Start does not block, and only the first call has any effect, so a
+// runtime never runs two verifiers or two sync waits. Call WaitForSync if
+// the caller needs to know when (or whether) the initial sync completed.
 func (r *Runtime) Start(ctx context.Context) {
-	runCtx, cancel := context.WithCancel(ctx)
-	r.cancel = cancel
+	r.startOnce.Do(func() {
+		runCtx, cancel := context.WithCancel(ctx)
+		r.cancel = cancel
 
-	r.state.SetAcquisitionState(clusterstate.AcquisitionResyncing)
+		r.state.SetAcquisitionState(clusterstate.AcquisitionResyncing)
 
-	r.factory.Start(runCtx.Done())
-	r.eventFactory.Start(runCtx.Done())
+		r.factory.Start(runCtx.Done())
+		r.eventFactory.Start(runCtx.Done())
 
-	go r.WaitForSync(runCtx)
+		go r.WaitForSync(runCtx)
+		go r.runVerifier(runCtx)
+	})
 }
 
 // WaitForSync blocks until every required informer cache has synced or ctx

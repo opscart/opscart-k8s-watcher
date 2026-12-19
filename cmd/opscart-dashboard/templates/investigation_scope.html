@@ -1,0 +1,79 @@
+{{/* Node and namespace investigations: scan-scoped findings with no focus pod,
+     container state or logs. */}}
+{{define "inv-node"}}
+{{if .OperationalSummary}}<section class="oc-panel inv-brief" aria-label="Situation briefing"><p class="inv-eyebrow">Situation briefing</p><p>{{.OperationalSummary}}</p></section>{{end}}
+<div class="inv-grid inv-top">
+  <section class="oc-panel" aria-labelledby="inv-node-identity">
+    <h2 id="inv-node-identity">Operational identity</h2>
+    <div class="inv-rows">
+      {{template "inv-row" (rowOf "Entity type" "Node")}}
+      {{template "inv-row" (rowOf "Node name" .NodeName)}}
+      {{if .NodePool}}{{template "inv-row" (rowOf "Node pool" .NodePool)}}{{end}}
+      {{template "inv-row" (rowOf "Condition type" .IssueType)}}
+      {{template "inv-row" (rowOf "Incident status" .IncidentStatus)}}
+      {{if .FirstDetected}}{{template "inv-row" (rowOf "First detected" .FirstDetected)}}{{end}}
+    </div>
+  </section>
+  <section class="oc-panel" aria-labelledby="inv-node-observe">
+    <h2 id="inv-node-observe">{{if .CurrentNodeObservation}}Current observation{{else}}Last retained observation{{end}}</h2>
+    <div class="inv-rows">
+      {{if .CurrentNodeObservation}}
+      {{template "inv-row" (rowOf "Kubernetes condition" (printf "%s · %s" .IssueType .NodeConditionStatus))}}
+      {{if .NodeReason}}{{template "inv-row" (rowOf "Reason" .NodeReason)}}{{end}}
+      {{if .NodeMessage}}{{template "inv-row" (rowOf "Message" .NodeMessage)}}{{end}}
+      {{if .NodeLastTransition}}{{template "inv-row" (rowOf "Last transition" .NodeLastTransition)}}{{end}}
+      {{else}}
+      <p class="inv-muted">No active Kubernetes condition is currently reported for this node.</p>
+      {{if .RetainedNodeEvidence}}
+      {{template "inv-row" (rowOf "Condition" (printf "%s · %s" .IssueType .NodeConditionStatus))}}
+      {{if .NodeReason}}{{template "inv-row" (rowOf "Last reported reason" .NodeReason)}}{{end}}
+      {{if .NodeMessage}}{{template "inv-row" (rowOf "Last reported message" .NodeMessage)}}{{end}}
+      {{if .NodeLastTransition}}{{template "inv-row" (rowOf "Last retained transition" .NodeLastTransition)}}{{end}}
+      {{end}}
+      {{end}}
+    </div>
+    {{template "inv-command" .DescribeCommand}}
+  </section>
+</div>
+
+<section class="oc-panel inv-section" aria-labelledby="inv-placement">
+  <div class="oc-head"><h2 id="inv-placement">Workload placement</h2>
+    {{if .PlacementNamespaces}}<span class="inv-muted">{{if .CurrentNodeObservation}}Current placement snapshot{{else}}Last retained placement snapshot{{end}} · {{.PlacementWorkloads}} workload group{{if ne .PlacementWorkloads 1}}s{{end}} · {{.PlacementPods}} pod{{if ne .PlacementPods 1}}s{{end}}</span>{{end}}</div>
+  <p class="inv-muted">Correlated by node placement — not a claim of causation.</p>
+  {{range .PlacementNamespaces}}
+  <details class="inv-sub" open>
+    <summary>{{.Name}} — {{.Workloads}} workload{{if ne .Workloads 1}}s{{end}} · {{.Pods}} pod{{if ne .Pods 1}}s{{end}}</summary>
+    <div class="inv-scroll"><table><thead><tr><th scope="col">Kind</th><th scope="col">Name</th><th scope="col">Pods</th></tr></thead><tbody>
+    {{range .Items}}<tr><td>{{.Kind}}</td><td>{{.Name}}</td><td>{{.PodCount}}</td></tr>{{end}}
+    </tbody></table></div>
+  </details>
+  {{else}}
+  <p class="inv-empty">{{if .RetainedNodeEvidence}}No workloads were recorded in the last retained placement snapshot.{{else}}No placement snapshot is available for this observation.{{end}}</p>
+  {{end}}
+</section>
+{{end}}
+
+{{define "inv-namespace"}}
+{{if .OperationalSummary}}<section class="oc-panel inv-brief" aria-label="Situation briefing"><p class="inv-eyebrow">Situation briefing</p><p>{{.OperationalSummary}}</p></section>{{end}}
+<section class="oc-panel inv-section" aria-labelledby="inv-ns-finding">
+  <h2 id="inv-ns-finding">Namespace finding</h2>
+  <div class="inv-rows">
+    {{template "inv-row" (rowOf "Namespace" .Namespace)}}
+    {{template "inv-row" (rowOf "Pods affected" (printf "%d" .NamespacePodCount))}}
+    {{if .NamespaceFinding}}{{template "inv-row" (rowOf "Finding" .NamespaceFinding)}}{{end}}
+  </div>
+  {{if eq .IssueType "unprotected_namespace"}}
+  <h3 class="inv-subhead">Sample default-deny NetworkPolicy</h3>
+  <div class="inv-cmd inv-yaml"><pre id="np-yaml">apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{.Namespace}}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress</pre><button type="button" class="inv-copy" data-copy-target="np-yaml" aria-label="Copy NetworkPolicy YAML">Copy</button></div>
+  {{end}}
+</section>
+{{end}}

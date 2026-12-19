@@ -1,0 +1,83 @@
+.room {padding:1.25rem 1.55rem}
+.room>.oc-head {margin-bottom:1rem}
+.room>.oc-head h1 {margin-right:auto;font-size:2.08rem}
+#room-clock {margin-left:auto;font-size:.94rem}
+#room-clock a {color:inherit;padding:.25rem .5rem;border:1px solid #506885;border-radius:6px;margin-left:.7rem}
+.room .oc-metrics {padding:.85rem 0;margin-bottom:1.15rem}
+.room .oc-metrics>a::after {display:none}
+.room .summary-num {font-size:1.7rem;line-height:1.12;font-weight:800}
+.room .summary-label {color:var(--ink)}
+.room-tabs,.room-pager,.room .toolbar,.room .wr-actions,.room .wr-top {display:flex;align-items:center;gap:.9rem;flex-wrap:wrap}
+.room-tabs {gap:0}
+.room-tabs a,.room :is(button,input,select),.room-pager a,.room .wr-actions a {
+ background:#0e1c2e;padding:.58rem .95rem;border:1px solid var(--edge);border-radius:7px;color:var(--ink);font:inherit;cursor:pointer
+}
+.room-tabs a {border-radius:0}
+.room-tabs a:first-child {border-radius:7px 0 0 7px}
+.room-tabs a:last-child {border-radius:0 7px 7px 0}
+.room-tabs b {margin-left:.5rem}
+.room-tabs [aria-current],.room .wr-actions .investigate-btn,.room .toolbar button {
+ background:linear-gradient(120deg,#364abf,#424ccf);font-weight:700;border-color:#808bff
+}
+.room .toolbar {margin:.95rem 0}
+.room .toolbar input {flex:2 1 300px;min-width:0;cursor:text}
+.room .toolbar input::placeholder {color:var(--quiet)}
+.room .toolbar select {flex:1 1 160px;min-width:0;max-width:100%}
+.room-split {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:1rem;align-items:start}
+.room-list {padding:.8rem;min-width:0}
+.room-list .oc-head {margin:0 .4rem .8rem}
+.room-list .oc-head small {color:var(--link)}
+.room .room-row {display:grid;grid-template-columns:9% 39% 33% 19%;align-items:center;color:var(--ink);font-weight:500;border-bottom:1px solid var(--rule);padding:.32rem .7rem;min-height:3.1rem;font-size:.97rem}
+.room-row>span {padding-right:.45rem;min-width:0}
+.room-row>span:nth-child(2) {padding-left:1.6rem;position:relative}
+.room-row>span:last-child {text-align:right}
+.room-row small {display:block;font-size:.84rem}
+.room a.room-row>span:nth-child(2)::before {content:"";position:absolute;left:0;top:calc(50% - .41rem);width:.82rem;height:.82rem;border-radius:50%;background:var(--tone,var(--quiet))}
+.room .critical,.room .badge.c {--tone:var(--red)}
+.room .high,.room .badge.w {--tone:var(--yellow)}
+.room .room-label {font-size:.8rem;text-transform:uppercase;background:#101f32;min-height:2.3rem;border-top:1px solid var(--rule)}
+.room a.room-row:is(:hover,:focus-visible) {background:#13273f;text-decoration:none}
+.room a.room-row[aria-current] {background:#182f4b;box-shadow:inset 5px 0 var(--tone,var(--quiet));border-radius:7px}
+.room-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.room-pager {justify-content:flex-end;padding:.85rem .35rem 0}
+.room-pager span {margin-right:auto}
+.room-pager a {padding:.15rem .7rem;font-size:1.3rem}
+.room-details {position:sticky;top:.75rem;min-width:0}
+.room-details section {scroll-margin-top:1rem}
+.room-details section+section:not([hidden]) {margin-top:1rem}
+.room-details section:not([hidden])~section:not([hidden]) {margin-top:1rem}
+.room .wr-card {border:1px solid var(--edge);padding:1.05rem 1.4rem;background:linear-gradient(120deg,#152942,#0d1b2e);border-radius:11px}
+.room .rank-badge {font-size:1.3rem;font-weight:750;padding-right:.8rem;border-right:1px solid var(--edge)}
+.room .badge {font-size:.92rem;color:var(--tone);border:1px solid;border-radius:20px;padding:.08rem .72rem;text-transform:lowercase;font-weight:650}
+.room .badge::first-letter {text-transform:uppercase}
+.room .wr-name {font-size:1.72rem;font-weight:800;letter-spacing:-.035em;margin:.25rem 0 .55rem}
+.room :is(.wr-ns,.wr-focus,.wr-evidence>div,.wr-reason) {border-bottom:1px solid var(--rule);padding:.26rem 0;font-size:.93rem}
+.room .wr-focus {color:var(--quiet)}
+.room .wr-evidence>div {display:grid;grid-template-columns:38% 1fr}
+.room .wr-why {margin:.75rem 0}
+.room .wr-why p {font-size:.92rem}
+.room .wr-actions {margin:.85rem 0}
+.room .wr-actions a {flex:1 1 145px;text-align:center;font-weight:700}
+.room .wr-actions .ai-chip {color:#e0c8ff;border:2px solid #bc98ff;background:transparent}
+.room .wr-cmd {display:grid;grid-template-columns:1fr auto;align-items:center;gap:.5rem;margin-bottom:.8rem}
+.room .copy-btn {padding:.25rem .7rem;font-size:.89rem}
+.room .wr-cmd code {grid-column:1/-1;white-space:pre-wrap;user-select:all;background:#081424;border:1px solid var(--edge);padding:.65rem .85rem;border-radius:7px;font-size:.94rem}
+.room-info {margin:1rem 0;color:var(--quiet);font-size:.9rem}
+.room-info summary {color:var(--link)}
+.room-info summary::before {content:"▸ "}.room-info[open] summary::before {content:"▾ "}
+@media(max-width:1300px){
+ .room {padding:1rem}.room-split {grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)}
+ .room .wr-card {padding:.85rem}.room .room-row {font-size:.86rem;padding:.35rem}
+ .room .room-label {font-size:.7rem}
+}
+@media(max-width:1080px){
+ .room-split {grid-template-columns:minmax(0,1fr)}
+ .room-details {position:static}
+}
+@media(max-width:640px){
+ .room {padding:.6rem}.room-tabs a {padding:.45rem;font-size:.83rem}
+ .room .room-row {grid-template-columns:10% 45% 45%;font-size:.82rem}
+ .room-row>span:last-child {display:none}
+ .room-row>span:nth-child(2) {padding-left:1rem}
+}
+.room .wr-kind {color:var(--quiet);padding-bottom:.65rem;border-bottom:1px solid var(--rule)}

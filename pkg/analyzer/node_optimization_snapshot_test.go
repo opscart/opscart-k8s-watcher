@@ -60,7 +60,7 @@ func TestNodeOptimizationConsumesClusterSnapshot(t *testing.T) {
 	claims := derefAll(resources.PersistentVolumeClaims)
 	volumes := derefAll(resources.PersistentVolumes)
 
-	schedulingEvidence := BuildNodeOptimizationSchedulingEvidence(nodeInfos, nodes)
+	schedulingEvidence := optimizationSchedulingEvidence(nodeInfos, nodes)
 	if schedulingEvidence.EvidenceIncomplete {
 		t.Fatalf("scheduling evidence incomplete from snapshot-sourced Nodes: %+v", schedulingEvidence)
 	}

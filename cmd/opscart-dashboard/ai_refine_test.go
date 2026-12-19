@@ -60,6 +60,20 @@ func refineForm(selector, previewID string) url.Values {
 	return url.Values{"issue": {selector}, "preview_id": {previewID}}
 }
 
+func TestSignalPreviewCannotReplayAfterTightening(t *testing.T) {
+	scan, db, pod := aiLogSignalsCrashFixture("prod", 4, true, false, 0)
+	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
+	srv, reader, _ := newAILogSignalsTestServer("prod", scan, db, provider, pod)
+	selector := collectWarRoomAISelections(scan, "prod", db)[0].Selector
+	previewID := requestPreview(t, srv, "prod", selector)
+	reads := reader.callCount()
+	srv.logTransmission = aianalysis.LogTransmissionOff
+	response := aiFormPost(t, srv.handleAIRefine, "/api/investigation/ai/refine?cluster=prod", refineForm(selector, previewID), "http://example.com")
+	if response.Code != http.StatusForbidden || reader.callCount() != reads || provider.callCount() != 0 {
+		t.Fatalf("replay status=%d reads=%d calls=%d", response.Code, reader.callCount(), provider.callCount())
+	}
+}
+
 func TestHandleAIRefineMakesZeroKubernetesCallsAndOneProviderCall(t *testing.T) {
 	scan, db, pod := aiLogSignalsCrashFixture("prod", 4, true, false, 0)
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}

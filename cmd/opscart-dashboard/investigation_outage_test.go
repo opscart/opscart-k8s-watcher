@@ -115,7 +115,7 @@ func TestInvestigationDuringOutageShowsRetainedHistory(t *testing.T) {
 		"Connection failed",
 		"Retained incident record",
 		"First detected", "Last observed", "Restarts recorded", ">9<", // recorded restart information
-		"Incident Timeline",
+		"Incident timeline",
 		"Last successful scan:",
 		"Cluster status: Stale", // acquisition health, shown only when not Reporting
 		`cluster=other`,         // cluster switching stays available
@@ -142,7 +142,7 @@ func TestInvestigationDuringOutageWithoutRetainedHistory(t *testing.T) {
 			t.Errorf("page missing %q", want)
 		}
 	}
-	if strings.Contains(body, "Incident Timeline") || strings.Contains(body, "Restarts recorded") {
+	if strings.Contains(body, "Incident timeline") || strings.Contains(body, "Restarts recorded") {
 		t.Error("page invents history that was never recorded")
 	}
 }
@@ -222,7 +222,7 @@ func TestInvestigationLiveDetailsReturnOnRecovery(t *testing.T) {
 	f.srv.getState("prod").observation.CompletedAt = time.Now()
 	body := f.investigate(t, "prod").Body.String()
 
-	if strings.Contains(body, retainedMarker) || !strings.Contains(body, "Workload Investigation") ||
+	if strings.Contains(body, retainedMarker) || !strings.Contains(body, "Workload investigation") ||
 		!strings.Contains(body, "CrashLoopBackOff") || !strings.Contains(body, "Pod Details") && !strings.Contains(body, "Running") {
 		t.Fatalf("live investigation did not return after recovery: %.400s", body)
 	}
@@ -239,7 +239,7 @@ func TestRetainedInvestigationNeverLeaksAnotherClustersHistory(t *testing.T) {
 
 	body := f.investigate(t, "other").Body.String()
 
-	if !strings.Contains(body, "No retained history for this incident") || strings.Contains(body, "Restarts recorded") || strings.Contains(body, "Incident Timeline") {
+	if !strings.Contains(body, "No retained history for this incident") || strings.Contains(body, "Restarts recorded") || strings.Contains(body, "Incident timeline") {
 		t.Fatalf("cluster \"other\" shows history recorded for \"prod\": %.400s", body)
 	}
 }

@@ -59,7 +59,7 @@ func TestDashboardPersistsOneCompleteWorkloadAndNodeBatch(t *testing.T) {
 	nodes := []models.NodeConditionFinding{{NodeName: "worker-21", ConditionType: "DiskPressure", ConditionStatus: "True"}}
 	complete := completeIncidentBatch(workloads, nodes)
 	spy := &incidentPersistenceSpy{}
-	if _, err := persistCompleteIncidentBatch(spy, "cluster-a", "scan-1", complete); err != nil {
+	if _, err := persistCompleteIncidentBatch(spy, "cluster-a", "scan-1", complete, alwaysTrusted); err != nil {
 		t.Fatal(err)
 	}
 	if spy.upsertCalls != 1 || spy.resolveCalls != 1 {
@@ -102,14 +102,14 @@ func TestCompleteScanBatchCategoriesDoNotAgeEachOther(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = db.Close() })
-			if _, err := persistCompleteIncidentBatch(db, "cluster-a", "scan-initial", []store.IncidentData{workload, node}); err != nil {
+			if _, err := persistCompleteIncidentBatch(db, "cluster-a", "scan-initial", []store.IncidentData{workload, node}, alwaysTrusted); err != nil {
 				t.Fatal(err)
 			}
 			// Long enough for resolution regardless of pkg/store's exact
 			// resolveAfter value; this test only cares that one category's
 			// absence duration never affects the other's.
 			backdateAbsentSince(t, dbPath, "cluster-a", tc.resolvedFP, 5*time.Minute)
-			if _, err := persistCompleteIncidentBatch(db, "cluster-a", "scan-resolve", tc.present); err != nil {
+			if _, err := persistCompleteIncidentBatch(db, "cluster-a", "scan-resolve", tc.present, alwaysTrusted); err != nil {
 				t.Fatal(err)
 			}
 			resolved, _ := db.GetIncidentHistory("cluster-a", tc.resolvedFP)

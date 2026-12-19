@@ -3,8 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Node Optimization — {{.ClusterName}}</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<title>Capacity Simulation — {{.ClusterName}}</title>
 {{template "base" .}}
 <style>
 .no-readonly{display:inline-flex;align-items:center;gap:0.4rem;font-size:0.72rem;color:var(--text-muted);border:1px solid var(--border);border-radius:999px;padding:0.3rem 0.75rem;margin-top:0.4rem}
@@ -49,13 +48,6 @@
 .no-headroom-val{font-size:1.3rem;font-weight:800}
 .no-headroom-lbl{font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-top:0.15rem}
 .no-headroom-sub{font-size:0.72rem;color:var(--text-muted);margin-top:0.35rem}
-.no-savings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0.85rem;margin-bottom:1.25rem}
-.no-savings-card{background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.3);border-radius:var(--radius-sm);padding:0.9rem 1rem}
-.no-savings-val{font-size:1.3rem;font-weight:800;color:var(--success)}
-.no-savings-val.no-savings-secondary{font-size:1.05rem}
-.no-savings-lbl{font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-top:0.15rem}
-.no-savings-note{font-size:0.76rem;color:var(--text-muted);grid-column:1/-1;align-self:center}
-.no-savings-unavailable{background:rgba(148,163,184,0.06);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0.9rem 1rem;font-size:0.78rem;color:var(--text-muted)}
 .no-section{margin-bottom:1.1rem}
 .no-section-title{font-size:0.78rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-secondary);margin-bottom:0.6rem}
 .no-section-note{font-size:0.74rem;color:var(--text-muted);margin:-0.3rem 0 0.6rem}
@@ -96,7 +88,7 @@ details.no-evidence[open] summary{margin-bottom:0.75rem}
 <main class="main">
   <div class="page-hdr">
     <div>
-      <h1>Node Optimization</h1>
+      <h1>Capacity Simulation</h1>
       <p>Read-only consolidation simulation</p>
       <p style="max-width:640px;margin-top:0.5rem">OpsCart evaluates whether current workloads can be placed on fewer nodes under the supported Kubernetes scheduling model.</p>
       <div class="no-readonly"><span class="no-readonly-dot"></span> Read-only · no cluster changes are made</div>
@@ -120,7 +112,7 @@ details.no-evidence[open] summary{margin-bottom:0.75rem}
   {{if .MultiplePools}}
   <div class="no-summary-table">
     <table>
-      <thead><tr><th>Pool</th><th>Status</th><th style="text-align:center">Current</th><th style="text-align:center">Candidate</th><th>Savings</th><th>Headroom / posture</th></tr></thead>
+      <thead><tr><th>Pool</th><th>Status</th><th style="text-align:center">Current</th><th style="text-align:center">Candidate</th><th>Headroom / posture</th></tr></thead>
       <tbody>
         {{range .Pools}}
         <tr>
@@ -128,7 +120,6 @@ details.no-evidence[open] summary{margin-bottom:0.75rem}
           <td><span class="no-status-badge no-status-{{.StatusClass}}">{{.StatusLabel}}</span></td>
           <td style="text-align:center">{{if .HasCandidate}}{{.CurrentNodeCount}}{{else}}—{{end}}</td>
           <td style="text-align:center">{{if .HasCandidate}}{{.CandidateNodeCount}}{{else}}—{{end}}</td>
-          <td>{{.SavingsSummaryText}}</td>
           <td>{{.PostureSummaryText}}</td>
         </tr>
         {{end}}
@@ -152,36 +143,6 @@ details.no-evidence[open] summary{margin-bottom:0.75rem}
         <div><div class="no-metric-val">{{.CandidateNodeCount}}</div><div class="no-metric-lbl">Candidate nodes</div></div>
       </div>
       <div class="no-metric-single"><div class="no-metric-val">{{.CandidateRemovedNode}}</div><div class="no-metric-lbl">Candidate removal</div></div>
-    </div>
-
-    <div class="no-section">
-      <div class="no-section-title">Estimated savings</div>
-      {{if .SavingsAvailable}}
-      <div class="no-savings-grid">
-        <div class="no-savings-card">
-          <div class="no-savings-val">{{.EstimatedMonthlySavings}}</div>
-          <div class="no-savings-lbl">Estimated savings</div>
-        </div>
-        {{if .HasMonthlyCostTotals}}
-        <div class="no-savings-card">
-          <div class="no-savings-val no-savings-secondary">{{.CurrentMonthlyCostText}}</div>
-          <div class="no-savings-lbl">Current pool cost</div>
-        </div>
-        <div class="no-savings-card">
-          <div class="no-savings-val no-savings-secondary">{{.CandidateMonthlyCostText}}</div>
-          <div class="no-savings-lbl">Candidate pool cost</div>
-        </div>
-        <div class="no-savings-card">
-          <div class="no-savings-val no-savings-secondary">{{.PricingCoverageText}}</div>
-          <div class="no-savings-lbl">Pricing coverage</div>
-        </div>
-        {{else}}
-        <div class="no-savings-note">Only the exact price of the removed node is known; current and candidate pool totals are unavailable.</div>
-        {{end}}
-      </div>
-      {{else}}
-      <div class="no-savings-unavailable">Pricing unavailable{{if .PricingUnavailableReason}}: {{.PricingUnavailableReason}}{{end}}</div>
-      {{end}}
     </div>
 
     {{if .HasHeadroom}}

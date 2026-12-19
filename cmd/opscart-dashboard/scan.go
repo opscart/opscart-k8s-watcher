@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -129,6 +130,12 @@ type clusterScan struct {
 	// from this same snapshot's Pods.
 	nodePodCounts map[string]int
 
+	// nodePods is the compact per-node pod projection (buildNodePods,
+	// nodes_projection.go) from the same snapshot and with the same
+	// membership rule as nodePodCounts. It is nil for a scan built without
+	// it, which the Nodes page reports as unavailable rather than empty.
+	nodePods map[string][]nodePod
+
 	// namespacePodCounts maps Namespace name -> Pod count for this pass,
 	// computed once in buildClusterScan from this same snapshot's Pods.
 	namespacePodCounts map[string]int
@@ -137,6 +144,12 @@ type clusterScan struct {
 	// derived once from this pass's ClusterSnapshot. It intentionally retains
 	// no Kubernetes objects and is used only for manual War Room AI requests.
 	aiPodEvidence *warRoomAIPodEvidenceIndex
+
+	// readiness is the bounded, UID-joined readiness projection the
+	// investigation planner reads (investigation_readiness_projection.go).
+	// It is built from this same pass's snapshot and holds no Kubernetes
+	// objects or messages.
+	readiness *readinessProjection
 
 	// nodeOptimization is the read-only consolidation-simulation
 	// recommendation contract (see pkg/analyzer/node_optimization_recommendation.go),
@@ -159,7 +172,6 @@ type dashboardState struct {
 	ctx           string
 	mu            sync.RWMutex
 	scan          *clusterScan
-	htmlPage      string
 	scanning      atomic.Bool
 	db            store.Store
 	retentionDays int
@@ -287,9 +299,19 @@ func completeIncidentBatch(workloads []store.IncidentData, nodeFindings []models
 	return append(complete, scanner.NodeConditionIncidents(nodeFindings)...)
 }
 
-func persistCompleteIncidentBatch(db store.Store, cluster, scanID string, incidents []store.IncidentData) (int, error) {
+// errEvidenceInvalidated stops a persistence pass whose evidence acquisition
+// invalidated while it was writing.
+var errEvidenceInvalidated = errors.New("acquisition evidence invalidated during persistence")
+
+// persistCompleteIncidentBatch upserts one complete batch, then resolves
+// every open incident the batch omits. Resolution reads absence as evidence,
+// so it runs only if trusted still holds after the upsert.
+func persistCompleteIncidentBatch(db store.Store, cluster, scanID string, incidents []store.IncidentData, trusted func() bool) (int, error) {
 	if err := db.UpsertIncidents(cluster, scanID, incidents); err != nil {
 		return 0, err
+	}
+	if !trusted() {
+		return 0, errEvidenceInvalidated
 	}
 	return db.ResolveMissing(cluster, scanID)
 }

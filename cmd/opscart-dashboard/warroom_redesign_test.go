@@ -212,7 +212,7 @@ func TestWarRoomFilteringOccursBeforeLimit(t *testing.T) {
 }
 
 func TestWarRoomLimitsAndInvalidDefault(t *testing.T) {
-	for raw, want := range map[string]int{"12": 12, "25": 25, "50": 50, "": 12, "999": 12, "bad": 12} {
+	for raw, want := range map[string]int{"12": 12, "25": 25, "50": 50, "": 9, "9": 9, "999": 9, "bad": 9} {
 		if got := parseWarRoomLimit(raw); got != want {
 			t.Errorf("parseWarRoomLimit(%q) = %d, want %d", raw, got, want)
 		}
@@ -244,7 +244,7 @@ func TestWarRoomBriefingDeduplicatesWorkloadsAndOmitsUnavailable(t *testing.T) {
 		{Severity: "critical", Type: "privileged_container", Namespace: "apps", WorkloadKind: "Deployment", WorkloadName: "api"},
 		{Severity: "high", Type: "unprotected_namespace", Namespace: "apps", WorkloadKind: "Namespace", WorkloadName: "apps"},
 	}
-	stats := warRoomStatsFor(issues)
+	stats := warRoomStatsFor(issues, "")
 	if stats.affectedWorkloads != 1 || stats.namespaceFindings != 1 {
 		t.Fatalf("unexpected deduplicated stats: %+v", stats)
 	}
@@ -258,10 +258,7 @@ func TestWarRoomBackToOverviewAndResponsiveLayout(t *testing.T) {
 	body := renderWarRoomPage(&clusterScan{}, "real/context", []string{"real/context"})
 	for _, want := range []string{
 		"Back to Overview", `href="/?cluster=real%2Fcontext"`,
-		"@media(min-width:1500px){.wr-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}",
-		"@media(max-width:1099px)", "grid-template-columns:repeat(2,minmax(0,1fr))",
-		"@media(max-width:719px)", ".wr-grid{grid-template-columns:1fr}",
-		".wr-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))",
+		"Priority queue", "room-split", "/static/warroom.css", "/static/warroom.js", "Operational briefing", "No findings in this queue.",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
@@ -290,7 +287,7 @@ func TestWarRoomDenseEqualCardsAndResetVisibility(t *testing.T) {
 		`class="wr-card c wr-type-crash-loop"`,
 		`class="wr-evidence"`, "Classification", "Active For", "Restarts",
 		`<footer class="wr-actions">`, `title="Focus Pod: api-7cddf79d98-jxmtx"`,
-		`min-height:190px`,
+		`aria-controls="finding-1"`, `id="finding-2"`, `class="room-details"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dense card rendering missing %q", want)

@@ -1,0 +1,26 @@
+{{/* Retained incident timeline. The #incident-timeline anchor is a link
+     contract with the Incidents page: investigation.js opens this panel and
+     scrolls to it when the URL carries that fragment. It is open by default
+     except on live workload pages, where logs and evidence come first. */}}
+{{define "inv-timeline"}}
+{{if .Timeline}}
+<details class="oc-panel inv-fold inv-timeline" id="incident-timeline"{{if not .LiveWorkload}} open{{end}}>
+  <summary><h2>Incident timeline</h2><span class="inv-muted">{{len .Timeline}} retained event{{if ne (len .Timeline) 1}}s{{end}}</span></summary>
+  <ol class="inv-tl">
+    {{range .Timeline}}
+    <li data-event="{{.EventType}}">
+      <time datetime="{{.OccurredAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.OccurredAt.Format "Jan 2 15:04"}}</time>
+      <span class="inv-tl-kind">{{.EventType}}</span>
+      <span class="inv-tl-msg{{if eq .EventType "UPDATED"}} inv-muted{{end}}">{{if $.NodeScoped}}{{if .Message}}{{.Message}}{{end}}{{else}}{{.Message}}{{end}}{{if and .RestartCount (eq .EventReason "RestartMilestone")}} <span class="inv-muted">({{.RestartCount}} at time of event)</span>{{end}}</span>
+    </li>
+    {{end}}
+  </ol>
+</details>
+{{else if and .TimelineChecked (not .LiveUnavailable)}}
+{{/* Live-unavailable pages state missing history in their record panel. */}}
+<details class="oc-panel inv-fold inv-timeline" id="incident-timeline" open>
+  <summary><h2>Incident timeline</h2></summary>
+  <p class="inv-empty" data-state="{{if .TimelineFailed}}unavailable{{else}}empty{{end}}">{{if .TimelineFailed}}The retained incident timeline could not be read; its history is unknown.{{else}}No retained incident timeline for this finding in this cluster.{{end}}</p>
+</details>
+{{end}}
+{{end}}

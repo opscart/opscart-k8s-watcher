@@ -1,59 +1,67 @@
 package main
 
 import (
-	"net/http/httptest"
+	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
 func TestIncidentSummaryCountsMixedSeverities(t *testing.T) {
-	rec := httptest.NewRecorder()
-	renderIncidents(rec, incidentsPageData{
-		ClusterName: "prod", ClusterParam: "prod", Filter: store.IncidentFilter{SortBy: "priority"},
-		ActiveCritical: 17, ActiveHigh: 1, ActiveMedium: 2, ResolvedCount: 2,
-		Incidents: []store.IncidentSummary{{
-			Fingerprint: "apps/Deployment/api/crash_loop", Namespace: "apps", Resource: "api-pod",
-			IssueType: "crash_loop", Severity: "critical", Status: "active", FirstSeen: time.Now(), LastSeen: time.Now(),
-		}},
-		Total: 1, Page: 1, PerPage: 50, TotalPages: 1,
-	})
-	body := rec.Body.String()
-	for _, want := range []string{"17</b> open critical", "1</b> open high", "2</b> open medium", "2</b> resolved"} {
+	srv, fx := newIncidentFixture(t, "prod")
+	var open []store.IncidentData
+	for i, sev := range []string{"critical", "critical", "high", "medium", "medium"} {
+		open = append(open, podIncident("apps", fmt.Sprintf("svc%d-0", i), store.IssueCrashLoop, sev))
+	}
+	gone := podIncident("apps", "old-0", store.IssueCrashLoop, "critical")
+	upsertIncidents(t, fx.db, "prod", append(open, gone)...)
+	reopenIncident(t, fx, "prod", gone, open...)
+	resolved := podIncident("apps", "done-0", store.IssueOOMKilled, "high")
+	upsertScan(t, fx.db, "prod", "done", resolved)
+	upsertScan(t, fx.db, "prod", "after", append(open, gone)...)
+	resolveMissing(t, fx.db, "prod", "after")
+	raw, err := sql.Open("sqlite", fx.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(`UPDATE incidents SET absent_since = absent_since - 3600 WHERE resource = 'done-0'`); err != nil {
+		t.Fatal(err)
+	}
+	resolveMissing(t, fx.db, "prod", "after")
+
+	_, body := getIncidents(t, srv, "/incidents?cluster=prod&severity=medium")
+	for _, want := range []string{
+		"<strong>6</strong>Open incidents", `<strong class="bad">3</strong>Critical open`,
+		`<strong class="warn">1</strong>High open`, "<strong>1</strong>Resolved",
+		"<b>2</b> matching incident records",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("summary missing %q", want)
 		}
 	}
-	if !strings.Contains(body, "active first, then severity, newest first") {
-		t.Fatal("default ordering footer is inaccurate")
-	}
 }
 
 func TestIncidentTrendApplicabilityRendering(t *testing.T) {
-	rec := httptest.NewRecorder()
-	now := time.Now()
-	renderIncidents(rec, incidentsPageData{
-		ClusterName: "prod", ClusterParam: "prod", Filter: store.IncidentFilter{SortBy: "priority"},
-		Incidents: []store.IncidentSummary{
-			{Fingerprint: "apps/Deployment/api/crash_loop", Namespace: "apps", Resource: "api-pod", IssueType: "crash_loop", Severity: "critical", Status: "active", Trend: "stable", FirstSeen: now, LastSeen: now},
-			{Fingerprint: "monitoring/Namespace/monitoring/unprotected_namespace", Namespace: "monitoring", Resource: "namespace", IssueType: "unprotected_namespace", Severity: "high", Status: "active", Trend: "stable", FirstSeen: now, LastSeen: now},
-		},
-		Total: 2, Page: 1, PerPage: 50, TotalPages: 1,
-	})
-	body := rec.Body.String()
+	srv, db := newIncidentServer(t, "prod")
+	upsertIncidents(t, db, "prod",
+		podIncident("apps", "api-0", store.IssueCrashLoop, "critical"),
+		podIncident("monitoring", "namespace", store.IssueUnprotectedNamespace, "high"),
+	)
+	_, body := getIncidents(t, srv, "/incidents?cluster=prod&view=incident")
 	if strings.Count(body, "→ stable") != 1 {
-		t.Fatalf("stable restart trend rendered for a non-applicable finding")
+		t.Fatalf("stable restart trend must render once, for the restart-backed finding only")
 	}
-	if !strings.Contains(body, "Restart trend does not apply to this finding.") {
+	if !strings.Contains(body, "No restart trend for this record.") {
 		t.Fatal("non-applicable trend lacks accessible explanation")
 	}
 }
 
 func TestWarRoomCanonicalFilterQuery(t *testing.T) {
 	got, changed := canonicalWarRoomQuery(map[string][]string{
-		"cluster": {"real-context"}, "q": {""}, "severity": {""}, "type": {""}, "limit": {"12"},
+		"cluster": {"real-context"}, "q": {""}, "severity": {""}, "type": {""}, "limit": {"9"},
 	})
 	if !changed || got.Encode() != "cluster=real-context" {
 		t.Fatalf("canonical query = %q, changed=%v", got.Encode(), changed)

@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
-	"github.com/opscart/opscart-k8s-watcher/pkg/billing"
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
@@ -104,6 +104,7 @@ func (srv *server) startAcquisition(ctx context.Context, clusterCtx string) erro
 	}
 
 	rt := acquisition.NewRuntime(clusterCtx, client)
+	rt.SetLiveness(srv.liveness)
 	rt.Start(ctx)
 	// docs/08 Phase 5: clockInterval (dashboardScanInterval) makes this
 	// Coordinator also fire runAnalysisPass on a wall-clock cadence, not
@@ -200,15 +201,44 @@ func runAnalysisPass(state *dashboardState, snapshot *clusterstate.ClusterSnapsh
 
 	start := time.Now()
 	scan := buildClusterScan(state, snapshot)
+	// Acquisition can turn untrustworthy while the pass runs, for example
+	// when API contact is lost, and can even recover again before the pass
+	// ends. A result whose snapshot no longer belongs to the current trust
+	// epoch is dropped, so it can neither advance the last trustworthy scan
+	// time nor resolve incidents. Each step re-checks right before it acts.
+	trusted := func() bool { return state.stillTrusted(snapshot) }
+	if !trusted() {
+		return
+	}
 	publishScan(state, scan, clusterList)
-	persistAnalysis(state, scan, start)
+	// persistAnalysis makes the final trust decision; nothing may re-check
+	// after it, or a recorded success could lack its completion time.
+	if !persistAnalysis(state, scan, start, trusted) {
+		return
+	}
 
 	state.mu.Lock()
 	state.observation = scanObservation{CompletedAt: time.Now(), Duration: time.Since(start)}
 	state.mu.Unlock()
 }
 
-// publishScan renders and atomically swaps state.scan/state.htmlPage —
+// stillTrusted reports whether snapshot's evidence is still trustworthy:
+// the cluster's latest acquisition state is trustworthy and has not changed
+// since snapshot was published. Any transition since then, even an outage
+// that has already recovered, starts a new trust epoch that snapshot does not
+// belong to. A state with no runtime has no live acquisition to contradict
+// the snapshot its caller already checked.
+func (s *dashboardState) stillTrusted(snapshot *clusterstate.ClusterSnapshot) bool {
+	rt := s.acquisitionRuntime()
+	if rt == nil {
+		return true
+	}
+	latest := rt.ClusterState().Latest()
+	return latest != nil && latest.Trustworthy() &&
+		latest.AcquisitionSince().Equal(snapshot.AcquisitionSince())
+}
+
+// publishScan atomically swaps state.scan —
 // docs/08 Phase 5's single publication point, replacing the seven
 // per-analyzer publishX copy-and-swaps (and their preserveNewerCoordinatorX
 // counterparts) Phase 4C/4D/4E built up while two independent analysis
@@ -228,19 +258,12 @@ func runAnalysisPass(state *dashboardState, snapshot *clusterstate.ClusterSnapsh
 // exactly as safe as "greater generation always wins" — see
 // pkg/clusterstate/coordinator.go's Run.
 func publishScan(state *dashboardState, scan *clusterScan, clusterList []string) {
-	var billingSnapshot billing.Snapshot
-	if state.billingRuntime != nil {
-		billingSnapshot = state.billingRuntime.Snapshot()
-	}
-	page := renderHTML(scan, state.ctx, clusterList, billingSnapshot, state.billingRuntime != nil)
-
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.scan != nil && scan.generation < state.scan.generation {
 		return
 	}
 	state.scan = scan
-	state.htmlPage = page
 }
 
 // persistenceInterval bounds how often persistAnalysis actually writes to
@@ -261,18 +284,40 @@ const persistenceInterval = dashboardScanInterval
 // case). This is the sole incident writer (docs/08 Phase 1/4D.2's
 // incident-lifecycle boundary): ResolveMissing is cluster-wide and must
 // never be called independently per analyzer.
-func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time) {
+//
+// trusted is checked before each write. Once it fails, nothing more is
+// written: no incident is resolved and no successful scan is recorded from
+// evidence acquisition has since invalidated, and the throttle is released
+// so the next trustworthy pass persists at once.
+//
+// It reports whether the pass may count as completed. That decision is made
+// once, by the last trust check: immediately before WriteScanHistory when
+// this pass writes, otherwise on return. The successful history row and the
+// caller's completion time therefore always follow the same check, and
+// nothing after it can be invalidated by acquisition.
+func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time, trusted func() bool) bool {
 	if state.db == nil {
-		return
+		return trusted()
 	}
 
 	state.mu.Lock()
-	if time.Since(state.lastPersistedAt) < persistenceInterval {
+	previous := state.lastPersistedAt
+	if time.Since(previous) < persistenceInterval {
 		state.mu.Unlock()
-		return
+		return trusted()
 	}
 	state.lastPersistedAt = time.Now()
 	state.mu.Unlock()
+	stopped := func() bool {
+		if trusted() {
+			return false
+		}
+		state.mu.Lock()
+		state.lastPersistedAt = previous
+		state.mu.Unlock()
+		log.Printf("[%s] acquisition became untrustworthy during persistence; stopped before recording the scan", displayName(state.ctx))
+		return true
+	}
 
 	scanID := newScanID()
 
@@ -311,12 +356,18 @@ func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time) 
 	if err := state.db.WriteSnapshot(state.ctx, scanID, snap); err != nil {
 		log.Printf("[%s] store snapshot: %v", displayName(state.ctx), err)
 	}
+	if stopped() {
+		return false
+	}
 	incidents = completeIncidentBatch(incidents, scan.nodeHealth)
-	resolved, persistErr := persistCompleteIncidentBatch(state.db, state.ctx, scanID, incidents)
-	if persistErr != nil {
+	resolved, persistErr := persistCompleteIncidentBatch(state.db, state.ctx, scanID, incidents, trusted)
+	if persistErr != nil && !errors.Is(persistErr, errEvidenceInvalidated) {
 		log.Printf("[%s] store incidents: %v", displayName(state.ctx), persistErr)
 	} else if resolved > 0 {
 		log.Printf("[%s] %d incident(s) resolved", displayName(state.ctx), resolved)
+	}
+	if stopped() {
+		return false
 	}
 	if cutoff, ok := store.RetentionCutoff(state.retentionDays, time.Now()); ok {
 		if pruned, err := state.db.PruneOlderThan(state.ctx, cutoff); err != nil {
@@ -325,10 +376,14 @@ func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time) 
 			log.Printf("[%s] retention: pruned %d incident(s) older than %d day(s)", displayName(state.ctx), pruned, state.retentionDays)
 		}
 	}
+	if stopped() { // the commit point: see the function comment
+		return false
+	}
 	_ = state.db.WriteScanHistory(state.ctx, scanID, store.ScanMeta{
 		DurationMS: time.Since(start).Milliseconds(),
 		Success:    true,
 		Version:    Version,
 	})
-	log.Printf("[%s] scan complete: %d namespaces, $%s/month, %d critical issues", displayName(state.ctx), len(scan.report.NamespaceCosts), formatMoney(scan.report.TotalMonthlyCost), countCriticalIssues(scan))
+	log.Printf("[%s] scan complete: %d namespaces, %d critical issues", displayName(state.ctx), len(scan.report.NamespaceCosts), countCriticalIssues(scan))
+	return true
 }

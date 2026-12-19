@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -99,17 +100,6 @@ func scanWithRecommendations(recs ...analyzer.NodeOptimizationRecommendation) *c
 	return &clusterScan{
 		report:           &models.CloudCostReport{ClusterName: "prod-eastus"},
 		nodeOptimization: recs,
-	}
-}
-
-func scanWithRecommendationsAndSavings(
-	recs []analyzer.NodeOptimizationRecommendation,
-	savings []analyzer.NodeOptimizationSavingsProjection,
-) *clusterScan {
-	return &clusterScan{
-		report:                  &models.CloudCostReport{ClusterName: "prod-eastus"},
-		nodeOptimization:        recs,
-		nodeOptimizationSavings: savings,
 	}
 }
 
@@ -298,62 +288,18 @@ func TestNodeOptimizationPage_NoActionableWording(t *testing.T) {
 	}
 }
 
-// 9. No fabricated monetary value rendered without connected pricing data;
-// the page must say pricing is unavailable rather than show a dollar figure
-// (never $0, never any invented amount) when no NodeOptimizationSavingsProjection
-// is wired in for a pool.
-func TestNodeOptimizationPage_NoFabricatedMonetaryValueWithoutPricing(t *testing.T) {
-	out := renderNodeOptimizationPage(scanWithRecommendations(simulationPassedRecommendation(), blockedRecommendation(), partialRecommendation()), "prod-eastus", []string{"prod-eastus"})
-	for _, forbidden := range []string{"$0", "$", "/mo"} {
-		if strings.Contains(out, forbidden) {
-			t.Errorf("page rendered monetary value %q without connected pricing data", forbidden)
-		}
+// 9. The page never presents monetary or pricing information, even when
+// the scan carries savings projections computed for the CLI and API.
+func TestNodeOptimizationPage_NoMonetaryPresentation(t *testing.T) {
+	scan := scanWithRecommendations(simulationPassedRecommendation(), blockedRecommendation(), partialRecommendation())
+	scan.nodeOptimizationSavings = []analyzer.NodeOptimizationSavingsProjection{
+		{Available: true, EstimatedMonthlySavings: f64ptr(182), CurrentMonthlyCost: f64ptr(1092), CandidateMonthlyCost: f64ptr(910), Currency: "USD"},
 	}
-	if !strings.Contains(out, "Pricing unavailable") {
-		t.Error("expected the page to state pricing is unavailable rather than omit it silently")
-	}
-	if !strings.Contains(out, "Unavailable") {
-		t.Error("expected the multi-pool summary table to show Unavailable savings rather than omit the column")
-	}
-}
-
-// 9b. Estimated savings render when a NodeOptimizationSavingsProjection is
-// connected for a SIMULATION_PASSED pool, and stay "Unavailable" for a pool
-// with no connected projection — proving pricing is joined per-pool, not
-// applied blanket across the page.
-func TestNodeOptimizationPage_RendersConnectedSavings(t *testing.T) {
-	savings := f64ptr(182)
-	current := f64ptr(1092)
-	candidate := f64ptr(910)
-	unpricedPassed := simulationPassedRecommendation()
-	unpricedPassed.PoolKey = analyzer.CostPoolKey{PoolName: "system"}
-	scan := scanWithRecommendationsAndSavings(
-		[]analyzer.NodeOptimizationRecommendation{simulationPassedRecommendation(), unpricedPassed},
-		[]analyzer.NodeOptimizationSavingsProjection{
-			{
-				Available:               true,
-				EstimatedMonthlySavings: savings,
-				CurrentMonthlyCost:      current,
-				CandidateMonthlyCost:    candidate,
-				Currency:                "USD",
-				PricingCoverage:         analyzer.NodeOptimizationPricingCoverageExact,
-				Provider:                "azure",
-			},
-			{
-				PricingCoverage:   analyzer.NodeOptimizationPricingCoverageUnavailable,
-				ReasonUnavailable: "no priced Cost Intelligence pool matches this pool identity",
-			},
-		},
-	)
 	out := renderNodeOptimizationPage(scan, "prod-eastus", []string{"prod-eastus"})
-
-	for _, want := range []string{"$182/mo", "$1,092/mo", "$910/mo"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("expected connected savings pool to render %q", want)
+	for _, forbidden := range []string{"$", "/mo", "$182", "$1,092", "Estimated savings", "Pricing", "Savings"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("page rendered monetary presentation %q", forbidden)
 		}
-	}
-	if !strings.Contains(out, "no priced Cost Intelligence pool matches this pool identity") {
-		t.Error("expected the unpriced pool to surface its pricing-unavailable reason")
 	}
 }
 
@@ -375,11 +321,11 @@ func TestNodeOptimizationPage_MultiplePoolsIndependent(t *testing.T) {
 	}
 }
 
-// 11. Cluster query propagation on Node Optimization links.
+// 11. The standalone sidebar entry is removed; the evidence link remains scoped.
 func TestNodeOptimizationPage_ClusterQueryPropagation(t *testing.T) {
 	out := renderNodeOptimizationPage(scanWithRecommendations(simulationPassedRecommendation()), "prod-eastus", []string{"prod-eastus"})
-	if !strings.Contains(out, `href="/node-optimization?cluster=prod-eastus"`) {
-		t.Error("expected the Node Optimization sidebar link to propagate the active cluster")
+	if !strings.Contains(out, `cluster=prod-eastus`) || strings.Contains(out, `> Node Optimization</a>`) {
+		t.Error("expected scoped evidence without the retired sidebar entry")
 	}
 }
 
@@ -436,7 +382,7 @@ func TestOverviewNodeOptimizationCard_UpdatesOnlyWhenConnected(t *testing.T) {
 			t.Fatalf("template execution failed: %v", err)
 		}
 		out := buf.String()
-		if !strings.Contains(out, "In development") {
+		if !strings.Contains(out, "No node pool evidence in this scan") {
 			t.Error("expected conservative copy when no recommendation data is connected")
 		}
 		if strings.Contains(out, "Open simulation") {
@@ -457,8 +403,8 @@ func TestOverviewNodeOptimizationCard_UpdatesOnlyWhenConnected(t *testing.T) {
 				t.Errorf("expected connected Node Optimization card to contain %q", want)
 			}
 		}
-		if strings.Contains(out, "No operator action yet") {
-			t.Error("stub copy should not remain once real data is connected")
+		if strings.Contains(out, "No node pool evidence in this scan") {
+			t.Error("unavailable copy should not remain once real data is connected")
 		}
 	})
 
@@ -474,47 +420,28 @@ func TestOverviewNodeOptimizationCard_UpdatesOnlyWhenConnected(t *testing.T) {
 	})
 }
 
-// 14b. The Overview card's optional proven-candidate count and aggregate
-// savings only read already-computed Status/SavingsProjection fields, and
-// the aggregate is withheld the moment any proven pool lacks exact pricing.
-func TestOverviewNodeOptimizationCard_ProvenCandidateAndAggregateSavings(t *testing.T) {
-	t.Run("proven candidate count and aggregate savings shown when every proven pool is priced", func(t *testing.T) {
-		scan := scanWithRecommendationsAndSavings(
-			[]analyzer.NodeOptimizationRecommendation{simulationPassedRecommendation(), simulationPassedRecommendation(), partialRecommendation()},
-			[]analyzer.NodeOptimizationSavingsProjection{
-				{Available: true, EstimatedMonthlySavings: f64ptr(182)},
-				{Available: true, EstimatedMonthlySavings: f64ptr(50)},
-				{},
-			},
-		)
-		data := buildOverviewData(scan, "test", []string{"test"}, nil, time.Now())
-		if data.NodeOptimizationProvenCount != 2 {
-			t.Fatalf("NodeOptimizationProvenCount = %d, want 2", data.NodeOptimizationProvenCount)
+// 14b. The Overview footer's optional proven-candidate count only reads the
+// already-computed Status field and never presents pricing.
+func TestOverviewNodeOptimizationCard_ProvenCandidateCount(t *testing.T) {
+	scan := scanWithRecommendations(simulationPassedRecommendation(), simulationPassedRecommendation(), partialRecommendation())
+	scan.nodeOptimizationSavings = []analyzer.NodeOptimizationSavingsProjection{
+		{Available: true, EstimatedMonthlySavings: f64ptr(182)},
+		{Available: true, EstimatedMonthlySavings: f64ptr(50)},
+		{},
+	}
+	data := buildOverviewData(scan, "test", []string{"test"}, nil, time.Now())
+	if data.NodeOptimizationProvenCount != 2 || !data.NodeOptimizationHasProvenCandidate {
+		t.Fatalf("NodeOptimizationProvenCount = %d, want 2", data.NodeOptimizationProvenCount)
+	}
+	var buf strings.Builder
+	if err := getOverviewTmpl().Execute(&buf, data); err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"$", "/mo", "232", "savings"} {
+		if strings.Contains(strings.ToLower(buf.String()), strings.ToLower(forbidden)) {
+			t.Errorf("overview presented %q", forbidden)
 		}
-		if !data.NodeOptimizationHasAggregateSavings {
-			t.Fatal("expected aggregate savings to be shown when every proven pool is priced")
-		}
-		if !strings.Contains(data.NodeOptimizationAggregateSavingsText, "232") {
-			t.Errorf("NodeOptimizationAggregateSavingsText = %q, want it to reflect 182+50=232", data.NodeOptimizationAggregateSavingsText)
-		}
-	})
-
-	t.Run("aggregate savings withheld when any proven pool is unpriced", func(t *testing.T) {
-		scan := scanWithRecommendationsAndSavings(
-			[]analyzer.NodeOptimizationRecommendation{simulationPassedRecommendation(), simulationPassedRecommendation()},
-			[]analyzer.NodeOptimizationSavingsProjection{
-				{Available: true, EstimatedMonthlySavings: f64ptr(182)},
-				{}, // second proven pool has no exact price
-			},
-		)
-		data := buildOverviewData(scan, "test", []string{"test"}, nil, time.Now())
-		if data.NodeOptimizationProvenCount != 2 {
-			t.Fatalf("NodeOptimizationProvenCount = %d, want 2", data.NodeOptimizationProvenCount)
-		}
-		if data.NodeOptimizationHasAggregateSavings {
-			t.Error("expected aggregate savings to be withheld when not every proven pool is priced")
-		}
-	})
+	}
 }
 
 // 15. A large number of near-duplicate evidence-gap reasons is grouped for
@@ -554,7 +481,7 @@ func TestNodeOptimizationPage_LargeReasonListGroupedWithExactTotal(t *testing.T)
 	if !strings.Contains(card, `href="/node-optimization/evidence?cluster=prod-eastus&amp;pool=gpu-workers"`) {
 		t.Error("expected the compact main page to link to the pool evidence drill-down")
 	}
-	evidence, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "gpu-workers")
+	evidence, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "gpu-workers", "")
 	if !found || !strings.Contains(evidence, "pod-37") {
 		t.Error("expected raw per-Pod evidence on the dedicated evidence page")
 	}
@@ -642,7 +569,7 @@ func TestNodeOptimizationPage_ConcatenatedEvidenceGroupedPerPool(t *testing.T) {
 			t.Errorf("pool %d rendered the raw recommendation Summary", index)
 		}
 
-		evidence, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, poolName)
+		evidence, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, poolName, "")
 		if !found {
 			t.Fatalf("pool %d evidence page did not resolve %q", index, poolName)
 		}
@@ -716,7 +643,7 @@ func TestNodeOptimizationEvidencePage_InvalidAndZeroEvidence(t *testing.T) {
 		if res.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", res.Code)
 		}
-		for _, want := range []string{"Evidence unavailable", "Unknown node pool: unknown", "Back to Node Optimization"} {
+		for _, want := range []string{"Evidence unavailable", "Unknown node pool: unknown", "Back to Capacity Simulation"} {
 			if !strings.Contains(res.Body.String(), want) {
 				t.Errorf("unknown-pool page missing %q", want)
 			}
@@ -726,7 +653,7 @@ func TestNodeOptimizationEvidencePage_InvalidAndZeroEvidence(t *testing.T) {
 	t.Run("known pool with zero evidence renders calmly", func(t *testing.T) {
 		rec := observationRecommendation("empty-pool")
 		rec.Blockers = nil
-		out, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "empty-pool")
+		out, found := renderNodeOptimizationEvidencePage(scanWithRecommendations(rec), "prod-eastus", []string{"prod-eastus"}, "empty-pool", "")
 		if !found {
 			t.Fatal("known zero-evidence pool was not found")
 		}
@@ -782,15 +709,30 @@ func TestNodeOptimizationPage_PostureColumnReflectsHeadroom(t *testing.T) {
 	}
 }
 
-// 19. /optimizations is a separate, preserved page (RI/waste/right-sizing)
-// that this Node Optimization UX pass must not regress.
-func TestOptimizationsPage_StillRendersAlongsideNodeOptimization(t *testing.T) {
-	scan := scanWithRecommendations(simulationPassedRecommendation())
-	out := renderOptimizationsPage(scan, "prod-eastus", []string{"prod-eastus"})
-	if out == "" {
-		t.Fatal("expected /optimizations to render non-empty output")
+// Pools sharing a display name link to, and open, their own evidence through
+// the stable pool ID.
+func TestNodeOptimizationEvidencePage_DuplicatePoolNamesUsePoolID(t *testing.T) {
+	first := partialRecommendation()
+	first.PoolKey = analyzer.CostPoolKey{PoolName: "workers", InstanceType: "small"}
+	first.PoolID = analyzer.NodeOptimizationPoolID(first.PoolKey)
+	first.Blockers = []analyzer.NodeOptimizationRecommendationReason{{Code: "incomplete_scheduling_evidence", Message: "first pool evidence"}}
+	second := partialRecommendation()
+	second.PoolKey = analyzer.CostPoolKey{PoolName: "workers", InstanceType: "large"}
+	second.PoolID = analyzer.NodeOptimizationPoolID(second.PoolKey)
+	second.Blockers = []analyzer.NodeOptimizationRecommendationReason{{Code: "incomplete_scheduling_evidence", Message: "second pool evidence"}}
+	scan := scanWithRecommendations(first, second)
+
+	page := renderNodeOptimizationPage(scan, "prod-eastus", []string{"prod-eastus"})
+	for _, rec := range []analyzer.NodeOptimizationRecommendation{first, second} {
+		if !strings.Contains(page, "pool_id="+url.QueryEscape(rec.PoolID)) {
+			t.Errorf("page missing evidence link for pool ID %q", rec.PoolID)
+		}
 	}
-	if !strings.Contains(out, "<html") {
-		t.Error("expected /optimizations to render a full HTML page")
+	evidence, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, "workers", second.PoolID)
+	if !found || !strings.Contains(evidence, "second pool evidence") || strings.Contains(evidence, "first pool evidence") {
+		t.Fatal("expected the pool ID to select the second pool's evidence")
+	}
+	if _, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, "workers", "unknown"); found {
+		t.Fatal("an unknown pool ID must not fall back to another pool's evidence")
 	}
 }

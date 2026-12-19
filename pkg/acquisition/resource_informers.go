@@ -46,10 +46,17 @@ func (r *Runtime) registerResourceInformers() {
 func (r *Runtime) trackResource(kind clusterstate.ResourceKind, informer cache.SharedIndexInformer, sync func()) {
 	r.synced = append(r.synced, informer.HasSynced)
 	r.syncs[kind] = sync
+	r.hasSynced[kind] = informer.HasSynced
+	// A delivered event is contact evidence (liveness.go), so busy clusters
+	// need no probes. It is not recovery evidence: see syncResource.
+	observed := func() {
+		r.noteContact()
+		sync()
+	}
 	_, _ = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(any) { sync() },
-		UpdateFunc: func(any, any) { sync() },
-		DeleteFunc: func(any) { sync() },
+		AddFunc:    func(any) { observed() },
+		UpdateFunc: func(any, any) { observed() },
+		DeleteFunc: func(any) { observed() },
 	})
 	// Only errors if called after the informer has started; registration
 	// always runs during NewRuntime, before Start, so this cannot fail in

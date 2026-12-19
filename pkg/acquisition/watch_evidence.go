@@ -28,134 +28,132 @@ import (
 // observe recovery.
 //
 // The informer factories are built on watchEvidenceClient, which forwards
-// every call to the real client unchanged and only reports a successful
-// WATCH per kind. It performs no Kubernetes calls of its own and does not
-// create resource events.
+// every call to the real client unchanged and reports each kind's WATCH
+// outcome: success, or the error. Failed WATCH calls matter because client-go
+// retries a refused or throttled (429) re-WATCH inside its watch loop without
+// ever reaching WatchErrorHandler (see liveness.go). It performs no
+// Kubernetes calls of its own and does not create resource events.
 
 // watchEvidenceClient wraps client's typed accessors for the six API groups
 // this package watches. All other methods are inherited unchanged.
 type watchEvidenceClient struct {
 	kubernetes.Interface
-	seen func(clusterstate.ResourceKind)
+	report func(clusterstate.ResourceKind, error)
 }
 
 func (c watchEvidenceClient) CoreV1() corev1.CoreV1Interface {
-	return coreEvidence{c.Interface.CoreV1(), c.seen}
+	return coreEvidence{c.Interface.CoreV1(), c.report}
 }
 func (c watchEvidenceClient) AppsV1() appsv1.AppsV1Interface {
-	return appsEvidence{c.Interface.AppsV1(), c.seen}
+	return appsEvidence{c.Interface.AppsV1(), c.report}
 }
 func (c watchEvidenceClient) NetworkingV1() networkingv1.NetworkingV1Interface {
-	return networkingEvidence{c.Interface.NetworkingV1(), c.seen}
+	return networkingEvidence{c.Interface.NetworkingV1(), c.report}
 }
 func (c watchEvidenceClient) BatchV1() batchv1.BatchV1Interface {
-	return batchEvidence{c.Interface.BatchV1(), c.seen}
+	return batchEvidence{c.Interface.BatchV1(), c.report}
 }
 func (c watchEvidenceClient) AutoscalingV2() autoscalingv2.AutoscalingV2Interface {
-	return autoscalingEvidence{c.Interface.AutoscalingV2(), c.seen}
+	return autoscalingEvidence{c.Interface.AutoscalingV2(), c.report}
 }
 func (c watchEvidenceClient) DiscoveryV1() discoveryv1.DiscoveryV1Interface {
-	return discoveryEvidence{c.Interface.DiscoveryV1(), c.seen}
+	return discoveryEvidence{c.Interface.DiscoveryV1(), c.report}
 }
 
-// evidence reports a successful WATCH for one kind.
+// evidence reports one kind's WATCH outcomes.
 type evidence struct {
-	kind clusterstate.ResourceKind
-	seen func(clusterstate.ResourceKind)
+	kind   clusterstate.ResourceKind
+	report func(clusterstate.ResourceKind, error)
 }
 
-func (e evidence) observe(err error) {
-	if err == nil {
-		e.seen(e.kind)
-	}
-}
+func (e evidence) observe(err error) { e.report(e.kind, err) }
 
 type coreEvidence struct {
 	corev1.CoreV1Interface
-	seen func(clusterstate.ResourceKind)
+	report func(clusterstate.ResourceKind, error)
 }
 
 func (c coreEvidence) Nodes() corev1.NodeInterface {
-	return nodeEvidence{c.CoreV1Interface.Nodes(), evidence{clusterstate.ResourceNodes, c.seen}}
+	return nodeEvidence{c.CoreV1Interface.Nodes(), evidence{clusterstate.ResourceNodes, c.report}}
 }
 func (c coreEvidence) Pods(ns string) corev1.PodInterface {
-	return podEvidence{c.CoreV1Interface.Pods(ns), evidence{clusterstate.ResourcePods, c.seen}}
+	return podEvidence{c.CoreV1Interface.Pods(ns), evidence{clusterstate.ResourcePods, c.report}}
 }
 func (c coreEvidence) Namespaces() corev1.NamespaceInterface {
-	return namespaceEvidence{c.CoreV1Interface.Namespaces(), evidence{clusterstate.ResourceNamespaces, c.seen}}
+	return namespaceEvidence{c.CoreV1Interface.Namespaces(), evidence{clusterstate.ResourceNamespaces, c.report}}
 }
 func (c coreEvidence) PersistentVolumeClaims(ns string) corev1.PersistentVolumeClaimInterface {
-	return pvcEvidence{c.CoreV1Interface.PersistentVolumeClaims(ns), evidence{clusterstate.ResourcePersistentVolumeClaims, c.seen}}
+	return pvcEvidence{c.CoreV1Interface.PersistentVolumeClaims(ns), evidence{clusterstate.ResourcePersistentVolumeClaims, c.report}}
 }
 func (c coreEvidence) PersistentVolumes() corev1.PersistentVolumeInterface {
-	return pvEvidence{c.CoreV1Interface.PersistentVolumes(), evidence{clusterstate.ResourcePersistentVolumes, c.seen}}
+	return pvEvidence{c.CoreV1Interface.PersistentVolumes(), evidence{clusterstate.ResourcePersistentVolumes, c.report}}
 }
 func (c coreEvidence) Services(ns string) corev1.ServiceInterface {
-	return serviceEvidence{c.CoreV1Interface.Services(ns), evidence{clusterstate.ResourceServices, c.seen}}
+	return serviceEvidence{c.CoreV1Interface.Services(ns), evidence{clusterstate.ResourceServices, c.report}}
 }
 func (c coreEvidence) Events(ns string) corev1.EventInterface {
-	return eventEvidence{c.CoreV1Interface.Events(ns), evidence{clusterstate.ResourcePodWarningEvents, c.seen}}
+	return eventEvidence{c.CoreV1Interface.Events(ns), evidence{clusterstate.ResourcePodWarningEvents, c.report}}
 }
 
 type appsEvidence struct {
 	appsv1.AppsV1Interface
-	seen func(clusterstate.ResourceKind)
+	report func(clusterstate.ResourceKind, error)
 }
 
 func (c appsEvidence) Deployments(ns string) appsv1.DeploymentInterface {
-	return deploymentEvidence{c.AppsV1Interface.Deployments(ns), evidence{clusterstate.ResourceDeployments, c.seen}}
+	return deploymentEvidence{c.AppsV1Interface.Deployments(ns), evidence{clusterstate.ResourceDeployments, c.report}}
 }
 func (c appsEvidence) StatefulSets(ns string) appsv1.StatefulSetInterface {
-	return statefulSetEvidence{c.AppsV1Interface.StatefulSets(ns), evidence{clusterstate.ResourceStatefulSets, c.seen}}
+	return statefulSetEvidence{c.AppsV1Interface.StatefulSets(ns), evidence{clusterstate.ResourceStatefulSets, c.report}}
 }
 func (c appsEvidence) ReplicaSets(ns string) appsv1.ReplicaSetInterface {
-	return replicaSetEvidence{c.AppsV1Interface.ReplicaSets(ns), evidence{clusterstate.ResourceReplicaSets, c.seen}}
+	return replicaSetEvidence{c.AppsV1Interface.ReplicaSets(ns), evidence{clusterstate.ResourceReplicaSets, c.report}}
 }
 
 type networkingEvidence struct {
 	networkingv1.NetworkingV1Interface
-	seen func(clusterstate.ResourceKind)
+	report func(clusterstate.ResourceKind, error)
 }
 
 func (c networkingEvidence) Ingresses(ns string) networkingv1.IngressInterface {
-	return ingressEvidence{c.NetworkingV1Interface.Ingresses(ns), evidence{clusterstate.ResourceIngresses, c.seen}}
+	return ingressEvidence{c.NetworkingV1Interface.Ingresses(ns), evidence{clusterstate.ResourceIngresses, c.report}}
 }
 func (c networkingEvidence) NetworkPolicies(ns string) networkingv1.NetworkPolicyInterface {
-	return networkPolicyEvidence{c.NetworkingV1Interface.NetworkPolicies(ns), evidence{clusterstate.ResourceNetworkPolicies, c.seen}}
+	return networkPolicyEvidence{c.NetworkingV1Interface.NetworkPolicies(ns), evidence{clusterstate.ResourceNetworkPolicies, c.report}}
 }
 
 type batchEvidence struct {
 	batchv1.BatchV1Interface
-	seen func(clusterstate.ResourceKind)
+	report func(clusterstate.ResourceKind, error)
 }
 
 func (c batchEvidence) Jobs(ns string) batchv1.JobInterface {
-	return jobEvidence{c.BatchV1Interface.Jobs(ns), evidence{clusterstate.ResourceJobs, c.seen}}
+	return jobEvidence{c.BatchV1Interface.Jobs(ns), evidence{clusterstate.ResourceJobs, c.report}}
 }
 func (c batchEvidence) CronJobs(ns string) batchv1.CronJobInterface {
-	return cronJobEvidence{c.BatchV1Interface.CronJobs(ns), evidence{clusterstate.ResourceCronJobs, c.seen}}
+	return cronJobEvidence{c.BatchV1Interface.CronJobs(ns), evidence{clusterstate.ResourceCronJobs, c.report}}
 }
 
 type autoscalingEvidence struct {
 	autoscalingv2.AutoscalingV2Interface
-	seen func(clusterstate.ResourceKind)
+	report func(clusterstate.ResourceKind, error)
 }
 
 func (c autoscalingEvidence) HorizontalPodAutoscalers(ns string) autoscalingv2.HorizontalPodAutoscalerInterface {
-	return hpaEvidence{c.AutoscalingV2Interface.HorizontalPodAutoscalers(ns), evidence{clusterstate.ResourceHorizontalPodAutoscalers, c.seen}}
+	return hpaEvidence{c.AutoscalingV2Interface.HorizontalPodAutoscalers(ns), evidence{clusterstate.ResourceHorizontalPodAutoscalers, c.report}}
 }
 
 type discoveryEvidence struct {
 	discoveryv1.DiscoveryV1Interface
-	seen func(clusterstate.ResourceKind)
+	report func(clusterstate.ResourceKind, error)
 }
 
 func (c discoveryEvidence) EndpointSlices(ns string) discoveryv1.EndpointSliceInterface {
-	return endpointSliceEvidence{c.DiscoveryV1Interface.EndpointSlices(ns), evidence{clusterstate.ResourceEndpointSlices, c.seen}}
+	return endpointSliceEvidence{c.DiscoveryV1Interface.EndpointSlices(ns), evidence{clusterstate.ResourceEndpointSlices, c.report}}
 }
 
 // One Watch override per kind: the typed interfaces share no common
-// supertype, so each needs its own method. Each only reports success.
+// supertype, so each needs its own method. Each only reports the outcome.
 
 type nodeEvidence struct {
 	corev1.NodeInterface

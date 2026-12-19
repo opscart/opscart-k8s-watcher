@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -32,7 +33,7 @@ func TestFirstInvestigationProviderEvidence(t *testing.T) {
 			switch tc.name {
 			case "readiness":
 				pod.Status.ContainerStatuses[0].Ready = false
-				event = &corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "probe", Namespace: pod.Namespace}, InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: pod.Name}, Type: "Warning", Reason: "Unhealthy", Message: "Readiness probe failed: HTTP probe failed with statuscode: 503"}
+				event = &corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "probe", Namespace: pod.Namespace}, InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: pod.Name, UID: pod.UID}, Type: "Warning", Reason: "Unhealthy", Message: "Readiness probe failed: HTTP probe failed with statuscode: 503"}
 			case "blocked storage":
 				pod.Status.Phase = corev1.PodPending
 				pod.Status.ContainerStatuses = nil
@@ -53,6 +54,7 @@ func TestFirstInvestigationProviderEvidence(t *testing.T) {
 			provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 			srv, _, client := newAILogSignalsTestServer("prod", scan, db, provider, pod)
 			srv.incidentEvidenceEnabled = true
+			srv.logTransmission = aianalysis.LogTransmissionExcerpts
 			if event != nil {
 				if _, err := client.CoreV1().Events(pod.Namespace).Create(context.Background(), event, metav1.CreateOptions{}); err != nil {
 					t.Fatal(err)

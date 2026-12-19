@@ -50,7 +50,7 @@ func aiLogSignalsCrashFixture(cluster string, appRestarts int32, appCrashLooping
 		statuses = append(statuses, istioStatus)
 	}
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: namespace, UID: "fixture-payments-0"},
 		Spec:       corev1.PodSpec{Containers: containers},
 		Status:     corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: statuses},
 	}
@@ -176,6 +176,7 @@ func aiFormPost(t *testing.T, handler http.HandlerFunc, target string, form url.
 func newAILogSignalsTestServer(cluster string, scan *clusterScan, db warRoomAITestStore, provider aianalysis.AIProvider, pods ...*corev1.Pod) (*server, *countingLogReader, *fake.Clientset) {
 	srv := newWarRoomAITestServer([]string{cluster}, map[string]*clusterScan{cluster: scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	objs := make([]runtime.Object, len(pods))
 	for i, pod := range pods {
 		objs[i] = pod
@@ -250,6 +251,7 @@ func TestHandleAILogSignalsPreviewUsesFrozenFetchBounds(t *testing.T) {
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv := newWarRoomAITestServer([]string{"prod"}, map[string]*clusterScan{"prod": scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	clientset := fake.NewSimpleClientset(pod)
 	srv.kubeClientFor = func(string, *apiCounters) (kubernetes.Interface, error) { return clientset, nil }
 

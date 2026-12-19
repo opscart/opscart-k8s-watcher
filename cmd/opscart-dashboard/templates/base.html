@@ -1,6 +1,5 @@
 {{define "base"}}
 <link rel="stylesheet" href="/static/fleet.css">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -10,7 +9,7 @@
   --success:#10b981;--warning:#f59e0b;--danger:#ef4444;--info:#06b6d4;
   --radius:12px;--radius-sm:8px;--radius-xs:6px;
 }
-body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);line-height:1.6;min-height:100vh}
+body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.6;min-height:100vh}
 .layout{display:grid;grid-template-columns:276px 1fr;min-height:100vh}
 
 .sidebar{background:var(--surface);border-right:1px solid var(--border);padding:2rem 1.65rem;position:sticky;top:0;height:100vh;overflow-y:auto}
@@ -67,7 +66,7 @@ body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--t
   fetch('/healthz').then(function(r){return r.json();}).then(function(d){
     if(d.persistence==='ephemeral'){
       var b=document.createElement('div');
-      b.style.cssText='position:fixed;bottom:1rem;right:1rem;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:6px 14px;font-size:0.72rem;color:#fbbf24;font-family:Inter,sans-serif;z-index:9999;cursor:default;backdrop-filter:blur(4px)';
+      b.style.cssText='position:fixed;bottom:1rem;right:1rem;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);border-radius:8px;padding:6px 14px;font-size:0.72rem;color:#fbbf24;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;z-index:9999;cursor:default;backdrop-filter:blur(4px)';
       b.title='Incident history will not survive pod restarts. Check volume permissions (fsGroup / volumePermissions.enabled).';
       b.textContent='\u26a0 Ephemeral mode \u2014 history not persisted';
       document.body.appendChild(b);

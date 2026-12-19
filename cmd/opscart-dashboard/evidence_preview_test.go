@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,6 +44,7 @@ func newEvidenceHarnessFor(t *testing.T, scan *clusterScan, db warRoomAITestStor
 	h := &evidenceHarness{provider: &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}, log: initialLog}
 	h.srv, _, h.client = newAILogSignalsTestServer("prod", scan, db, h.provider, pod)
 	h.srv.incidentEvidenceEnabled = true
+	h.srv.logTransmission = aianalysis.LogTransmissionExcerpts
 	h.srv.podLogReader = func(_ context.Context, _ kubernetes.Interface, _, _ string, opts *corev1.PodLogOptions) ([]byte, error) {
 		h.reads++
 		h.options = append(h.options, *opts)
@@ -267,11 +269,15 @@ func TestInvestigateRefusesAnUnknownOrForeignSnapshot(t *testing.T) {
 func TestEvidencePreviewRequiresAnOptedInProvider(t *testing.T) {
 	h := newEvidenceHarness(t, stampedLog(javaSenderFailure))
 	h.srv.incidentEvidenceEnabled = false
+	provider := h.srv.aiProvider
+	h.srv.aiProvider = nil
 	if recorder := h.post("/api/warroom/ai-evidence-preview", url.Values{"issue": {h.selector}}); recorder.Code != http.StatusServiceUnavailable {
-		t.Errorf("preview status %d without incident evidence enabled", recorder.Code)
+		t.Errorf("preview status %d without a provider", recorder.Code)
 	}
-	if recorder := h.investigate("0123456789abcdef0123456789abcdef"); recorder.Code != http.StatusBadRequest || h.provider.calls != 0 {
-		t.Errorf("snapshot accepted without incident evidence enabled: %d", recorder.Code)
+	h.srv.aiProvider = provider
+	rec := h.investigate("0123456789abcdef0123456789abcdef")
+	if rec.Code != http.StatusConflict || h.provider.calls != 0 {
+		t.Errorf("unknown scan snapshot accepted: %d", rec.Code)
 	}
 	cross := httptest.NewRequest(http.MethodPost, "/api/warroom/ai-evidence-preview?cluster=prod", strings.NewReader(url.Values{"issue": {h.selector}}.Encode()))
 	cross.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -296,6 +302,8 @@ func TestEvidencePreviewExcludesPEMRegionAndKeepsTheFailureAfterIt(t *testing.T)
 		"\tat org.example.Outside.run(Outside.java:7)",
 	}, "\n")))
 	preview := h.preview(t)
+	// A random hexadecimal snapshot ID can contain the synthetic status code 701.
+	preview.SnapshotID = ""
 	encoded, _ := json.Marshal(preview)
 	for _, leaked := range []string{"SEED-PEM-MESSAGE", "InsideException", "INSIDE_ERROR_SEED_SYMBOL", "701"} {
 		if strings.Contains(string(encoded), leaked) {
@@ -310,8 +318,7 @@ func TestEvidencePreviewExcludesPEMRegionAndKeepsTheFailureAfterIt(t *testing.T)
 	}
 }
 
-// An unreadable log is evidence of that fact, not an error response, and is never
-// replaced by another run.
+// Disabled log viewing does not produce log-derived availability evidence.
 func TestEvidencePreviewReportsUnavailableLogs(t *testing.T) {
 	h := newEvidenceHarness(t, "")
 	h.srv.logsEnabled = false
@@ -322,8 +329,8 @@ func TestEvidencePreviewReportsUnavailableLogs(t *testing.T) {
 			found = true
 		}
 	}
-	if !found || h.reads != 0 {
-		t.Errorf("disabled logs not reported (reads=%d): %+v", h.reads, preview.Items)
+	if found || h.reads != 0 {
+		t.Errorf("disabled logs leaked availability (reads=%d): %+v", h.reads, preview.Items)
 	}
 }
 
@@ -365,21 +372,21 @@ func TestResultKeepsThePreviewedCaptureTimeAfterALaterPreview(t *testing.T) {
 			if want := "Generated " + formatWarRoomAITime(t1.Add(4*time.Minute)); !strings.Contains(page, want) {
 				t.Errorf("generated time is not T2 (%q)", want)
 			}
-			start := strings.Index(page, "View evidence used (")
-			if start < 0 || strings.Count(page, "View evidence used (") != 1 || strings.Count(page, "load_catalog") != 1+strings.Count(page[:start], "load_catalog") {
-				t.Fatalf("evidence is not listed once under View evidence used")
+			start := strings.Index(page, "Evidence used for this result")
+			if start < 0 || strings.Count(page, "Evidence used for this result") != 1 || strings.Count(page, "load_catalog") != 1+strings.Count(page[:start], "load_catalog") {
+				t.Fatalf("evidence is not listed once under Evidence used for this result")
 			}
 			used := page[start:]
-			if end := strings.Index(used, "</details>"); end > 0 {
+			if end := strings.Index(used, "</aside>"); end > 0 {
 				used = used[:end]
 			}
-			if !strings.Contains(used, "[1] ") || !strings.Contains(used, "load_catalog") || strings.Contains(used, "load_orders") {
+			if !strings.Contains(used, ">[1]<") || !strings.Contains(used, "load_catalog") || strings.Contains(used, "load_orders") {
 				t.Errorf("the evidence used is not the T1 snapshot: %s", used)
 			}
 			if strings.Contains(page[:start], "load_catalog") {
 				t.Error("the used evidence is shown outside the collapsed list")
 			}
-			if strings.Contains(page, "<details class=\"ai-evidence-toggle\" open") {
+			if strings.Contains(used, "<details class=\"ai-ev-row\" id=\"ai-ev-1\" open") {
 				t.Error("evidence list is expanded")
 			}
 		})
@@ -389,5 +396,171 @@ func TestResultKeepsThePreviewedCaptureTimeAfterALaterPreview(t *testing.T) {
 	}
 	if page := body(base + "&snapshot=" + next.SnapshotID); !strings.Contains(page, "Preview for next investigation") || !strings.Contains(page, "load_orders") {
 		t.Error("the later preview is not labelled as a preview for the next investigation")
+	}
+}
+
+// Evidence links to AI Analysis with snapshot A; the operator previews again
+// (B) and investigates with B. A reload that still carries A must not offer A
+// as the next request, and the result must be B's.
+func TestSupersededPreviewIsNotOfferedAfterALaterResult(t *testing.T) {
+	const first = "ERROR operation=load_catalog direction=outbound dependency=dep-6b2e41d0 status=404"
+	const second = "ERROR operation=load_orders direction=outbound dependency=dep-9c07a3f5 status=503"
+	t1 := time.Date(2026, 3, 4, 10, 1, 0, 0, time.UTC)
+	clock := t1
+	h := newEvidenceHarness(t, stampedLog(first))
+	h.srv.snapshotsOnce.Do(func() {})
+	h.srv.snapshots = newEvidenceSnapshotStore(func() time.Time { return clock })
+	h.srv.aiRuntime.cache.now = func() time.Time { return clock }
+
+	a := h.preview(t)
+	clock = t1.Add(time.Minute)
+	h.log = stampedLog(second)
+	b := h.preview(t)
+	clock = t1.Add(2 * time.Minute)
+	if recorder := h.investigate(b.SnapshotID); recorder.Code != http.StatusOK {
+		t.Fatalf("investigate with B: %d %s", recorder.Code, recorder.Body.String())
+	}
+	base := "/investigate?tab=ai&cluster=prod&issue=" + url.QueryEscape(h.selector)
+	page := h.get(base + "&snapshot=" + a.SnapshotID).Body.String()
+	if !strings.Contains(page, `id="ai-evidence-preview" hidden`) || strings.Contains(page, `data-snapshot="`+a.SnapshotID+`"`) {
+		t.Fatal("superseded preview A is offered after the result generated from B")
+	}
+	used := page[strings.Index(page, "Evidence used for this result"):]
+	if !strings.Contains(used, "load_orders") || strings.Contains(used, "load_catalog") {
+		t.Fatal("the result is not B's evidence")
+	}
+
+	clock = t1.Add(3 * time.Minute)
+	c := h.preview(t)
+	if page := h.get(base + "&snapshot=" + c.SnapshotID).Body.String(); !strings.Contains(page, `data-snapshot="`+c.SnapshotID+`"`) {
+		t.Fatal("a preview captured after the result is not offered as the next request")
+	}
+}
+
+// A snapshot Investigate submitted may have reached the provider whatever the
+// response, so the page never restores it as "Not sent": not on refresh, not
+// when the same URL is reopened, not after a failed retry.
+func TestAttemptedPreviewIsNeverRestoredAsUnsent(t *testing.T) {
+	const unsent = `data-delivery="unsent">Not sent<`
+	const unconfirmed = `data-delivery="unconfirmed">Delivery unconfirmed<`
+	setup := func(t *testing.T) (*evidenceHarness, func(string) string, *time.Time) {
+		clock := time.Date(2026, 3, 4, 10, 1, 0, 0, time.UTC)
+		h := newEvidenceHarness(t, stampedLog("ERROR operation=load_catalog direction=outbound dependency=dep-6b2e41d0 status=404"))
+		h.srv.snapshotsOnce.Do(func() {})
+		h.srv.snapshots = newEvidenceSnapshotStore(func() time.Time { return clock })
+		h.srv.aiRuntime.cache.now = func() time.Time { return clock }
+		page := func(snapshot string) string {
+			t.Helper()
+			recorder := h.get("/investigate?tab=ai&cluster=prod&issue=" + url.QueryEscape(h.selector) + "&snapshot=" + snapshot)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("GET: %d", recorder.Code)
+			}
+			return recorder.Body.String()
+		}
+		return h, page, &clock
+	}
+
+	t.Run("failed generation followed by refresh", func(t *testing.T) {
+		h, page, _ := setup(t)
+		h.provider.err = errors.New("synthetic provider outage")
+		a := h.preview(t)
+		if !strings.Contains(page(a.SnapshotID), unsent) {
+			t.Fatal("a fresh preview is not shown as Not sent")
+		}
+		if recorder := h.investigate(a.SnapshotID); recorder.Code != http.StatusBadGateway || h.provider.callCount() != 1 {
+			t.Fatalf("investigate: %d, provider calls %d", recorder.Code, h.provider.callCount())
+		}
+		reads, actions := h.reads, len(h.client.Actions())
+		for _, view := range []string{"refresh", "reopened URL"} {
+			body := page(a.SnapshotID)
+			if strings.Contains(body, unsent) || !strings.Contains(body, unconfirmed) {
+				t.Fatalf("%s: attempted snapshot restored as Not sent", view)
+			}
+			if !strings.Contains(body, `data-snapshot="`+a.SnapshotID+`"`) || !strings.Contains(body, "OpsCart cannot confirm whether the provider received it") {
+				t.Fatalf("%s: the attempted preview is not offered for a deliberate retry with its delivery state", view)
+			}
+		}
+		if h.provider.callCount() != 1 || h.reads != reads || len(h.client.Actions()) != actions {
+			t.Fatal("rendering the page made a provider, log or Kubernetes request")
+		}
+		// A deliberate retry that fails again stays unconfirmed.
+		if recorder := h.investigate(a.SnapshotID); recorder.Code != http.StatusBadGateway || h.provider.callCount() != 2 {
+			t.Fatalf("retry: %d, provider calls %d", recorder.Code, h.provider.callCount())
+		}
+		if body := page(a.SnapshotID); strings.Contains(body, unsent) || !strings.Contains(body, unconfirmed) {
+			t.Fatal("failed regeneration restored the snapshot as Not sent")
+		}
+
+		// Positive control: a fresh replacement preview has never been submitted.
+		b := h.preview(t)
+		if body := page(b.SnapshotID); !strings.Contains(body, unsent) || strings.Contains(body, unconfirmed) || !strings.Contains(body, `data-snapshot="`+b.SnapshotID+`"`) {
+			t.Fatal("a fresh replacement preview is not shown as Not sent")
+		}
+	})
+
+	t.Run("successful generation", func(t *testing.T) {
+		h, page, _ := setup(t)
+		a := h.preview(t)
+		if recorder := h.investigate(a.SnapshotID); recorder.Code != http.StatusOK || h.provider.callCount() != 1 {
+			t.Fatalf("investigate: %d, provider calls %d", recorder.Code, h.provider.callCount())
+		}
+		body := page(a.SnapshotID)
+		if strings.Contains(body, `data-snapshot="`+a.SnapshotID+`"`) || !strings.Contains(body, `id="ai-evidence-preview" hidden`) || !strings.Contains(body, "Evidence used for this result") {
+			t.Fatal("the used snapshot is offered again instead of being listed with its result")
+		}
+	})
+
+	t.Run("expired preview", func(t *testing.T) {
+		h, page, clock := setup(t)
+		a := h.preview(t)
+		*clock = clock.Add(evidenceSnapshotTTL + time.Minute)
+		recorder := h.investigate(a.SnapshotID)
+		if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "evidence_preview_expired") || h.provider.callCount() != 0 {
+			t.Fatalf("expired investigate: %d %s, provider calls %d", recorder.Code, recorder.Body.String(), h.provider.callCount())
+		}
+		if body := page(a.SnapshotID); strings.Contains(body, `data-snapshot="`+a.SnapshotID+`"`) || !strings.Contains(body, `id="ai-evidence-preview" hidden`) {
+			t.Fatal("an expired snapshot is offered")
+		}
+	})
+}
+
+func TestEvidencePreviewRejectsChangedTarget(t *testing.T) {
+	for _, change := range []string{"reopened", "new incident", "replaced pod"} {
+		t.Run(change, func(t *testing.T) {
+			scan, db, pod := aiLogSignalsCrashFixture("prod", 1, true, false, 0)
+			h := newEvidenceHarnessFor(t, scan, db, pod, stampedLog("ERROR connection refused"))
+			preview := h.preview(t)
+			reads := len(h.client.Actions())
+			incident := &db.incidents["prod"][0]
+			switch change {
+			case "reopened":
+				incident.ReopenCount++
+			case "new incident":
+				incident.FirstSeen = incident.FirstSeen.Add(time.Minute)
+			case "replaced pod":
+				key := pod.Namespace + "/" + pod.Name
+				next := scan.aiPodEvidence.pods[key]
+				next.uid = "different-pod"
+				scan.aiPodEvidence.pods[key] = next
+			}
+			rec := h.investigate(preview.SnapshotID)
+			if rec.Code != http.StatusConflict || h.provider.calls != 0 || len(h.client.Actions()) != reads {
+				t.Fatalf("status %d, calls %d, extra reads %d", rec.Code, h.provider.calls,
+					len(h.client.Actions())-reads)
+			}
+		})
+	}
+}
+
+func TestEvidencePreviewBlocksStaleReads(t *testing.T) {
+	h := newEvidenceHarness(t, stampedLog("ERROR connection refused"))
+	setObservation(h.srv, "prod", time.Now().Add(-10*time.Minute))
+	rec := h.post("/api/warroom/ai-evidence-preview", url.Values{"issue": {h.selector}})
+	if rec.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(rec.Body.String(), aiReasonClusterNotReporting) {
+		t.Fatalf("expected refusal for stale cluster, got %d", rec.Code)
+	}
+	if len(h.client.Actions()) != 0 || h.provider.calls != 0 || h.reads != 0 {
+		t.Fatal("stale preview accessed external evidence")
 	}
 }

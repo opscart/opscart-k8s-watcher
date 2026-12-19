@@ -62,6 +62,7 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 	// so a node's reported pod count is never inconsistent with its
 	// reported CPU/memory requested evidence.
 	scan.nodePodCounts = countPodsByNode(resources.Pods)
+	scan.nodePods = buildNodePods(resources.Pods)
 	scan.namespacePodCounts = countPodsByNamespace(resources.Pods)
 	podState, podStateKnown := snapshot.ResourceState(clusterstate.ResourcePods)
 	eventState, eventStateKnown := snapshot.ResourceState(clusterstate.ResourcePodWarningEvents)
@@ -72,6 +73,11 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 		(resources.PodWarningEvents != nil) || (eventStateKnown && eventState.Synced),
 		report.Timestamp,
 	)
+	scan.readiness = buildReadinessProjection(snapshot.ClusterID(), resources.Pods,
+		resources.PodWarningEvents,
+		podStateKnown && podState.Synced,
+		eventStateKnown && eventState.Synced,
+		podState.ObservedAt, eventState.ObservedAt)
 
 	resourceAnalysis := buildResourceAnalysis(resources, namespace)
 	scan.AllWorkloads = resourceAnalysis.Workloads
@@ -95,7 +101,7 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 		scan.cisResult = &result
 	}
 
-	recommendations, savings := buildNodeOptimization(resources, report)
+	recommendations, savings := buildNodeOptimization(resources, report, nodeOptimizationSnapshotMetadata(snapshot))
 	scan.nodeOptimization = recommendations
 	scan.nodeOptimizationSavings = savings
 

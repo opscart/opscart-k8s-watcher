@@ -33,8 +33,8 @@ var (
 func main() {
 	rootCmd := &cobra.Command{
 		Use:   "opscart-dashboard",
-		Short: "OpsCart cloud cost dashboard server",
-		Long: `Serves a live cloud cost FinOps dashboard for Kubernetes clusters.
+		Short: "OpsCart Kubernetes operational visibility dashboard",
+		Long: `Serves the OpsCart dashboard for Kubernetes incident investigation, evidence-driven diagnostics and operational visibility.
 
 Routes:
   GET  /               — HTML dashboard (auto-refreshes every 60s)
@@ -55,7 +55,7 @@ All data routes accept ?cluster=<context> to target a specific cluster.`,
 	rootCmd.Flags().String("clusters-config", "", "Path to the declarative cluster configuration")
 	rootCmd.Flags().StringVar(&clustersFlag, "clusters", "", "Comma-separated Kubernetes contexts for the sidebar selector")
 	rootCmd.Flags().StringVar(&region, "region", "", "Region override for pricing by the effective cloud provider (auto-detected from node labels if empty)")
-	rootCmd.Flags().StringVar(&pricingSource, "pricing-source", pricingSourceDefault(), "Pricing source: auto, embedded, or aws-api")
+	rootCmd.Flags().StringVar(&pricingSource, "pricing-source", pricingSourceDefault(), "Pricing source: none (default; no external pricing requests), auto, embedded, or aws-api")
 	rootCmd.Flags().StringVar(&cloudProvider, "cloud-provider", cloudProviderDefault(), "Cloud provider: auto, azure, or aws")
 	rootCmd.Flags().StringVar(&breakdown, "breakdown", "", "Cost breakdown level: '' or 'deployment'")
 	rootCmd.Flags().StringVarP(&namespace, "namespace", "n", "", "Namespace to analyze (default: all)")
@@ -96,8 +96,8 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 	signalCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 
-	if pricingSource != "auto" && pricingSource != "embedded" && pricingSource != "aws-api" {
-		return fmt.Errorf("invalid --pricing-source %q: use auto, embedded, or aws-api", pricingSource)
+	if err := validatePricingSource(pricingSource); err != nil {
+		return err
 	}
 	if _, err := analyzer.ParseCloudProviderOverride(cloudProvider); err != nil {
 		return err
@@ -110,7 +110,10 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("AI configuration: %w", err)
 	}
-	cl, factory, err := dashboardClusters(cmd)
+	if aiConfig.Enabled && strings.HasPrefix(strings.ToLower(aiConfig.BaseURL), "http:") {
+		log.Print("AI provider uses unencrypted loopback HTTP. Use synthetic data and test credentials only.")
+	}
+	cl, resolver, err := dashboardClusters(cmd)
 	if err != nil {
 		return err
 	}
@@ -145,11 +148,18 @@ func runDashboard(cmd *cobra.Command, _ []string) error {
 		}
 	}()
 	srv := newServer(cl, db, retentionDays, dbPersistent)
-	if factory != nil {
-		srv.kubeClientFor = factory
+	if resolver != nil {
+		srv.kubeConfigFor = resolver
+		srv.kubeClientFor = resolver.clients()
+		contexts, err := dashboardKubectlContexts(cmd, cl)
+		if err != nil {
+			return err
+		}
+		srv.kubectlContexts = contexts
 	}
 	srv.aiProvider = aiProvider
 	srv.incidentEvidenceEnabled = aiConfig.IncidentEvidence
+	srv.logTransmission = aiConfig.LogTransmission
 	if aiProvider != nil {
 		srv.aiRuntime = newWarRoomAIRuntime(aiConfig.Provider, aiConfig.Model)
 		if err := srv.configureAITimeout(aiConfig.Timeout); err != nil {
@@ -222,11 +232,25 @@ func openDashboardStore(path string, required bool) (store.Store, bool, error) {
 	return &store.NullStore{}, false, nil
 }
 
+// pricingSourceNone is the dashboard default: no external pricing request is
+// ever made. Pools report pricing as unavailable.
+const pricingSourceNone = "none"
+
+func validatePricingSource(source string) error {
+	switch source {
+	case pricingSourceNone, "auto", "embedded", "aws-api":
+		return nil
+	}
+	return fmt.Errorf("invalid --pricing-source %q: use none, auto, embedded, or aws-api", source)
+}
+
+func pricingDisabled() bool { return pricingSource == pricingSourceNone }
+
 func pricingSourceDefault() string {
 	if value := strings.TrimSpace(os.Getenv("OPSCART_PRICING_SOURCE")); value != "" {
 		return value
 	}
-	return "auto"
+	return pricingSourceNone
 }
 
 func cloudProviderDefault() string {

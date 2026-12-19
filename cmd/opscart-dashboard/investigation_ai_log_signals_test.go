@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -39,6 +41,7 @@ func TestInvestigationAIShowsInvestigateDeeperOnlyWhenEligible(t *testing.T) {
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv := newWarRoomAITestServer([]string{"prod"}, map[string]*clusterScan{"prod": scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	srv.kubeClientFor = func(string, *apiCounters) (kubernetes.Interface, error) {
 		t.Fatal("rendering the AI tab must never call Kubernetes")
 		return nil, nil
@@ -92,6 +95,7 @@ func TestInvestigationAIPreviewDialogUsesAccurateContainerRoleWording(t *testing
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv := newWarRoomAITestServer([]string{"prod"}, map[string]*clusterScan{"prod": scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	selection := collectWarRoomAISelections(scan, "prod", db)[0]
 	capture, err := captureWarRoomAIEvidence(scan, "prod", db, selection)
 	if err != nil {
@@ -134,6 +138,7 @@ func TestInvestigationAIPreviewDialogStructuralFixes(t *testing.T) {
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
 	srv := newWarRoomAITestServer([]string{"prod"}, map[string]*clusterScan{"prod": scan}, db, provider)
 	srv.logsEnabled = true
+	srv.logTransmission = aianalysis.LogTransmissionSignals
 	selection := collectWarRoomAISelections(scan, "prod", db)[0]
 	capture, err := captureWarRoomAIEvidence(scan, "prod", db, selection)
 	if err != nil {
@@ -340,7 +345,7 @@ func TestInvestigationAIPageRemainsGeneratedAfterRefine(t *testing.T) {
 		t.Fatalf("page status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `id="ai-status">GENERATED<`) {
+	if !strings.Contains(body, `id="ai-status" data-status="GENERATED"`) {
 		t.Fatalf("expected GENERATED immediately after refine: %s", body)
 	}
 	if strings.Contains(body, "STALE") {
@@ -365,7 +370,7 @@ func TestInvestigationAIPageRemainsGeneratedAfterRefine(t *testing.T) {
 		t.Fatalf("page status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	body = rec.Body.String()
-	if !strings.Contains(body, `id="ai-status">GENERATED<`) {
+	if !strings.Contains(body, `id="ai-status" data-status="GENERATED"`) {
 		t.Fatalf("a volatile event-count/age change must not make the result stale: %s", body)
 	}
 	if provider.callCount() != 2 {
@@ -396,7 +401,7 @@ func TestInvestigationAIPageRemainsGeneratedAfterRefine(t *testing.T) {
 		t.Fatalf("page status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	body = rec.Body.String()
-	if !strings.Contains(body, `id="ai-status">STALE<`) {
+	if !strings.Contains(body, `id="ai-status" data-status="STALE"`) {
 		t.Fatalf("a new event reason (meaningful base-evidence change) must mark the result stale: %s", body)
 	}
 	if strings.Count(body, `id="ai-message"`) != 1 || strings.Contains(body, warRoomAIRefinedDisclosure) ||

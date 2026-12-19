@@ -2,7 +2,7 @@
 
 image:
   repository: ghcr.io/opscart/opscart-dashboard
-  tag: "v1.17.0"
+  tag: "v1.18.0"
   # For local development with a locally-built image (e.g. minikube):
   # the image must be loaded under the EXACT repository:tag rendered by
   # this chart — kubelet does no fuzzy matching with pullPolicy Never.
@@ -22,7 +22,7 @@ serviceAccount:
   name: opscart-dashboard
   # For Azure Workload Identity with Foundry or billing:
   # azure.workload.identity/client-id: "<the workload identity's client ID>"
-  # See docs/09-Azure-Billing.md for the full federated-credential setup.
+  # See docs/08-Azure-Billing.md for the full federated-credential setup.
   annotations: {}
 
 service:
@@ -38,10 +38,19 @@ persistence:
 
 retentionDays: 90   # resolved incidents/events older than this are pruned each scan cycle; 0 = keep forever
 
+pricing:
+  # Dashboard-only pricing source. "none" (default) makes no external pricing
+  # request; node pools report pricing as unavailable. Opt in with "auto" or
+  # "embedded" (public Azure Retail Prices API for Azure nodes) or "aws-api"
+  # (AWS Price List API; needs AWS credentials, for example workload identity).
+  # The opscart-scan CLI has its own --pricing-source and is unaffected.
+  source: none
+
 logs:
   # Live, bounded current/previous container log preview on Investigation pages.
   # Set false to disable the preview and remove pods/log RBAC.
   enabled: true
+  transmission: "off" # AI maximum: off, signals, or excerpts; independent of local viewing
 
 ai:
   # Manual War Room AI analysis only; no analysis is triggered automatically.
@@ -57,7 +66,7 @@ ai:
 
 azureBilling:
   # Real Azure Cost Management billing, disabled by default. See
-  # docs/09-Azure-Billing.md for the required Azure permissions, Workload
+  # docs/08-Azure-Billing.md for the required Azure permissions, Workload
   # Identity federated-credential setup, and how to reconcile figures
   # against the Azure Portal.
   enabled: false

@@ -13,7 +13,8 @@ import (
 
 // NodeOptimizationStatus describes the outcome of a same-shape placement
 // simulation. The simulator is intentionally narrower than the Kubernetes
-// scheduler: it models CPU and memory requests only in this first slice.
+// scheduler. Only the blocked_* statuses prove a removal infeasible;
+// placement_not_found means the deterministic heuristic found no assignment.
 type NodeOptimizationStatus string
 
 const (
@@ -23,6 +24,10 @@ const (
 	NodeOptimizationBlockedEligibility NodeOptimizationStatus = "blocked_no_eligible_nodes"
 	NodeOptimizationPlacementNotFound  NodeOptimizationStatus = "placement_not_found"
 	NodeOptimizationInvalidInput       NodeOptimizationStatus = "invalid_input"
+	// NodeOptimizationBudgetExceeded means the simulation stopped before it
+	// could find a fit or evaluate every removal candidate. It is never a fit
+	// and never a proof that no fit exists.
+	NodeOptimizationBudgetExceeded NodeOptimizationStatus = "budget_exceeded"
 )
 
 // NodeOptimizationPodInput is the scheduler-independent Pod demand consumed by
@@ -50,6 +55,11 @@ type NodeOptimizationPodInput struct {
 	requiredAffinityTerms     []nodeOptimizationRequiredPodAffinityTerm
 	requiredAntiAffinityTerms []nodeOptimizationRequiredPodAffinityTerm
 	interPodAffinityState     *nodeOptimizationInterPodAffinityState
+
+	// sourceNodeName is the node the Pod runs on in the snapshot. Eligibility
+	// proofs apply only to Pods on the removed node (see
+	// nodeOptimizationPodMustMove).
+	sourceNodeName string
 }
 
 // NodeOptimizationInput describes a same-SKU node-count scenario.
@@ -64,6 +74,9 @@ type NodeOptimizationInput struct {
 
 	NodeCPUCapacityMilli    int64
 	NodeMemoryCapacityBytes int64
+	// NodePodCapacity is the per-node allocatable Pod count available to the
+	// simulated Pods. It must be positive: Pod density is never unlimited.
+	NodePodCapacity int64
 
 	// CandidateNodeNames gives the otherwise same-shape bins stable identities.
 	// When present, it must contain exactly CandidateNodes unique, non-empty names.
@@ -74,6 +87,12 @@ type NodeOptimizationInput struct {
 	// N-1 attempt. Topology domain and fixed-Pod counts must exclude it.
 	removedNodeName string
 
+	// fixedLoads is per-node demand that cannot move (static Pods), and
+	// unavailableNodes are candidate nodes that accept no new Pods (not
+	// Ready=True, or cordoned). Both are set only by the snapshot pipeline.
+	fixedLoads       map[string]nodeOptimizationNodeLoad
+	unavailableNodes map[string]struct{}
+
 	Pods []NodeOptimizationPodInput
 }
 
@@ -83,10 +102,16 @@ type NodeOptimizationBlocker struct {
 	Reason  string
 	Pod     string
 	Message string
+	// Shortfalls are exact quantities for capacity blockers; nil otherwise.
+	Shortfalls []NodeOptimizationShortfall
 }
 
 // NodeOptimizationResult is the deterministic result of a same-shape
-// CPU/memory placement simulation.
+// CPU, memory and Pod-count placement simulation.
+//
+// Candidate capacity is usable capacity: the free CPU, memory and Pod slots
+// of the UsableCandidateNodes retained nodes that can receive a simulated Pod.
+// Headroom is that capacity minus the simulated Pods' requests.
 //
 // PlacementFound means this simulator found a placement under the modeled
 // constraints. It must not be presented as equivalent to Kubernetes scheduler
@@ -103,6 +128,8 @@ type NodeOptimizationResult struct {
 
 	CandidateCPUCapacityMilli    int64
 	CandidateMemoryCapacityBytes int64
+	CandidatePodCapacity         int64
+	UsableCandidateNodes         int
 
 	CPUHeadroomMilli    int64
 	MemoryHeadroomBytes int64
@@ -139,6 +166,13 @@ type NodeOptimizationSnapshotSummary struct {
 	UnscopedEvidenceIncomplete    bool
 	SkippedPoolCount              int
 	Warnings                      []string
+	// SimulationBudget is the work budget this pass's simulations shared.
+	SimulationBudget NodeOptimizationSimulationBudget
+	// SingleNodePools have no N-1 candidate; they are reported, not dropped.
+	SingleNodePools []NodeOptimizationSingleNodePool
+	// Snapshot identifies the acquisition snapshot the inputs came from. The
+	// builder cannot observe it; callers that know it set it.
+	Snapshot NodeOptimizationSnapshotMetadata
 }
 
 // NodeOptimizationPoolEvidence records incomplete or unsupported evidence for
@@ -154,6 +188,8 @@ type NodeOptimizationPoolEvidence struct {
 	DuplicateNodeCount            int
 	UnsupportedConstraintPodCount int
 	Warnings                      []string
+	// NodeNames lists a skipped pool's nodes, none of which was evaluated.
+	NodeNames []string
 }
 
 // NodeOptimizationScenario is one N-1 same-shape pool simulation derived from
@@ -172,6 +208,13 @@ type NodeOptimizationScenario struct {
 	// positive recommendation exposes exactly one assignment per movable Pod.
 	movablePodKeys []string
 	Simulation     NodeOptimizationResult
+	// Work is the simulation work this scenario consumed from the pass budget.
+	Work NodeOptimizationSimulationWork
+	// CandidateOutcomes has one entry per pool node in name order.
+	CandidateOutcomes []NodeOptimizationCandidateOutcome
+	// Disclosure and FixedOverhead describe the selected candidate.
+	Disclosure    NodeOptimizationCandidateDisclosure
+	FixedOverhead NodeOptimizationFixedOverhead
 }
 
 // BuildNMinusOneNodeOptimizationScenariosFromSnapshots constructs one same-shape
@@ -183,7 +226,7 @@ func BuildNMinusOneNodeOptimizationScenariosFromSnapshots(
 	nodeInfos []models.NodeInfo,
 	pods []corev1.Pod,
 ) NodeOptimizationSnapshotSummary {
-	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, nil, nil)
+	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, nil, nil, newNodeOptimizationWorkBudget(nodeOptimizationDefaultWorkLimit))
 }
 
 // BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence adds
@@ -194,7 +237,7 @@ func BuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidence(
 	pods []corev1.Pod,
 	evidence NodeOptimizationSchedulingEvidence,
 ) NodeOptimizationSnapshotSummary {
-	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &evidence, nil)
+	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &evidence, nil, newNodeOptimizationWorkBudget(nodeOptimizationDefaultWorkLimit))
 }
 
 // BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence adds
@@ -206,7 +249,7 @@ func BuildNMinusOneNodeOptimizationScenariosWithSchedulingAndStorageEvidence(
 	schedulingEvidence NodeOptimizationSchedulingEvidence,
 	storageEvidence NodeOptimizationStorageEvidence,
 ) NodeOptimizationSnapshotSummary {
-	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &schedulingEvidence, &storageEvidence)
+	return buildNMinusOneNodeOptimizationScenarios(nodeInfos, pods, &schedulingEvidence, &storageEvidence, newNodeOptimizationWorkBudget(nodeOptimizationDefaultWorkLimit))
 }
 
 func buildNMinusOneNodeOptimizationScenarios(
@@ -214,6 +257,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 	pods []corev1.Pod,
 	evidence *NodeOptimizationSchedulingEvidence,
 	storageEvidence *NodeOptimizationStorageEvidence,
+	budget *nodeOptimizationWorkBudget,
 ) (summary NodeOptimizationSnapshotSummary) {
 	type poolSnapshot struct {
 		key       CostPoolKey
@@ -263,6 +307,17 @@ func buildNMinusOneNodeOptimizationScenarios(
 	knownNodes := make(map[string]struct{}, len(nodeInfos))
 	nodeKeys := make(map[string]*CostPoolKey, len(nodeInfos))
 	pools := make(map[CostPoolKey]*poolSnapshot)
+	// Skipped pools list their nodes so each can be reported as a candidate
+	// not evaluated for lack of evidence. This runs before the deferred sort
+	// above copies the pool evidence.
+	defer func() {
+		for key, scoped := range poolEvidenceByKey {
+			if pool := pools[key]; pool != nil && scoped.Skipped {
+				scoped.NodeNames = append([]string(nil), pool.nodeNames...)
+				sort.Strings(scoped.NodeNames)
+			}
+		}
+	}()
 
 	nodeNameCounts := make(map[string]int, len(nodeInfos))
 	for _, info := range nodeInfos {
@@ -397,6 +452,8 @@ func buildNMinusOneNodeOptimizationScenarios(
 	eligibilityWarningsByPool := make(map[CostPoolKey][]string)
 	daemonSetsByPool := make(map[CostPoolKey]map[daemonSetKey]*daemonSetObservation)
 	unsupportedConstraintsByPool := make(map[CostPoolKey][]string)
+	staticLoadsByPool := make(map[CostPoolKey]map[string]nodeOptimizationNodeLoad)
+	staticPodsByPool := make(map[CostPoolKey]map[string][]string)
 
 	podNameCounts := make(map[string]int, len(pods))
 	persistentVolumeClaimPodCounts := make(map[string]int)
@@ -580,6 +637,56 @@ func buildNMinusOneNodeOptimizationScenarios(
 			))
 		}
 
+		// Static Pods stay on their node: they are fixed load there, are never
+		// relocated, and remain inter-Pod and topology residents above.
+		static, staticReason := classifyStaticPod(pod)
+		if staticReason != "" {
+			warning := fmt.Sprintf(
+				"pod %s/%s (%s): %s",
+				input.Namespace,
+				input.PodName,
+				nodeOptimizationReasonStaticPodUnverified,
+				staticReason,
+			)
+			summary.UnresolvedPodCount++
+			summary.EvidenceIncomplete = true
+			summary.Warnings = append(summary.Warnings, warning)
+			scoped := markPoolSkipped(key)
+			scoped.EvidenceIncomplete = true
+			scoped.UnresolvedPodCount++
+			scoped.Warnings = append(scoped.Warnings, warning)
+			continue
+		}
+		if static {
+			loads := staticLoadsByPool[key]
+			if loads == nil {
+				loads = make(map[string]nodeOptimizationNodeLoad)
+				staticLoadsByPool[key] = loads
+			}
+			load, ok := loads[input.NodeName].add(input.CPURequestMilli, input.MemoryRequestBytes)
+			if !ok {
+				warning := fmt.Sprintf(
+					"pool %s skipped because static Pod load on node %s exceeds the int64 representable range",
+					key.PoolName,
+					input.NodeName,
+				)
+				summary.EvidenceIncomplete = true
+				summary.Warnings = append(summary.Warnings, warning)
+				scoped := markPoolSkipped(key)
+				scoped.EvidenceIncomplete = true
+				scoped.Warnings = append(scoped.Warnings, warning)
+				continue
+			}
+			loads[input.NodeName] = load
+			names := staticPodsByPool[key]
+			if names == nil {
+				names = make(map[string][]string)
+				staticPodsByPool[key] = names
+			}
+			names[input.NodeName] = append(names[input.NodeName], input.Namespace+"/"+input.PodName)
+			continue
+		}
+
 		if input.WorkloadKind != "DaemonSet" {
 			if reason := unsupportedPodSchedulingConstraintReason(pod, storageEvidence != nil); reason != "" {
 				summary.UnsupportedConstraintPodCount++
@@ -700,9 +807,22 @@ func buildNMinusOneNodeOptimizationScenarios(
 			Name:               input.PodName,
 			CPURequestMilli:    input.CPURequestMilli,
 			MemoryRequestBytes: input.MemoryRequestBytes,
+			sourceNodeName:     input.NodeName,
 		})
 		movablePodsByPool[key] = append(movablePodsByPool[key], pod)
 	}
+
+	// Cluster scheduling nodes are the same for every pool and Pod of this
+	// pass; consumers copy what they keep.
+	var clusterSchedulingNodes []NodeOptimizationSchedulingNode
+	if evidence != nil {
+		clusterSchedulingNodes = allSchedulingNodes(*evidence)
+	}
+
+	// Scenarios are built in pool order, and their simulations run afterwards
+	// against one budget for the whole pass (node_optimization_budget.go).
+	var scenarios []NodeOptimizationScenario
+	var simulations []nodeOptimizationPoolSimulation
 
 	keys := make([]CostPoolKey, 0, len(pools))
 	for key := range pools {
@@ -766,6 +886,9 @@ func buildNMinusOneNodeOptimizationScenarios(
 		}
 
 		var schedulingCaveats []string
+		var podCapacity int64
+		var unavailable map[string]struct{}
+		var nodeStates map[string]nodeOptimizationNodeState
 		scenarioPods := append([]NodeOptimizationPodInput(nil), podsByPool[key]...)
 		if evidence != nil {
 			nodes := schedulingNodesForPool(*evidence, key)
@@ -783,8 +906,26 @@ func buildNMinusOneNodeOptimizationScenarios(
 				scoped.Warnings = append(scoped.Warnings, warning)
 				continue
 			}
+			capacity, evidenceWarning := poolNodeEvidenceReason(key.PoolName, nodes)
+			if evidenceWarning != "" {
+				summary.EvidenceIncomplete = true
+				summary.Warnings = append(summary.Warnings, evidenceWarning)
+				scoped := markPoolSkipped(key)
+				scoped.EvidenceIncomplete = true
+				scoped.Warnings = append(scoped.Warnings, evidenceWarning)
+				continue
+			}
+			podCapacity = capacity
+			unavailable = unavailableNodeNames(nodes)
+			nodeStates = make(map[string]nodeOptimizationNodeState, len(nodes))
+			for _, node := range nodes {
+				nodeStates[node.Name] = nodeOptimizationNodeState{readiness: node.Readiness, unschedulable: node.Unschedulable}
+			}
+			// Relocated Pods may only go to nodes that accept new Pods;
+			// DaemonSet overhead below is still checked against every node.
+			destinationNodes := availableSchedulingNodes(nodes)
 			interPodAffinityState := buildNodeOptimizationInterPodAffinityState(
-				allSchedulingNodes(*evidence),
+				clusterSchedulingNodes,
 				eligibleTopologyPods,
 				movablePodsByPool[key],
 			)
@@ -796,7 +937,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 
 			var unsupported []string
 			for i, pod := range movablePodsByPool[key] {
-				eligible, reason := podEligibleNodeNames(pod, nodes, true)
+				eligible, reason := podEligibleNodeNames(pod, destinationNodes, true)
 				if reason != "" {
 					summary.UnsupportedConstraintPodCount++
 					unsupported = append(unsupported, fmt.Sprintf("pod %s/%s: %s", pod.Namespace, pod.Name, reason))
@@ -823,7 +964,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 
 				topologyConstraints, topologyReason := buildNodeOptimizationTopologySpreadConstraints(
 					pod,
-					allSchedulingNodes(*evidence),
+					clusterSchedulingNodes,
 					eligibleTopologyPods,
 					movablePodsByPool[key],
 				)
@@ -849,9 +990,10 @@ func buildNMinusOneNodeOptimizationScenarios(
 			// existing fail-closed guarantee that their hard taints and required
 			// affinity are compatible with every node on which that overhead is
 			// assumed. Their nodeSelector was already evidenced by distinct-node
-			// observed coverage and remains outside this check.
+			// observed coverage and remains outside this check, and the
+			// controller-injected node-name affinity is recognized there.
 			for _, pod := range daemonPodsByPool[key] {
-				eligible, reason := podEligibleNodeNames(pod, nodes, false)
+				eligible, reason := daemonSetPodEligibleNodeNames(pod, nodes)
 				if reason != "" {
 					summary.UnsupportedConstraintPodCount++
 					unsupported = append(unsupported, fmt.Sprintf("DaemonSet pod %s/%s: %s", pod.Namespace, pod.Name, reason))
@@ -883,7 +1025,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 				continue
 			}
 		} else {
-			for i, pod := range movablePodsByPool[key] {
+			for _, pod := range movablePodsByPool[key] {
 				if podReferencesPersistentVolumeClaim(pod) {
 					summary.UnsupportedConstraintPodCount++
 					unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
@@ -911,7 +1053,6 @@ func buildNMinusOneNodeOptimizationScenarios(
 					))
 					continue
 				}
-				scenarioPods[i].EligibleNodeNames = append([]string{}, pool.nodeNames...)
 			}
 		}
 
@@ -925,6 +1066,22 @@ func buildNMinusOneNodeOptimizationScenarios(
 			summary.Warnings = append(summary.Warnings, warning)
 			scoped := markPoolSkipped(key)
 			scoped.UnsupportedConstraintPodCount += len(blockers)
+			scoped.Warnings = append(scoped.Warnings, warning)
+			continue
+		}
+
+		if evidence == nil {
+			// Readiness and allocatable Pod count come from Kubernetes Node
+			// objects only; without them no placement can be trusted.
+			warning := fmt.Sprintf(
+				"pool %s skipped (%s): node readiness and allocatable Pod count require Kubernetes Node scheduling evidence",
+				key.PoolName,
+				nodeOptimizationReasonSchedulingEvidenceRequired,
+			)
+			summary.EvidenceIncomplete = true
+			summary.Warnings = append(summary.Warnings, warning)
+			scoped := markPoolSkipped(key)
+			scoped.EvidenceIncomplete = true
 			scoped.Warnings = append(scoped.Warnings, warning)
 			continue
 		}
@@ -943,6 +1100,9 @@ func buildNMinusOneNodeOptimizationScenarios(
 			continue
 		}
 		if pool.nodeCount < 2 {
+			summary.SingleNodePools = append(summary.SingleNodePools, NodeOptimizationSingleNodePool{
+				PoolKey: key, NodeName: pool.nodeNames[0],
+			})
 			continue
 		}
 
@@ -1064,32 +1224,64 @@ func buildNMinusOneNodeOptimizationScenarios(
 			continue
 		}
 
-		removedNodeName, candidateNodeNames, simulation := simulateNMinusOneNodeRemoval(
-			key,
-			pool.nodeNames,
-			usableCPUPerNode,
-			usableMemPerNode,
-			scenarioPods,
-		)
+		// Each DaemonSet observed on every pool node holds one Pod slot per
+		// node, exactly as it holds its CPU and memory requests.
+		usablePodsPerNode := podCapacity - int64(daemonSetCount)
+		if usablePodsPerNode <= 0 {
+			summary.EvidenceIncomplete = true
+			warning := fmt.Sprintf(
+				"pool %s skipped because %d DaemonSet Pods per node leave no allocatable Pod slots of %d for movable workloads",
+				key.PoolName,
+				daemonSetCount,
+				podCapacity,
+			)
+			summary.Warnings = append(summary.Warnings, warning)
+			scoped := markPoolSkipped(key)
+			scoped.EvidenceIncomplete = true
+			scoped.Warnings = append(scoped.Warnings, warning)
+			continue
+		}
+
+		simulations = append(simulations, nodeOptimizationPoolSimulation{
+			key:              key,
+			nodeNames:        pool.nodeNames,
+			cpuMilli:         usableCPUPerNode,
+			memBytes:         usableMemPerNode,
+			podCapacity:      usablePodsPerNode,
+			pods:             scenarioPods,
+			fixedLoads:       staticLoadsByPool[key],
+			unavailableNodes: unavailable,
+			nodeStates:       nodeStates,
+			staticPods:       staticPodsByPool[key],
+		})
 
 		caveats := append([]string(nil), schedulingCaveats...)
 		caveats = append(caveats, eligibilityWarningsByPool[key]...)
 		sort.Strings(caveats)
 
-		summary.Scenarios = append(summary.Scenarios, NodeOptimizationScenario{
+		scenarios = append(scenarios, NodeOptimizationScenario{
 			PoolKey:                     key,
-			RemovedNodeName:             removedNodeName,
-			CandidateNodeNames:          append([]string(nil), candidateNodeNames...),
 			EligiblePodCount:            len(scenarioPods),
 			DaemonSetCount:              daemonSetCount,
 			DaemonSetCPUPerNodeMilli:    daemonCPUPerNode,
 			DaemonSetMemoryPerNodeBytes: daemonMemPerNode,
 			SchedulingCaveats:           caveats,
-			VerifiedChecks:              nodeOptimizationScenarioVerifiedChecks(movablePodsByPool[key], evidence != nil, storageEvidence != nil, daemonSetCount),
+			VerifiedChecks:              nodeOptimizationScenarioVerifiedChecks(movablePodsByPool[key], evidence != nil, storageEvidence != nil, daemonSetCount, len(staticPodsByPool[key]) > 0),
 			movablePodKeys:              nodeOptimizationMovablePodKeys(movablePodsByPool[key]),
-			Simulation:                  simulation,
 		})
 	}
+
+	outcomes := simulateNodeOptimizationPools(simulations, budget)
+	for i, outcome := range outcomes {
+		scenario := scenarios[i]
+		finishNodeOptimizationScenario(&scenario, outcome, simulations[i])
+		if outcome.work.BudgetExceeded {
+			summary.SimulationBudget.BudgetExceededPoolCount++
+		}
+		summary.Scenarios = append(summary.Scenarios, scenario)
+	}
+	summary.SimulationBudget.WorkLimit = budget.limit
+	summary.SimulationBudget.WorkUsed = budget.used
 
 	return summary
 }

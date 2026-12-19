@@ -21,7 +21,7 @@ func TestDegradedAcquisitionNeverResolvesIncidents(t *testing.T) {
 	}
 	defer db.Close()
 	incident := store.IncidentData{Fingerprint: "apps/Deployment/web/crashloop", Namespace: "apps", Resource: "web", IssueType: "crashloop", Severity: "critical"}
-	if _, err := persistCompleteIncidentBatch(db, "a", "scan-1", []store.IncidentData{incident}); err != nil {
+	if _, err := persistCompleteIncidentBatch(db, "a", "scan-1", []store.IncidentData{incident}, alwaysTrusted); err != nil {
 		t.Fatal(err)
 	}
 	active := func() int {

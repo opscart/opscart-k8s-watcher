@@ -18,6 +18,10 @@ import (
 // handleInvestigationAIPage.
 type investigationAIPageData struct {
 	IncidentEvidenceEnabled bool
+	LogExcerptsAllowed      bool
+	// LocalLogReads reports that this server reads container logs on
+	// request at all; AI log sharing is a separate policy.
+	LocalLogReads bool
 	investigationSidebarFields
 	investigationTabs
 
@@ -65,10 +69,21 @@ type investigationAIPageData struct {
 	PodName         string
 	ContainerName   string
 	NodeName        string
+	NodePool        string
 	IssueType       string
 	WorkloadLabel   string
 	NamespaceScoped bool
 	NodeScoped      bool
+	// Severity is the issue's severity in the latest scan, or, when the issue
+	// is no longer in it, the severity captured with the cached result
+	// (SeverityFromRecord).
+	Severity           string
+	SeverityFromRecord bool
+
+	// RuntimeProvider and RuntimeModel are the configured provider and model,
+	// named before any request is previewed or sent.
+	RuntimeProvider string
+	RuntimeModel    string
 
 	EvidenceCaptured string
 	GeneratedAt      string
@@ -76,6 +91,10 @@ type investigationAIPageData struct {
 	Model            string
 	ConfidenceClass  string
 	Result           *aianalysis.AnalysisResponse
+	// IncidentResult reports that Result was generated under the incident
+	// investigation contract, whose finding and action carry evidence
+	// references; otherwise it is a scan assessment.
+	IncidentResult bool
 
 	// GenerationEvidence is the exact sanitized evidence a cached result was
 	// generated from (GENERATED/STALE) — never rebuilt from the current
@@ -86,6 +105,9 @@ type investigationAIPageData struct {
 	// GenerationSnapshot is the previewed snapshot the result was generated from.
 	GenerationSnapshot string
 	CurrentEvidence    []aianalysis.EvidenceItem
+	// resultGenerated is when the shown result was generated. A preview
+	// captured before it is superseded and never offered as the next one.
+	resultGenerated time.Time
 
 	CanGenerate bool
 	Regenerate  bool
@@ -206,10 +228,12 @@ func (srv *server) handleInvestigationAIPage(w http.ResponseWriter, r *http.Requ
 	state.mu.RUnlock()
 
 	data := srv.buildInvestigationAIPageData(scan, cluster, selector, from)
-	if id := r.URL.Query().Get("snapshot"); id != "" && srv.incidentEvidenceEnabled && data.CanGenerate {
+	if id := r.URL.Query().Get("snapshot"); id != "" && data.CanGenerate {
 		// A snapshot the shown result was generated from is listed with that result,
-		// not offered again as a preview.
-		if snapshot, found := srv.evidenceSnapshots().get(id, cluster, selector); found && id != data.GenerationSnapshot {
+		// not offered again as a preview; nor is one captured before that result
+		// (a URL left over from an earlier preview), so it cannot become the next
+		// request. Submission still validates any snapshot on its own.
+		if snapshot, found := srv.evidenceSnapshots().get(id, cluster, selector); found && id != data.GenerationSnapshot && (data.Result == nil || snapshot.captured.After(data.resultGenerated)) && snapshot.logTransmission == srv.logTransmission && srv.permitsAIRequest(aianalysis.AnalysisRequest{IncidentInvestigation: snapshot.incident, Evidence: snapshot.evidence()}) {
 			data.Previewed = newPreviewedEvidence(snapshot)
 		}
 	}
@@ -228,13 +252,21 @@ func (srv *server) buildInvestigationAIPageData(scan *clusterScan, cluster, sele
 		investigationSidebarFields: srv.buildInvestigationSidebar(cluster, scan, from),
 		investigationTabs:          tabs,
 		IncidentEvidenceEnabled:    srv.incidentEvidenceEnabled,
+		LogExcerptsAllowed:         srv.permitsLogExcerpts(),
+		LocalLogReads:              srv.logsEnabled && srv.podLogReader != nil,
 		Selector:                   selector,
 		Endpoint:                   warRoomAIEndpoint(cluster),
 		EvidencePreviewEndpoint:    evidencePreviewEndpoint(cluster),
 		LogSignalsPreviewEndpoint:  aiLogSignalsPreviewEndpoint(cluster),
 		RefineEndpoint:             aiRefineEndpoint(cluster),
 		AITimeoutMillis:            srv.aiTimeout.Milliseconds(),
-		ScannedAtMs:                time.Now().UnixMilli(),
+	}
+	// This tab never reads Kubernetes: its freshness is the last scan.
+	if last := srv.getState(cluster).availability(time.Now()).LastScan; !last.IsZero() {
+		data.ScannedAtMs = last.UnixMilli()
+	}
+	if enabled {
+		data.RuntimeProvider, data.RuntimeModel = srv.aiRuntime.providerName, srv.aiRuntime.model
 	}
 	data.BackURL = "/warroom?cluster=" + url.QueryEscape(cluster)
 	if from == "incidents" {
@@ -274,10 +306,19 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 	}
 
 	entry, hasEntry := srv.aiRuntime.cache.latest(cluster, selector)
+	if hasEntry && !srv.permitsCachedAI(entry) {
+		hasEntry = false
+	}
 	selection, err := findWarRoomAISelection(scan, cluster, srv.db, selector)
 	if err != nil {
 		if hasEntry {
 			populateInvestigationAIFromEntry(&data, entry)
+			// The issue left the latest scan: identify it as the result captured it.
+			if issue := entry.BaseCapture.Selection.Issue; issue.Type != "" {
+				populateInvestigationAIIdentity(&data, issue)
+				data.SeverityFromRecord = true
+				data.EvidenceTabHref = investigationEvidenceHref(issue, cluster, from)
+			}
 			if entry.Refined && entry.RuntimeKey == srv.aiRuntime.key() && entry.BaseCapture.Hash == entry.BaseEvidenceHash &&
 				entry.BaseCapture.Selection.Selector == selector && entry.ResolvedNamespace != "" && entry.ResolvedPodName != "" {
 				if incident, episodeErr := warRoomAIIncident(srv.db, cluster, entry.BaseCapture.Selection.Fingerprint, entry.BaseCapture.Selection.Issue); episodeErr == nil &&
@@ -286,7 +327,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 					data.Message = warRoomAIRefinedDisclosure
 					data.CurrentEvidence = cloneEvidenceItems(entry.BaseCapture.Request.Evidence)
 					data.EvidenceTabHref = investigationEvidenceHref(entry.BaseCapture.Selection.Issue, cluster, from)
-					if srv.logsEnabled && !srv.incidentEvidenceEnabled {
+					if srv.permitsLogSignals() && !srv.incidentEvidenceEnabled {
 						data.CanInvestigateDeeper = true
 					}
 					return data
@@ -336,7 +377,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 		}
 		data.CanGenerate = true
 		data.Regenerate = true
-		if srv.logsEnabled && !srv.incidentEvidenceEnabled {
+		if srv.permitsLogSignals() && !srv.incidentEvidenceEnabled {
 			if _, _, _, err := resolveAILogSignalsTargetWithFallback(scan, cluster, srv.db, selector, srv.aiRuntime.cache); err == nil {
 				data.CanInvestigateDeeper = true
 			}
@@ -364,10 +405,12 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 func populateInvestigationAIIdentity(data *investigationAIPageData, issue warRoomIssue) {
 	data.IssueType = issue.Type
 	data.Namespace = issue.Namespace
+	data.Severity = issue.Severity
 	switch {
 	case issue.IsNode:
 		data.NodeScoped = true
 		data.NodeName = issue.Resource
+		data.NodePool = issue.NodePool
 	case isNamespaceFinding(issue):
 		data.NamespaceScoped = true
 	default:
@@ -393,8 +436,10 @@ func populateInvestigationAIFromEntry(data *investigationAIPageData, entry warRo
 	data.GeneratedAt = formatWarRoomAITime(entry.GeneratedAt)
 	data.GenerationEvidence = entry.Evidence
 	data.GenerationSnapshot = entry.SnapshotID
+	data.resultGenerated = entry.GeneratedAt
 	data.ConfidenceClass = warRoomAIConfidenceClass(entry.Response.Confidence)
 	data.Refined = entry.Refined
+	data.IncidentResult = entry.IncidentEvidence
 	response := entry.Response
 	data.Result = &response
 }
@@ -437,6 +482,7 @@ var getInvestigationAITmpl = sync.OnceValue(func() *template.Template {
 			ParseFS(templateFS,
 				"templates/base.html",
 				"templates/sidebar.html",
+				"templates/investigation_header.html",
 				"templates/investigation_tabs.html",
 				"templates/investigation_ai.html"),
 	)
