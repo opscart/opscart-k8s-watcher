@@ -18,7 +18,7 @@ total alongside this estimate — a separate, disabled-by-default feature. See
 
 | Provider | Detection evidence | Pricing source | Initial coverage |
 |---|---|---|---|
-| Azure | `spec.providerID` starts with `azure://` | Azure | `spec.providerID` starts with `azure://` | Embedded catalog + Azure Retail Prices API fallback | Compatible Azure worker VM SKUs; catalog entries may also provide Spot and RI data |
+| Azure | `spec.providerID` starts with `azure://` | Azure | `spec.providerID` starts with `azure://` | Azure Retail Prices API | Compatible Azure worker VM SKUs; catalog entries may also provide Spot and RI data |
 | AWS | `spec.providerID` starts with `aws://` | Optional AWS Price List Query API | EC2 Linux, shared-tenancy, no-preinstalled-software On-Demand compute in USD |
 | Unknown | No supported providerID evidence | None | Pricing unavailable |
 | Mixed | More than one detected provider | Provider-specific | Only nodes resolved by their own provider are included |
@@ -29,21 +29,29 @@ labels. EKS node groups and capacity types come from
 
 ## Configuration
 
-The dashboard and `opscart-scan cloud-costs` support:
+The dashboard defaults to `--pricing-source=none` (no external pricing request;
+pools report pricing as unavailable). Existing dashboard installations that
+relied on automatic Azure pricing must opt in with `--pricing-source=auto`
+(Helm: `pricing.source=auto`). `opscart-scan cloud-costs` keeps `auto` as its
+default. Both support:
 
 | CLI flag | Environment variable | Default | Purpose |
 |---|---|---|---|
 | `--cloud-provider=auto\|azure\|aws` | `OPSCART_CLOUD_PROVIDER` | `auto` | Use detected provider evidence or an explicit development override |
-| `--pricing-source=auto\|embedded\|aws-api` | `OPSCART_PRICING_SOURCE` | `auto` | Enable the applicable pricing backend |
+| `--pricing-source=auto\|embedded\|aws-api` (dashboard also `none`) | `OPSCART_PRICING_SOURCE` | CLI `auto`; dashboard `none` | Enable the applicable pricing backend |
 | `--region=<region>` | — | Node label | Override the region used by the effective provider |
 
-In `auto` pricing-source mode, Azure first uses the embedded catalog. When an
-Azure VM SKU is not present in the embedded catalog, OpsCart falls back to the
-public Azure Retail Prices API for an exact Linux Consumption price in the
-detected region. AWS pricing remains disabled unless `aws-api` is explicitly
-selected.
+For Azure nodes, `auto` and `embedded` behave identically: both query the public
+Azure Retail Prices API for an exact Linux Consumption price in the detected
+region, so **both can initiate external requests to `prices.azure.com`**. The
+name `embedded` is historical. Successful lookups are cached for 24 hours per
+SKU, region, OS and capacity type; failed or unmatched lookups are not cached
+and are retried on later passes. The CLI default is `auto`, so CLI cost
+commands on Azure clusters make these requests. The dashboard default is `none`,
+and **only `none` guarantees that the dashboard makes no pricing requests**.
+AWS pricing remains disabled unless `aws-api` is explicitly selected.
 
-Azure Retail Prices API fallback does not require Azure credentials. AWS queries
+The Azure Retail Prices API does not require Azure credentials. AWS queries
 occur only when `aws-api` is explicitly selected. A manual AWS provider override does not
 bypass this opt-in.
 
@@ -54,52 +62,28 @@ Azure prices as an Unknown-provider fallback.
 ## Azure pricing
 ### Azure price resolution
 
-OpsCart resolves Azure worker-node pricing using an embedded-first strategy:
+OpsCart resolves Azure worker-node prices only from the public Azure Retail
+Prices API. The bundled VM catalog in `pkg/analyzer` is not consulted when
+pricing nodes: static catalog values never become dollar figures.
 
 ```text
-Azure node
+Azure node (auto or embedded mode)
     │
     ▼
-Embedded SKU available?
+Azure Retail Prices API (exact Linux Consumption price, detected region)
     │
  ┌──┴───┐
-Yes     No
+found   not found / error
  │       │
  ▼       ▼
-Embedded  Azure Retail
-price     Prices API
- │       │
- └───┬───┘
-     ▼
-Node-pool estimate
+Node-pool   Pricing unavailable
+estimate    for that pool
 ```
 
-The embedded catalog remains the preferred source because it can provide
-Pay-As-You-Go, Spot, and reservation pricing information. When a VM SKU is
-missing from the catalog, OpsCart queries the Azure Retail Prices API for an
-exact Linux On-Demand Consumption price in the detected region.
-
-API-resolved SKUs do not receive fabricated Spot or reservation savings.
-
-Azure pricing uses an embedded catalog first. Compatible node instance-type
-labels are matched directly to catalog SKUs, preserving the existing bundled
-Pay-As-You-Go, Spot, and reservation pricing data.
-
-When an exact Azure VM SKU is not present in the embedded catalog, OpsCart
-queries the public Azure Retail Prices API using the VM SKU and region. The
-fallback selects an exact Linux, regular On-Demand Consumption hourly price and
-caches successful resolutions in memory.
-
-The Azure Retail Prices API fallback does not require Azure credentials. It does
-require outbound access to `prices.azure.com`.
-
-Spot and reservation savings are shown only when that information is available
-from the embedded catalog. OpsCart does not invent Spot or RI savings for a SKU
-resolved only through the Retail Prices API.
-
-If neither exact catalog pricing nor the Retail Prices API resolves the SKU,
-an actual detected Azure cluster may retain the existing Azure-only capacity
-fallback for a compatible operational estimate.
+The lookup selects an exact Linux, regular On-Demand Consumption hourly price
+by VM SKU and region. It requires outbound access to `prices.azure.com` but no
+Azure credentials. Spot pricing is not integrated and Spot nodes stay
+unavailable. API-resolved prices carry no Spot or reservation savings.
 
 ## Optional AWS public pricing
 
@@ -148,8 +132,8 @@ Plans and Reserved Instance commitments.
 ## Minikube Azure demonstration
 
 Manual override is intended for local development and demonstrations. To show
-embedded Azure pricing on Minikube, explicitly label the local node with a real
-catalog-compatible Azure SKU and region, then select Azure:
+Azure pricing on Minikube, explicitly label the local node with a real
+Azure SKU and region, then select Azure:
 
 ```bash
 kubectl label node minikube node.kubernetes.io/instance-type=Standard_D4s_v3 --overwrite
@@ -197,9 +181,8 @@ kubectl get nodes -L node.kubernetes.io/instance-type,topology.kubernetes.io/reg
 ```
 
 For Azure, confirm the node reports a real Azure VM SKU and region. OpsCart
-checks the embedded catalog first and, for missing SKUs, can query the Azure
-Retail Prices API for an exact Linux On-Demand price. If API fallback is needed,
-confirm outbound access to `prices.azure.com`.
+queries the Azure Retail Prices API for an exact Linux On-Demand price; confirm
+outbound access to `prices.azure.com`.
 
 For AWS, select `--pricing-source=aws-api`, confirm the EC2 instance type and
 region, allow `pricing:GetProducts`, and verify AWS Pricing API connectivity.

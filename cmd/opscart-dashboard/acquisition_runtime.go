@@ -384,6 +384,6 @@ func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time, 
 		Success:    true,
 		Version:    Version,
 	})
-	log.Printf("[%s] scan complete: %d namespaces, $%s/month, %d critical issues", displayName(state.ctx), len(scan.report.NamespaceCosts), formatMoney(scan.report.TotalMonthlyCost), countCriticalIssues(scan))
+	log.Printf("[%s] scan complete: %d namespaces, %d critical issues", displayName(state.ctx), len(scan.report.NamespaceCosts), countCriticalIssues(scan))
 	return true
 }

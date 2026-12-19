@@ -285,6 +285,7 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 | `persistence.size` | `1Gi` | PVC size |
 | `persistence.storageClassName` | `""` | StorageClass (empty = cluster default) |
 | `persistence.existingClaim` | `""` | Use a pre-created PVC |
+| `pricing.source` | `none` | Dashboard pricing source. `none` makes no external pricing request. `auto`/`embedded` (identical for Azure) both query the public Azure Retail Prices API for Azure nodes; only `none` guarantees no requests; `aws-api` queries the AWS Price List API. The CLI is unaffected. |
 | `logs.enabled` | `true` | Enable bounded, non-persistent current/previous container log preview |
 | `logs.transmission` | `"off"` | Maximum AI log sharing: `"off"`, `"signals"`, or `"excerpts"` |
 | `ai.enabled` | `false` | Enable manual AI analysis |
@@ -311,11 +312,32 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 ## Security
 
 - Runs as non-root (UID 65534)
-- Read-only ClusterRole (`get`/`list`; includes `pods/log` access by default and removes it when `logs.enabled=false`)
-- Core scanning requires no cloud credentials; Azure node pricing uses the public Azure Retail Prices API without credentials. Optional AWS
+- Read-only ClusterRole (`get`/`list`/`watch`; includes `get` on `pods/log` by default and removes it when `logs.enabled=false`)
+- Core scanning requires no cloud credentials; the dashboard makes no pricing requests unless `pricing.source` opts in (Azure Retail Prices API needs no credentials). Optional AWS
   public pricing uses workload identity; see
   [Cost Intelligence](../../docs/07-Cost-Intelligence.md).
 - No agents, no mutations
 - Image built FROM scratch
 - The optional `volumePermissions` init container runs as root by
   design (one-shot chown); disabled by default
+
+## Pricing (dashboard)
+
+`pricing.source` defaults to `none`: the dashboard makes **no** external pricing
+request. Node pool discovery, scheduling evidence, Capacity Simulation, Resource
+Hygiene and all operational findings work without pricing. Pool pricing is
+reported as unavailable, and the JSON monetary fields (`total_monthly_cost`,
+`monthly_cost` and per-pool costs) keep their names and types but read `0`
+because they cannot distinguish "unavailable" from zero; check each pool's
+`pricing_available` field. Zero does not mean the infrastructure is free.
+
+To opt in, set `pricing.source` to `auto` or `embedded` (public Azure Retail
+Prices API, Azure nodes only) or `aws-api` (AWS Price List API; requires AWS
+credentials such as workload identity). Any other value fails `helm template`
+and `helm install`.
+
+**Upgrading:** earlier releases priced Azure clusters automatically. After
+upgrading, pricing stays off until you set `pricing.source=auto`. The
+`opscart-scan` CLI is unaffected. The dashboard reads `OPSCART_PRICING_SOURCE`
+(the CLI reads the same variable), so do not export `none` in a shell used to
+run `opscart-scan cloud-costs`.

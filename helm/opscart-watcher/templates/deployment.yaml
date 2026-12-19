@@ -125,6 +125,11 @@ spec:
             {{- end }}
             - name: OPSCART_RETENTION_DAYS
               value: {{ .Values.retentionDays | quote }}
+            {{- if not (has .Values.pricing.source (list "none" "auto" "embedded" "aws-api")) }}
+            {{- fail (printf "pricing.source must be one of none, auto, embedded or aws-api, got %q" (toString .Values.pricing.source)) }}
+            {{- end }}
+            - name: OPSCART_PRICING_SOURCE
+              value: {{ .Values.pricing.source | quote }}
             - name: OPSCART_LOGS_ENABLED
               value: {{ .Values.logs.enabled | quote }}
             - name: OPSCART_AI_LOG_TRANSMISSION

@@ -109,6 +109,11 @@ func buildNodeOptimization(
 	summary.Snapshot = snapshot
 	recommendations := analyzer.BuildNodeOptimizationRecommendations(summary, pods)
 
+	// With pricing disabled no pool has a price, so the projections would all
+	// be unavailable. Nothing non-monetary depends on them.
+	if pricingDisabled() {
+		return recommendations, nil
+	}
 	var poolCosts []models.NodePoolCost
 	var currency string
 	if report != nil {

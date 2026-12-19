@@ -107,3 +107,11 @@ opscart-scan triage \
 ```
 
 See the [OpsCart Kubernetes Failure Lab](../examples/failure-lab/README.md) for the complete scenario inventory, setup instructions, validation commands, and cleanup procedure.
+
+## Pricing is off by default
+
+The dashboard makes no external pricing requests unless you opt in. To enable
+node pricing for the backend and API, set Helm `pricing.source=auto` (or
+`aws-api`), or `OPSCART_PRICING_SOURCE`/`--pricing-source` for a standalone
+dashboard. Existing installations that relied on automatic pricing must set
+this after upgrading. See the [chart README](../helm/opscart-watcher/README.md#pricing-dashboard).

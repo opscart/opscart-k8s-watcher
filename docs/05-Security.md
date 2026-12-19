@@ -2,8 +2,8 @@
 
 ## Read-only by design
 
-OpsCart's Kubernetes RBAC is `get`/`list` only — no create, update, patch, or
-delete verbs on any resource, including `endpointslices` (added in v1.7.1).
+OpsCart's Kubernetes RBAC is `get`/`list`/`watch` only — no create, update,
+patch, or delete verbs on any resource, including `endpointslices` (added in v1.7.1).
 The Investigation log preview adds only `get` on the `pods/log` subresource.
 It is enabled by default and can be disabled with
 `OPSCART_LOGS_ENABLED=false` or Helm `logs.enabled=false`. It does not add a
@@ -19,12 +19,15 @@ mutate cluster state.
   Go binary itself
 - Runs as non-root, UID 65534
 - Statically compiled (`CGO_ENABLED=0`), no dynamic linking
-- 0 known CVEs at time of each tagged release (Trivy-scanned)
-- Kubernetes scanning makes no outbound calls. Backend cost analysis on Azure
-  clusters queries the public Azure Retail Prices API (no credentials) without
-  configuration; AWS pricing calls the AWS Pricing API only when explicitly
-  enabled with `--pricing-source=aws-api`. There is no telemetry, phone-home,
-  or license server.
+- CI scans each image build with Trivy and fails on fixable HIGH or CRITICAL
+  vulnerabilities; run your own scan against the release you deploy
+- Kubernetes scanning makes no outbound calls. The dashboard makes no pricing
+  requests by default (`pricing.source=none`); only `none` guarantees that.
+  Opting in with `auto` or
+  `embedded` both query the public Azure Retail Prices API for Azure nodes
+  (no credentials); `aws-api` calls the AWS Pricing API. The `opscart-scan`
+  CLI has its own `--pricing-source` and is unchanged. There is no telemetry,
+  phone-home, or license server.
 
 ## What's stored
 

@@ -112,17 +112,21 @@ func buildCloudCostReport(
 	}
 	coverage := fmt.Sprintf("%d of %d nodes priced", matchedNodes, totalNodes)
 	source := "Pricing unavailable"
-	switch result.Provider {
-	case analyzer.CloudProviderAzure:
-		source = analyzer.NewAzurePricingProvider().SourceDescription()
-	case analyzer.CloudProviderAWS:
-		if pricingSource == "aws-api" {
-			source = "AWS Price List Query API public EC2 On-Demand pricing"
+	if pricingDisabled() {
+		source = "Pricing disabled"
+	} else {
+		switch result.Provider {
+		case analyzer.CloudProviderAzure:
+			source = analyzer.NewAzurePricingProvider().SourceDescription()
+		case analyzer.CloudProviderAWS:
+			if pricingSource == "aws-api" {
+				source = "AWS Price List Query API public EC2 On-Demand pricing"
+			}
+		case analyzer.CloudProviderMixed:
+			source = "Provider-specific sources; unsupported nodes remain unavailable"
 		}
-	case analyzer.CloudProviderMixed:
-		source = "Provider-specific sources; unsupported nodes remain unavailable"
 	}
-	if result.Provider != analyzer.CloudProviderAzure {
+	if result.Provider != analyzer.CloudProviderAzure || pricingDisabled() {
 		costEstimate.OptimizationScenarios = nil
 		costEstimate.TotalSavingsPotential = models.CostRange{}
 	}

@@ -5,7 +5,6 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/opscart/opscart-k8s-watcher)](https://github.com/opscart/opscart-k8s-watcher/releases)
 [![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fopscart-blue)](https://ghcr.io/opscart/opscart-dashboard)
-[![Trivy](https://img.shields.io/badge/trivy-0%20CVEs-success)](https://trivy.dev)
 [![CI](https://github.com/opscart/opscart-k8s-watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/opscart/opscart-k8s-watcher/actions/workflows/ci.yml)
 
 **Read-only** · **No agents** · **Credential-free core** · **Single container**
@@ -135,30 +134,70 @@ See [Capacity Simulation](docs/Capacity-Simulation.md).
 
 ## Architecture
 
+OpsCart uses an event-driven architecture built on Kubernetes
+informers. Each cluster maintains independent snapshots for
+local analysis, incident tracking and operational investigation.
+
 ```mermaid
-flowchart LR
-  K[(Kubernetes API)] -->|client-go informers| C[Cluster snapshots]
-  C -->|coalesced changes| A[Analysis]
-  A --> D[Dashboard]
-  A --> S[(SQLite: incident history)]
-  D -.->|on request: logs, events| K
-  D -.->|optional, previewed| P[AI provider]
-  CLI[opscart-scan] -->|one-shot read| K
+flowchart TB
+    K[Kubernetes API]
+    CLI[opscart-scan CLI]
+
+    subgraph OPS[OpsCart Dashboard]
+        direction TB
+
+        I[Client-go Informers]
+        S[Immutable Cluster Snapshots]
+        A[Local Analysis Engine]
+        DB[(SQLite Incident History)]
+        D[Dashboard Server]
+        E[Investigation and Evidence]
+
+        I --> S
+        S -->|Coalesced changes| A
+        A --> D
+        A --> DB
+        DB -->|Incident history| D
+        D <--> E
+    end
+
+    K -->|List and watch| I
+    CLI -->|One-shot reads| K
+    E -.->|On-demand reads| K
+    E -.->|Optional AI requests| AI[AI Provider]
+    D <--> UI[Web Dashboard]
+
+    classDef kube fill:#326CE5,color:#fff,stroke:#2656b8
+    classDef engine fill:#164e63,color:#fff,stroke:#0891b2
+    classDef storage fill:#374151,color:#fff,stroke:#6b7280
+    classDef ai fill:#5b21b6,color:#fff,stroke:#8b5cf6
+    classDef client fill:#065f46,color:#fff,stroke:#10b981
+
+    class K kube
+    class I,S,A,D,E engine
+    class DB storage
+    class AI ai
+    class CLI,UI client
 ```
 
-The dashboard keeps per-cluster informer caches, publishes immutable snapshots and analyzes after coalesced changes. Steady-state
-operation does not repeat full Kubernetes LIST cycles. A clock-driven pass re-evaluates the latest snapshot for time-based behavior
-without re-querying Kubernetes. Investigations perform targeted reads only when an operator asks. The CLI is a separate one-shot scan.
+- **Event-driven acquisition** — Informers maintain per-cluster caches without repeatedly listing all Kubernetes resources.
+- **Local analysis** — Kubernetes health, security, resource hygiene and capacity simulations are evaluated locally.
+- **Incident history** — SQLite retains incident episodes,
+  transitions and historical observations when persistence is enabled.
+- **Evidence collection** — Operators can request targeted Kubernetes evidence and container logs.
+- **Optional AI** — Provider requests are operator-initiated and governed by configurable evidence-sharing policies.
+
+The dashboard operates without an AI provider or external cloud pricing services by default. Cluster access remains read-only.
 
 ## Security
 
 | Property | Detail |
 |----------|--------|
-| **Cluster permissions** | Read-only ClusterRole (`get`, `list`); `get` on `pods/log` by default, removed with `logs.enabled=false` |
+| **Cluster permissions** | Read-only ClusterRole: `get`, `list` and `watch`, plus an optional `get` on `pods/log` (Helm default; removed with `logs.enabled=false`; not in the raw manifest) |
 | **Mutations** | None. OpsCart never modifies cluster state. |
-| **Container** | `scratch` base, non-root (UID 65534), static binary, 0 CVEs in Trivy scan |
+| **Container** | `scratch` base, non-root (UID 65534), statically compiled binary. CI scans every image build with Trivy and fails on fixable HIGH or CRITICAL findings. |
 | **Authentication** | Basic auth on by default with no disable path; front it with oauth2-proxy for teams |
-| **External calls** | No telemetry. Cost analysis in the backend looks up Azure node prices from the public Azure Retail Prices API on Azure clusters, without configuration; AWS pricing is opt-in (`--pricing-source=aws-api`). Operator-initiated AI requests go to the configured provider when enabled. |
+| **External calls** | No telemetry. The dashboard makes no pricing requests by default (`pricing.source=none`); opting in with `auto` or `embedded` sends Azure pricing requests to the public Azure Retail Prices API, and `aws-api` to the AWS Price List API. The `opscart-scan` CLI defaults to `auto`, so its cost commands query the Azure Retail Prices API on Azure clusters. Operator-initiated AI requests go to the configured provider when enabled. |
 
 See [Security](docs/05-Security.md) for the threat model.
 
@@ -176,7 +215,7 @@ See [Security](docs/05-Security.md) for the threat model.
 | Architecture diagram | [Current architecture](docs/opscart-architecture-current.png) |
 | Incident identity | [Investigation episode identity](docs/Investigation-Episode-Identity.md) |
 | CLI | [CLI reference](docs/CLI.md) |
-| Cost analysis (CLI and backend) | [Cost Intelligence](docs/07-Cost-Intelligence.md), [Azure Billing](docs/08-Azure-Billing.md) |
+| Cost analysis (CLI; dashboard opt-in) | [Cost Intelligence](docs/07-Cost-Intelligence.md), [Azure Billing](docs/08-Azure-Billing.md) |
 | Reproduce findings | [Failure lab](examples/failure-lab/README.md) |
 | Roadmap | [Roadmap and handoff](docs/OpsCart-Roadmap-and-Handoff.md) |
 

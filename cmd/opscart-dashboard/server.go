@@ -209,7 +209,10 @@ func (srv *server) getState(ctx string) *dashboardState {
 	s.costAnalyzer = analyzer.NewNodePoolCostAnalyzer(region)
 	providerOverride, _ := analyzer.ParseCloudProviderOverride(cloudProvider)
 	s.costAnalyzer.SetCloudProviderOverride(providerOverride)
-	if pricingSource == "aws-api" {
+	switch {
+	case pricingDisabled():
+		s.costAnalyzer.DisablePricing()
+	case pricingSource == "aws-api":
 		s.costAnalyzer.SetPricingProvider(getAWSPricingProvider())
 	}
 

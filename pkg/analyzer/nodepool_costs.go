@@ -84,6 +84,14 @@ func (npa *NodePoolCostAnalyzer) SetPricingProvider(provider PricingProvider) {
 	}
 }
 
+// DisablePricing removes every pricing provider, so no external pricing
+// request can be made. Node pool discovery and capacity are unaffected; each
+// pool reports pricing as unavailable. Like SetPricingProvider it is a
+// construction-time call and does not take mu.
+func (npa *NodePoolCostAnalyzer) DisablePricing() {
+	npa.providers = map[CloudProvider]PricingProvider{}
+}
+
 func (npa *NodePoolCostAnalyzer) SetCloudProviderOverride(provider CloudProvider) {
 	if provider == CloudProviderAzure || provider == CloudProviderAWS {
 		npa.providerOverride = provider
