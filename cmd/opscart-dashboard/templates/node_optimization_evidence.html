@@ -28,6 +28,17 @@
     <div class="page-meta"><div>{{.ClusterName}}</div></div>
   </div>
 
+  {{with .Constraints}}{{if .Groups}}
+  <section class="noe-section">
+    <div class="noe-title">Grouped constraints</div>
+    <p class="noe-scope">{{.Counts}}</p>
+    <div class="noe-table-wrap"><table class="noe-table">
+      <thead><tr><th scope="col">Constraint</th><th scope="col">Source</th><th scope="col">Access mode</th><th scope="col">Pods</th><th scope="col">PVCs</th><th scope="col">PVs</th></tr></thead>
+      <tbody>{{range .Groups}}<tr><td class="noe-evidence"><span class="noe-chip noe-accent-{{if eq .Category "Storage"}}cyan{{else}}amber{{end}}"><span class="noe-dot" aria-hidden="true"></span>{{.Category}}</span> {{.Constraint}}{{if .Examples}}<details><summary class="noe-scope">Examples ({{len .Examples}} of {{.Pods}})</summary><ul>{{range .Examples}}<li>{{.Pod}}{{if .Claim}} · PVC {{.Claim}}{{end}}{{if .Volume}} · PV {{.Volume}}{{end}}{{if .Detail}} · {{.Detail}}{{end}}</li>{{end}}</ul>{{if .OmittedExamples}}<div class="noe-scope">{{.OmittedExamples}} more not shown.</div>{{end}}</details>{{end}}</td><td>{{if .Source}}{{.Source}}{{else}}—{{end}}</td><td>{{if .AccessMode}}{{.AccessMode}}{{else}}—{{end}}</td><td>{{.Pods}}</td><td>{{.Claims}}</td><td>{{.Volumes}}</td></tr>{{end}}</tbody>
+    </table></div>
+    {{if .OmittedNote}}<p class="noe-scope">{{.OmittedNote}}</p>{{end}}
+  </section>
+  {{end}}{{end}}
   {{if .Evidence}}
   <section class="noe-section">
     <div class="noe-title">Grouped reason summary</div>
@@ -40,7 +51,7 @@
       <tbody>{{range .Evidence}}<tr><td class="noe-category"><span class="noe-chip noe-accent-{{.AccentClass}}"><span class="noe-dot" aria-hidden="true"></span>{{.Category}}</span></td><td class="noe-evidence">{{.Evidence}}{{if or .Pod .Node}}<div class="noe-scope">{{if .Pod}}Pod: {{.Pod}}{{end}}{{if .Node}} · Node: {{.Node}}{{end}}</div>{{end}}</td></tr>{{end}}</tbody>
     </table></div>
   </section>
-  {{else}}
+  {{else if not .Constraints.Groups}}
   <div class="noe-section noe-empty">No detailed evidence was reported for this pool.</div>
   {{end}}
   {{else}}

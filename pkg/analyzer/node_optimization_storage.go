@@ -140,23 +140,41 @@ func podPersistentVolumeClaimNames(pod corev1.Pod) ([]string, string) {
 	return sortedStringSetKeys(claimSet), ""
 }
 
+// nodeOptimizationPodStorage is what a Pod's persistent storage allows.
+type nodeOptimizationPodStorage struct {
+	// eligible is the exact candidate-node intersection of every bound PV's
+	// node affinity; it is meaningful only when persistent is true.
+	eligible   []string
+	persistent bool
+	// azureFiles reports that at least one claim is a shared Azure Files
+	// volume, whose mount availability is not verified.
+	azureFiles bool
+	// classMismatches maps each fully bound Azure Files claim whose
+	// StorageClass differs from its volume's to the class detail; the
+	// mismatch is a configuration warning, not a constraint.
+	classMismatches map[string]string
+}
+
 // podStorageEligibleNodeNames resolves Pod -> PVC -> PV and returns the exact
-// candidate-node intersection imposed by all bound PV node affinities.
+// candidate-node intersection imposed by all bound PV node affinities, or
+// the first constraint that keeps the Pod's storage from being modeled.
 func podStorageEligibleNodeNames(
 	pod corev1.Pod,
 	nodes []NodeOptimizationSchedulingNode,
 	evidence *NodeOptimizationStorageEvidence,
 	claimPodCounts map[string]int,
-) ([]string, bool, string) {
+) (nodeOptimizationPodStorage, *nodeOptimizationConstraintIssue) {
+	var result nodeOptimizationPodStorage
 	claimNames, reason := podPersistentVolumeClaimNames(pod)
 	if reason != "" {
-		return nil, true, reason
+		return result, storageConstraintIssue("pvc_claim_name_empty", "Pod has a PersistentVolumeClaim volume with an empty claimName")
 	}
 	if len(claimNames) == 0 {
-		return nil, false, ""
+		return result, nil
 	}
+	result.persistent = true
 	if evidence == nil {
-		return nil, true, fmt.Sprintf("pod %s/%s references persistent storage, but PVC/PV storage evidence is unavailable", pod.Namespace, pod.Name)
+		return result, storageConstraintIssue("storage_evidence_unavailable", "Pod references persistent storage, but PVC/PV storage evidence is unavailable")
 	}
 
 	eligible := make(map[string]struct{}, len(nodes))
@@ -168,49 +186,72 @@ func podStorageEligibleNodeNames(
 
 	for _, claimName := range claimNames {
 		claimKey := namespacedKey(pod.Namespace, claimName)
+		claimDisplay := pod.Namespace + "/" + claimName
 		if _, duplicate := evidence.duplicateClaimKeys[claimKey]; duplicate {
-			return nil, true, fmt.Sprintf("pod %s/%s references duplicate PersistentVolumeClaim identity %s/%s", pod.Namespace, pod.Name, pod.Namespace, claimName)
+			return result, storageConstraintIssue("pvc_identity_duplicate", "Pod references a PersistentVolumeClaim whose identity is duplicated in storage evidence").withClaim(claimDisplay)
 		}
 		claim, found := evidence.claimsByKey[claimKey]
 		if !found {
-			return nil, true, fmt.Sprintf("pod %s/%s references missing PersistentVolumeClaim %s/%s", pod.Namespace, pod.Name, pod.Namespace, claimName)
+			return result, storageConstraintIssue("pvc_missing", "Pod references a missing PersistentVolumeClaim").withClaim(claimDisplay)
 		}
 		if claim.DeletionTimestamp != nil {
-			return nil, true, fmt.Sprintf("PersistentVolumeClaim %s/%s is terminating", claim.Namespace, claim.Name)
+			return result, storageConstraintIssue("pvc_terminating", "PersistentVolumeClaim is terminating").withClaim(claimDisplay)
 		}
 		if claim.Status.Phase != corev1.ClaimBound {
-			return nil, true, fmt.Sprintf("PersistentVolumeClaim %s/%s is %s, not Bound; late binding is not modeled", claim.Namespace, claim.Name, claim.Status.Phase)
+			return result, storageConstraintIssue("pvc_not_bound", "PersistentVolumeClaim is not Bound; late binding is not modeled").
+				withClaim(claimDisplay).withDetail(fmt.Sprintf("phase %q", claim.Status.Phase))
 		}
 		volumeName := strings.TrimSpace(claim.Spec.VolumeName)
 		if volumeName == "" {
-			return nil, true, fmt.Sprintf("Bound PersistentVolumeClaim %s/%s has no spec.volumeName", claim.Namespace, claim.Name)
+			return result, storageConstraintIssue("pvc_volume_name_missing", "Bound PersistentVolumeClaim has no spec.volumeName").withClaim(claimDisplay)
 		}
 		if _, duplicate := evidence.duplicateVolumeNames[volumeName]; duplicate {
-			return nil, true, fmt.Sprintf("PersistentVolumeClaim %s/%s references duplicate PersistentVolume identity %q", claim.Namespace, claim.Name, volumeName)
+			return result, storageConstraintIssue("pv_identity_duplicate", "PersistentVolumeClaim references a PersistentVolume whose identity is duplicated in storage evidence").withClaim(claimDisplay).withVolume(volumeName)
 		}
 		volume, found := evidence.volumesByName[volumeName]
 		if !found {
-			return nil, true, fmt.Sprintf("PersistentVolumeClaim %s/%s references missing PersistentVolume %q", claim.Namespace, claim.Name, volumeName)
+			return result, storageConstraintIssue("pv_missing", "PersistentVolumeClaim references a missing PersistentVolume").withClaim(claimDisplay).withVolume(volumeName)
 		}
 		if bindingReason := persistentVolumeBindingEvidenceReason(claim, volume); bindingReason != "" {
-			return nil, true, bindingReason
+			return result, storageConstraintIssue("pv_binding_mismatch", "PersistentVolume binding evidence does not confirm the claim").
+				withClaim(claimDisplay).withVolume(volume.Name).withDetail(bindingReason)
 		}
-		if sourceReason := persistentVolumeSourceUnsupportedReason(volume); sourceReason != "" {
-			return nil, true, sourceReason
+		source := identifyPersistentVolumeSource(volume)
+		accessMode := storageAccessModeLabel(claim, volume)
+		sourceIssue := func(code, constraint string) *nodeOptimizationConstraintIssue {
+			return storageConstraintIssue(code, constraint).withClaim(claimDisplay).withVolume(volume.Name).withSource(source.label, accessMode)
 		}
-		if persistentVolumeUsesReadWriteOncePod(claim, volume) {
-			return nil, true, fmt.Sprintf("PersistentVolumeClaim %s/%s uses ReadWriteOncePod, whose exclusive-use semantics are not modeled", claim.Namespace, claim.Name)
-		}
-		if persistentVolumeUsesReadWriteOnce(claim, volume) && claimPodCounts[claimKey] > 1 {
-			return nil, true, fmt.Sprintf(
-				"PersistentVolumeClaim %s/%s uses ReadWriteOnce and is referenced by %d continuing Pods; shared multi-attach placement is not modeled",
-				claim.Namespace,
-				claim.Name,
-				claimPodCounts[claimKey],
-			)
-		}
-		if volume.Spec.Local != nil && (volume.Spec.NodeAffinity == nil || volume.Spec.NodeAffinity.Required == nil) {
-			return nil, true, fmt.Sprintf("local PersistentVolume %s has no required node affinity and cannot be treated as portable", volume.Name)
+		switch source.kind {
+		case storageKindAzureFiles:
+			issue, classWarning := azureFilesSharedVolumeIssue(claim, volume, source)
+			if issue != nil {
+				return result, issue
+			}
+			result.azureFiles = true
+			if classWarning != "" {
+				if result.classMismatches == nil {
+					result.classMismatches = make(map[string]string)
+				}
+				result.classMismatches[claimDisplay] = classWarning
+			}
+		case storageKindNFS, storageKindLocal:
+			if persistentVolumeUsesReadWriteOncePod(claim, volume) {
+				return result, sourceIssue("access_mode_rwop_unsupported", "PersistentVolumeClaim uses ReadWriteOncePod, whose exclusive-use semantics are not modeled")
+			}
+			if persistentVolumeUsesReadWriteOnce(claim, volume) && claimPodCounts[claimKey] > 1 {
+				return result, sourceIssue("access_mode_rwo_shared", "ReadWriteOnce PersistentVolumeClaim is referenced by several continuing Pods; shared multi-attach placement is not modeled").
+					withDetail(fmt.Sprintf("%d continuing Pods", claimPodCounts[claimKey]))
+			}
+			if source.kind == storageKindLocal && (volume.Spec.NodeAffinity == nil || volume.Spec.NodeAffinity.Required == nil) {
+				return result, sourceIssue("local_pv_without_node_affinity", "local PersistentVolume has no required node affinity and cannot be treated as portable")
+			}
+		case storageKindAmbiguous:
+			return result, sourceIssue("pv_source_ambiguous", "PersistentVolume does not identify exactly one volume source")
+		default:
+			if volume.Spec.CSI != nil {
+				return result, sourceIssue("pv_source_unsupported", "PersistentVolume uses a CSI driver whose attachment limits and driver-specific scheduling constraints are not modeled")
+			}
+			return result, sourceIssue("pv_source_unsupported", "PersistentVolume uses a volume source whose attachment and driver-specific scheduling constraints are not modeled")
 		}
 
 		required := (*corev1.NodeSelector)(nil)
@@ -221,10 +262,10 @@ func podStorageEligibleNodeNames(
 			continue
 		}
 		if affinityReason := persistentVolumeNodeAffinityUnsupportedReason(volume.Name, required.NodeSelectorTerms); affinityReason != "" {
-			return nil, true, affinityReason
+			return result, sourceIssue("pv_node_affinity_unsupported", "PersistentVolume node affinity is invalid or unsupported").withDetail(affinityReason)
 		}
 		if topologyReason := persistentVolumeTopologyEvidenceReason(nodes, required.NodeSelectorTerms); topologyReason != "" {
-			return nil, true, fmt.Sprintf("PersistentVolume %s cannot evaluate node affinity: %s", volume.Name, topologyReason)
+			return result, sourceIssue("pv_node_affinity_evidence", "PersistentVolume node affinity cannot be evaluated against node topology evidence").withDetail(topologyReason)
 		}
 		for _, node := range nodes {
 			if _, stillEligible := eligible[node.Name]; !stillEligible {
@@ -237,18 +278,14 @@ func podStorageEligibleNodeNames(
 	}
 
 	if _, observedNodeFound := nodesByName[pod.Spec.NodeName]; !observedNodeFound {
-		return nil, true, fmt.Sprintf("pod %s/%s observed node %s is absent from its storage scheduling scope", pod.Namespace, pod.Name, pod.Spec.NodeName)
+		return result, storageConstraintIssue("storage_observed_node_out_of_scope", "Pod's observed node is absent from its storage scheduling scope").withDetail("node " + pod.Spec.NodeName)
 	}
 	if _, observedNodeEligible := eligible[pod.Spec.NodeName]; len(eligible) > 0 && !observedNodeEligible {
-		return nil, true, fmt.Sprintf(
-			"pod %s/%s is observed on node %s, which does not satisfy its PersistentVolume node-affinity intersection",
-			pod.Namespace,
-			pod.Name,
-			pod.Spec.NodeName,
-		)
+		return result, storageConstraintIssue("storage_observed_node_ineligible", "Pod is observed on a node that does not satisfy its PersistentVolume node-affinity intersection").withDetail("node " + pod.Spec.NodeName)
 	}
 
-	return sortedStringSetKeys(eligible), true, ""
+	result.eligible = sortedStringSetKeys(eligible)
+	return result, nil
 }
 
 func persistentVolumeBindingEvidenceReason(
@@ -289,25 +326,6 @@ func persistentVolumeBindingEvidenceReason(
 		)
 	}
 	return ""
-}
-
-func persistentVolumeSourceUnsupportedReason(volume corev1.PersistentVolume) string {
-	switch {
-	case volume.Spec.NFS != nil:
-		return ""
-	case volume.Spec.Local != nil:
-		return ""
-	case volume.Spec.CSI != nil:
-		return fmt.Sprintf(
-			"PersistentVolume %s uses CSI; CSI attachment limits and driver-specific scheduling constraints are not modeled",
-			volume.Name,
-		)
-	default:
-		return fmt.Sprintf(
-			"PersistentVolume %s uses a volume source whose attachment and driver-specific scheduling constraints are not modeled",
-			volume.Name,
-		)
-	}
 }
 
 func persistentVolumeUsesReadWriteOncePod(

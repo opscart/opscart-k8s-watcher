@@ -217,6 +217,9 @@ type nodeOptimizationEvidencePageData struct {
 	ReasonTotal int
 	Groups      []nodeOptimizationEvidenceGroupView
 	Evidence    []nodeOptimizationEvidenceRow
+	// Constraints is the analyzer's grouped constraint evidence, rendered
+	// from its structured fields.
+	Constraints capacityConstraints
 }
 
 type nodeOptimizationEvidenceGroupView struct {
@@ -281,8 +284,15 @@ func renderNodeOptimizationEvidencePage(
 	if recommendation != nil {
 		data.Found = true
 		data.StatusLabel, data.StatusClass = nodeOptimizationStatusView(recommendation.Status)
-		reasons := expandNodeOptimizationReasons(recommendation.Blockers)
-		data.ReasonTotal = len(reasons)
+		data.Constraints = buildCapacityConstraints(recommendation.Constraints)
+		summarized := capacityConstraintBlockerCodes(recommendation.Constraints)
+		reasons := make([]analyzer.NodeOptimizationRecommendationReason, 0, len(recommendation.Blockers))
+		for _, reason := range recommendation.Blockers {
+			if _, grouped := summarized[reason.Code]; !grouped {
+				reasons = append(reasons, reason)
+			}
+		}
+		data.ReasonTotal = len(reasons) + recommendation.Constraints.AffectedPodCount
 		grouped := groupNodeOptimizationReasons(reasons)
 		data.Groups = make([]nodeOptimizationEvidenceGroupView, 0, len(grouped))
 		for _, group := range grouped {
@@ -356,9 +366,8 @@ func buildNodeOptimizationPoolView(
 	}
 	view.HasVerifiedChecks = len(view.VerifiedChecks) > 0
 
-	detailedBlockers := expandNodeOptimizationReasons(rec.Blockers)
-	view.BlockersTotal = len(detailedBlockers)
-	grouped := groupNodeOptimizationReasons(detailedBlockers)
+	view.BlockersTotal = len(rec.Blockers)
+	grouped := groupNodeOptimizationReasons(rec.Blockers)
 	view.BlockersGroupCount = len(grouped)
 	if len(grouped) > nodeOptimizationReasonDisplayLimit {
 		visible := append([]nodeOptimizationReasonView(nil), grouped[:nodeOptimizationReasonDisplayLimit-1]...)
@@ -426,6 +435,7 @@ var nodeOptimizationReasonGroupLabels = map[string]string{
 	"topology_spread_conflict":               "Pods hit a topology spread conflict",
 	"required_pod_affinity_unsatisfied":      "Pods had unsatisfied required Pod affinity",
 	"required_pod_anti_affinity_conflict":    "Pods had a required Pod anti-affinity conflict",
+	"host_port_conflict":                     "Pods had a host-port conflict in the modeled placement",
 	"simulation_inconclusive":                "candidates were inconclusive under the placement heuristic",
 	"simulation_blocked":                     "candidates were blocked",
 	"simulation_evidence_inconsistent":       "candidates had inconsistent simulation evidence",
@@ -449,45 +459,6 @@ var nodeOptimizationSemanticReasonLabels = map[string]string{
 	nodeOptimizationReasonAffinityNotIn:       "Pods use required node affinity operator NotIn, which is not modeled",
 	nodeOptimizationReasonVolumeAttachment:    "Pods use volume attachment/driver scheduling semantics that are not modeled",
 	nodeOptimizationReasonPoolMapping:         "Pods could not be mapped to a canonical node pool",
-}
-
-// expandNodeOptimizationReasons reverses the analyzer's presentation-oriented
-// pool warning envelope when it contains a semicolon-separated reason list.
-// This lets the dashboard count and group the underlying reasons without
-// changing analyzer semantics. The exact reason text is retained for the
-// collapsed evidence list.
-func expandNodeOptimizationReasons(reasons []analyzer.NodeOptimizationRecommendationReason) []analyzer.NodeOptimizationRecommendationReason {
-	constraintsMarkers := []string{
-		" skipped because scheduling constraints are not fully modeled: ",
-		" skipped because scheduling constraints are unsupported or lack evidence: ",
-	}
-	expanded := make([]analyzer.NodeOptimizationRecommendationReason, 0, len(reasons))
-	for _, reason := range reasons {
-		payload := ""
-		for _, marker := range constraintsMarkers {
-			if markerIndex := strings.Index(reason.Message, marker); markerIndex >= 0 {
-				payload = reason.Message[markerIndex+len(marker):]
-				break
-			}
-		}
-		if payload == "" {
-			expanded = append(expanded, reason)
-			continue
-		}
-		parts := strings.Split(payload, "; ")
-		for _, part := range parts {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				continue
-			}
-			item := reason
-			item.Message = part
-			item.Pod = ""
-			item.Node = ""
-			expanded = append(expanded, item)
-		}
-	}
-	return expanded
 }
 
 // groupNodeOptimizationReasons collapses near-duplicate blocker/evidence-gap
@@ -699,6 +670,8 @@ var nodeOptimizationCheckLabels = map[analyzer.NodeOptimizationVerifiedCheck]str
 	analyzer.NodeOptimizationCheckNodeReadiness:           "Node readiness",
 	analyzer.NodeOptimizationCheckStaticPods:              "Static Pod handling",
 	analyzer.NodeOptimizationCheckUsableCapacity:          "Usable capacity",
+	analyzer.NodeOptimizationCheckHostPorts:               "Host ports",
+	analyzer.NodeOptimizationCheckSupportedSemantics:      "Scheduling constraints",
 }
 
 func nodeOptimizationCheckLabel(check analyzer.NodeOptimizationVerifiedCheck) string {

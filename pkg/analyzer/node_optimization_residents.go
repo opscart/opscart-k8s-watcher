@@ -13,7 +13,6 @@ import (
 const (
 	nodeOptimizationReasonReadinessUnknown           = "node_readiness_unknown"
 	nodeOptimizationReasonPodCapacityUnknown         = "node_pod_capacity_unknown"
-	nodeOptimizationReasonPodCapacityInconsistent    = "node_pod_capacity_inconsistent"
 	nodeOptimizationReasonStaticPodUnverified        = "static_pod_unverified"
 	nodeOptimizationReasonSchedulingEvidenceRequired = "scheduling_node_evidence_required"
 )
@@ -136,33 +135,25 @@ func podToleratesCordon(pod corev1.Pod) bool {
 }
 
 // poolNodeEvidenceReason checks the per-node evidence that placement relies
-// on: a Ready condition and one valid allocatable Pod count shared by every
-// node of the same-shape pool. It returns the pool's Pod capacity, or a
-// warning carrying a stable reason code.
-func poolNodeEvidenceReason(pool string, nodes []NodeOptimizationSchedulingNode) (int64, string) {
-	var podCapacity int64
+// on: a Ready condition and a valid allocatable Pod count on every node. Nodes
+// may report different counts; each is simulated with its own. It returns a
+// warning carrying a stable reason code, or "".
+func poolNodeEvidenceReason(pool string, nodes []NodeOptimizationSchedulingNode) string {
 	for _, node := range nodes {
 		if node.Readiness == "" {
-			return 0, fmt.Sprintf(
+			return fmt.Sprintf(
 				"pool %s skipped (%s): node %s reports no unambiguous Ready condition",
 				pool, nodeOptimizationReasonReadinessUnknown, node.Name,
 			)
 		}
 		if node.PodCapacityReason != "" {
-			return 0, fmt.Sprintf(
+			return fmt.Sprintf(
 				"pool %s skipped (%s): node %s %s",
 				pool, nodeOptimizationReasonPodCapacityUnknown, node.Name, node.PodCapacityReason,
 			)
 		}
-		if podCapacity != 0 && node.PodCapacity != podCapacity {
-			return 0, fmt.Sprintf(
-				"pool %s skipped (%s): nodes report allocatable pods %d and %d; same-shape placement requires one value",
-				pool, nodeOptimizationReasonPodCapacityInconsistent, podCapacity, node.PodCapacity,
-			)
-		}
-		podCapacity = node.PodCapacity
 	}
-	return podCapacity, ""
+	return ""
 }
 
 // unavailableNodeNames returns the pool nodes that cannot receive relocated

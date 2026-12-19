@@ -15,13 +15,13 @@ const unlimitedTestWork = int64(1) << 50
 
 func budgetTestPool(name string, nodeCount, podCount int, cpuMilli int64) nodeOptimizationPoolSimulation {
 	pool := nodeOptimizationPoolSimulation{
-		key:         CostPoolKey{PoolName: name},
-		cpuMilli:    4000,
-		memBytes:    8 << 30,
-		podCapacity: 110,
+		key:            CostPoolKey{PoolName: name},
+		nodeCapacities: make(map[string]nodeOptimizationNodeCapacity, nodeCount),
 	}
 	for i := 0; i < nodeCount; i++ {
-		pool.nodeNames = append(pool.nodeNames, fmt.Sprintf("%s-n%02d", name, i))
+		node := fmt.Sprintf("%s-n%02d", name, i)
+		pool.nodeNames = append(pool.nodeNames, node)
+		pool.nodeCapacities[node] = nodeOptimizationNodeCapacity{cpuMilli: 4000, memBytes: 8 << 30, pods: 110}
 	}
 	for i := 0; i < podCount; i++ {
 		pool.pods = append(pool.pods, NodeOptimizationPodInput{

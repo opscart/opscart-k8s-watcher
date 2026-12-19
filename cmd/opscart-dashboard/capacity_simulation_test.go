@@ -176,10 +176,12 @@ func TestCapacityFragmentsArePinnedToRenderedGeneration(t *testing.T) {
 	state.mu.Unlock()
 	page := httptest.NewRecorder()
 	srv.handleInfrastructurePage(page, httptest.NewRequest("GET", "/infrastructure?tab=capacity&cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil))
-	for _, path := range []string{"capacity-placements", "capacity-candidates"} {
-		if !strings.Contains(page.Body.String(), "/infrastructure/"+path+"?cluster=one&amp;generation=42&amp;pool_id=") {
-			t.Errorf("%s link does not carry the rendered generation", path)
-		}
+	if !strings.Contains(page.Body.String(), "/infrastructure/capacity-placements?cluster=one&amp;generation=42&amp;pool_id=") {
+		t.Error("capacity-placements link does not carry the rendered generation")
+	}
+	// Candidate outcomes are rendered from the page's own snapshot.
+	if strings.Contains(page.Body.String(), "/infrastructure/capacity-candidates?") || !strings.Contains(page.Body.String(), "Stopped after first feasible candidate") {
+		t.Error("candidate outcomes are not rendered inline from the page snapshot")
 	}
 	for _, tc := range []struct {
 		path    string
@@ -208,5 +210,40 @@ func TestCapacityFragmentsArePinnedToRenderedGeneration(t *testing.T) {
 	srv.handleCapacityPlacements(out, httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&generation=42&pool_id="+url.QueryEscape(rec.PoolID), nil))
 	if strings.Contains(out.Body.String(), "Unavailable") || strings.Contains(out.Body.String(), "CPU request") {
 		t.Errorf("placement table presents an always-unavailable column: %s", out.Body.String())
+	}
+}
+
+// Per-node allocatable differences are disclosed once, with a spread precise
+// enough to show KiB differences that GB rounding hides.
+func TestCapacityAllocatableDifferenceIsDisclosed(t *testing.T) {
+	const ki = int64(1) << 10
+	varying := analyzer.NodeOptimizationNodeAllocatable{Known: true, PodsKnown: true,
+		CPUMilli:    analyzer.NodeOptimizationAllocatableRange{Min: 47420, Max: 47420},
+		MemoryBytes: analyzer.NodeOptimizationAllocatableRange{Min: 195444636 * ki, Max: 195444644 * ki},
+		Pods:        analyzer.NodeOptimizationAllocatableRange{Min: 110, Max: 110}}
+	rec := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, "user")
+	rec.NodeAllocatable = varying
+	want := "Node allocatable differs within this pool: memory 186.4 GB to 186.4 GB (8 KiB apart). Each node is evaluated with its own allocatable resources."
+	if got := buildCapacityPool(rec, "one").Allocatable; got != want {
+		t.Fatalf("allocatable text = %q, want %q", got, want)
+	}
+
+	insufficient := capacityFixture(analyzer.NodeOptimizationClassificationInsufficientEvidence, "system")
+	insufficient.CapacityObservation = &analyzer.NodeOptimizationCapacityObservation{NodeAllocatable: analyzer.NodeOptimizationNodeAllocatable{
+		Known: true, CPUMilli: analyzer.NodeOptimizationAllocatableRange{Min: 3500, Max: 3860},
+		MemoryBytes: analyzer.NodeOptimizationAllocatableRange{Min: 15606844 * ki, Max: 15611072 * ki}}}
+	if got := buildCapacityPool(insufficient, "one").Allocatable; !strings.Contains(got, "CPU 3.5 cores to 3.9 cores; memory") || !strings.Contains(got, "(4.13 MiB apart)") || strings.Contains(got, "Pod slots") {
+		t.Fatalf("observation allocatable text = %q", got)
+	}
+
+	srv, _ := reviewServer(t, "one")
+	publishCapacity(srv, "one", rec)
+	if page := capacityPageHTML(srv, "/infrastructure?tab=capacity&cluster=one&pool_id="+url.QueryEscape(rec.PoolID)); !strings.Contains(page, `<p class="capacity-note">`+want+`</p>`) {
+		t.Fatal("pool detail does not disclose the allocatable difference")
+	}
+	uniform := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, "user")
+	uniform.NodeAllocatable = analyzer.NodeOptimizationNodeAllocatable{Known: true, CPUMilli: varying.CPUMilli, MemoryBytes: analyzer.NodeOptimizationAllocatableRange{Min: 1, Max: 1}}
+	if got := buildCapacityPool(uniform, "one").Allocatable; got != "" {
+		t.Fatalf("uniform pool discloses %q", got)
 	}
 }

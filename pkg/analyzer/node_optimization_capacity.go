@@ -9,11 +9,17 @@ import (
 // starts at the node's fixed load, so a bin's free capacity is what remains
 // for relocated Pods.
 type nodeOptimizationBin struct {
-	name     string
+	name string
+	// capacity is this node's own allocatable capacity for simulated Pods.
+	capacity nodeOptimizationNodeCapacity
 	usable   bool
 	cpuUsed  int64
 	memUsed  int64
 	podsUsed int64
+	// hostPorts are the reservations of relocated Pods assigned to this bin
+	// in the current attempt; fixed residents' ports are applied through
+	// eligibility instead.
+	hostPorts []nodeOptimizationHostPort
 }
 
 // nodeOptimizationCandidateCapacity is the capacity relocated Pods can
@@ -23,6 +29,7 @@ type nodeOptimizationBin struct {
 // retained nodes cannot receive any simulated Pod and is excluded.
 type nodeOptimizationCandidateCapacity struct {
 	bins        []nodeOptimizationBin
+	shape       nodeOptimizationCapacityShape
 	cpuMilli    int64
 	memBytes    int64
 	pods        int64
@@ -40,6 +47,7 @@ func buildNodeOptimizationCandidateCapacity(
 		load := input.fixedLoads[name]
 		capacity.bins[i] = nodeOptimizationBin{
 			name:     name,
+			capacity: input.nodeCapacity(name),
 			cpuUsed:  load.cpuMilli,
 			memUsed:  load.memBytes,
 			podsUsed: load.pods,
@@ -50,6 +58,7 @@ func buildNodeOptimizationCandidateCapacity(
 		}
 	}
 	markEligibleBins(capacity.bins, pods, available)
+	capacity.shape = buildNodeOptimizationCapacityShape(capacity.bins)
 
 	for _, bin := range capacity.bins {
 		if !bin.usable {
@@ -57,13 +66,13 @@ func buildNodeOptimizationCandidateCapacity(
 		}
 		capacity.usableNodes++
 		var ok bool
-		if capacity.cpuMilli, ok = checkedAddInt64(capacity.cpuMilli, freeCapacity(input.NodeCPUCapacityMilli, bin.cpuUsed)); !ok {
+		if capacity.cpuMilli, ok = checkedAddInt64(capacity.cpuMilli, freeCapacity(bin.capacity.cpuMilli, bin.cpuUsed)); !ok {
 			return capacity, "candidate_cpu_capacity_overflow", "candidate CPU capacity exceeds the int64 representable range"
 		}
-		if capacity.memBytes, ok = checkedAddInt64(capacity.memBytes, freeCapacity(input.NodeMemoryCapacityBytes, bin.memUsed)); !ok {
+		if capacity.memBytes, ok = checkedAddInt64(capacity.memBytes, freeCapacity(bin.capacity.memBytes, bin.memUsed)); !ok {
 			return capacity, "candidate_memory_capacity_overflow", "candidate memory capacity exceeds the int64 representable range"
 		}
-		if capacity.pods, ok = checkedAddInt64(capacity.pods, freeCapacity(input.NodePodCapacity, bin.podsUsed)); !ok {
+		if capacity.pods, ok = checkedAddInt64(capacity.pods, freeCapacity(bin.capacity.pods, bin.podsUsed)); !ok {
 			return capacity, "candidate_pod_capacity_overflow", "candidate Pod capacity exceeds the int64 representable range"
 		}
 	}
@@ -203,16 +212,16 @@ func aggregateCapacityBlockers(
 }
 
 // eligibleCapacityBlocker proves a candidate infeasible when a Pod that must
-// move fits on none of its eligible usable nodes once fixed load is counted.
-// Without fixed load every usable node offers a full node, which the
-// single-node check already covers.
+// move fits on none of its eligible usable nodes, each with its own capacity
+// and fixed load. When every node is empty and the same, each usable node
+// offers what the single-node check already covered.
 func eligibleCapacityBlocker(
 	pods []NodeOptimizationPodInput,
 	capacity nodeOptimizationCandidateCapacity,
 	input NodeOptimizationInput,
 	meter *nodeOptimizationWorkMeter,
 ) (*NodeOptimizationBlocker, bool) {
-	if len(input.fixedLoads) == 0 {
+	if len(input.fixedLoads) == 0 && capacity.shape.uniform {
 		return nil, true
 	}
 	for _, pod := range pods {
@@ -227,9 +236,9 @@ func eligibleCapacityBlocker(
 			if !bin.usable || !podEligibleOnBin(pod, bin.name) {
 				continue
 			}
-			if freeCapacity(input.NodeCPUCapacityMilli, bin.cpuUsed) >= pod.CPURequestMilli &&
-				freeCapacity(input.NodeMemoryCapacityBytes, bin.memUsed) >= pod.MemoryRequestBytes &&
-				freeCapacity(input.NodePodCapacity, bin.podsUsed) >= 1 {
+			if freeCapacity(bin.capacity.cpuMilli, bin.cpuUsed) >= pod.CPURequestMilli &&
+				freeCapacity(bin.capacity.memBytes, bin.memUsed) >= pod.MemoryRequestBytes &&
+				freeCapacity(bin.capacity.pods, bin.podsUsed) >= 1 {
 				fits = true
 				break
 			}
@@ -239,7 +248,7 @@ func eligibleCapacityBlocker(
 				Reason: "pod_exceeds_eligible_node_capacity",
 				Pod:    podDisplayName(pod),
 				Message: fmt.Sprintf(
-					"pod requires %dm CPU and %d bytes memory; no eligible usable retained node has that much free after fixed static Pod load",
+					"pod requires %dm CPU and %d bytes memory; no eligible usable retained node has that much free after its own allocatable capacity and fixed static Pod load",
 					pod.CPURequestMilli,
 					pod.MemoryRequestBytes,
 				),

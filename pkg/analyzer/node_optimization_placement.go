@@ -8,7 +8,8 @@ import (
 )
 
 // SimulateSameShapeNodeCount evaluates whether the provided Pod requests can be
-// placed onto CandidateNodes identical nodes.
+// placed onto CandidateNodes nodes of the given per-node capacity. The
+// snapshot pipeline instead gives each node its own allocatable capacity.
 //
 // The implementation is intentionally pure:
 //   - no Kubernetes API calls
@@ -31,7 +32,7 @@ func SimulateSameShapeNodeCount(input NodeOptimizationInput) NodeOptimizationRes
 func nodeOptimizationSimulationCaveats() []string {
 	return []string{
 		"models CPU and memory requests and allocatable Pod count only",
-		"does not model scheduling constraints beyond supplied eligible-node sets, compiled hard topology spread constraints, and compiled required inter-Pod affinity",
+		"does not model scheduling constraints beyond supplied eligible-node sets, compiled hard topology spread constraints, compiled required inter-Pod affinity, and compiled host-port reservations",
 	}
 }
 
@@ -53,14 +54,16 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 	if input.CandidateNodes <= 0 {
 		return invalidNodeOptimizationResult(result, "candidate_nodes", "candidate node count must be greater than zero")
 	}
-	if input.NodeCPUCapacityMilli <= 0 {
-		return invalidNodeOptimizationResult(result, "node_cpu_capacity", "node CPU capacity must be greater than zero")
-	}
-	if input.NodeMemoryCapacityBytes <= 0 {
-		return invalidNodeOptimizationResult(result, "node_memory_capacity", "node memory capacity must be greater than zero")
-	}
-	if input.NodePodCapacity <= 0 {
-		return invalidNodeOptimizationResult(result, "node_pod_capacity", "node allocatable Pod count must be greater than zero")
+	if input.nodeCapacities == nil {
+		if input.NodeCPUCapacityMilli <= 0 {
+			return invalidNodeOptimizationResult(result, "node_cpu_capacity", "node CPU capacity must be greater than zero")
+		}
+		if input.NodeMemoryCapacityBytes <= 0 {
+			return invalidNodeOptimizationResult(result, "node_memory_capacity", "node memory capacity must be greater than zero")
+		}
+		if input.NodePodCapacity <= 0 {
+			return invalidNodeOptimizationResult(result, "node_pod_capacity", "node allocatable Pod count must be greater than zero")
+		}
 	}
 	if !meter.charge(nodeOptimizationValidationWork(input)) {
 		return budgetExceededNodeOptimizationResult(result, "before validation")
@@ -69,6 +72,11 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 	candidateNodeNames, explicitCandidateNames, err := normalizedCandidateNodeNames(input)
 	if err != "" {
 		return invalidNodeOptimizationResult(result, "candidate_node_identity", err)
+	}
+	if input.nodeCapacities != nil {
+		if reason, message := validateNodeCapacities(input, candidateNodeNames, explicitCandidateNames); reason != "" {
+			return invalidNodeOptimizationResult(result, reason, message)
+		}
 	}
 	candidateNodeSet := make(map[string]struct{}, len(candidateNodeNames))
 	for _, name := range candidateNodeNames {
@@ -125,7 +133,6 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		}
 	}
 
-	var oversizedPod *NodeOptimizationPodInput
 	var totalCPURequestMilli, totalMemoryRequestBytes int64
 	for i := range validationPods {
 		pod := validationPods[i]
@@ -150,12 +157,6 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 			result.Blockers[len(result.Blockers)-1].Pod = podDisplayName(pod)
 			return result
 		}
-
-		if oversizedPod == nil &&
-			(pod.CPURequestMilli > input.NodeCPUCapacityMilli || pod.MemoryRequestBytes > input.NodeMemoryCapacityBytes) {
-			copy := pod
-			oversizedPod = &copy
-		}
 	}
 	result.TotalCPURequestMilli = totalCPURequestMilli
 	result.TotalMemoryRequestBytes = totalMemoryRequestBytes
@@ -173,33 +174,13 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		return result
 	}
 
-	if oversizedPod != nil {
+	oversized, charged := oversizedPodBlocker(validationPods, capacity.shape, meter)
+	if !charged {
+		return budgetExceededNodeOptimizationResult(result, "during capacity checks")
+	}
+	if oversized != nil {
 		result.Status = NodeOptimizationBlockedPodSize
-		var shortfalls []NodeOptimizationShortfall
-		if oversizedPod.CPURequestMilli > input.NodeCPUCapacityMilli {
-			shortfalls = append(shortfalls, NodeOptimizationShortfall{
-				Resource: "cpu_milli", Requested: oversizedPod.CPURequestMilli, Available: input.NodeCPUCapacityMilli,
-				Amount: oversizedPod.CPURequestMilli - input.NodeCPUCapacityMilli,
-			})
-		}
-		if oversizedPod.MemoryRequestBytes > input.NodeMemoryCapacityBytes {
-			shortfalls = append(shortfalls, NodeOptimizationShortfall{
-				Resource: "memory_bytes", Requested: oversizedPod.MemoryRequestBytes, Available: input.NodeMemoryCapacityBytes,
-				Amount: oversizedPod.MemoryRequestBytes - input.NodeMemoryCapacityBytes,
-			})
-		}
-		result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
-			Reason:     "pod_exceeds_single_node",
-			Pod:        podDisplayName(*oversizedPod),
-			Shortfalls: shortfalls,
-			Message: fmt.Sprintf(
-				"pod requires %dm CPU and %d bytes memory; one candidate node provides %dm CPU and %d bytes memory",
-				oversizedPod.CPURequestMilli,
-				oversizedPod.MemoryRequestBytes,
-				input.NodeCPUCapacityMilli,
-				input.NodeMemoryCapacityBytes,
-			),
-		})
+		result.Blockers = append(result.Blockers, *oversized)
 		return result
 	}
 
@@ -265,8 +246,10 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		if ei != ej {
 			return ei < ej
 		}
-		di := dominantRequestFraction(pods[i], input.NodeCPUCapacityMilli, input.NodeMemoryCapacityBytes)
-		dj := dominantRequestFraction(pods[j], input.NodeCPUCapacityMilli, input.NodeMemoryCapacityBytes)
+		// The largest offer per resource only orders Pods; every fit below
+		// uses the destination node's own capacity.
+		di := dominantRequestFraction(pods[i], capacity.shape.largest.cpuMilli, capacity.shape.largest.memBytes)
+		dj := dominantRequestFraction(pods[j], capacity.shape.largest.cpuMilli, capacity.shape.largest.memBytes)
 		if di != dj {
 			return di > dj
 		}
@@ -291,7 +274,10 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		if affinityI, affinityJ := requiredAffinitySortValue(pods[i]), requiredAffinitySortValue(pods[j]); affinityI != affinityJ {
 			return affinityI < affinityJ
 		}
-		return requiredAntiAffinitySortValue(pods[i]) < requiredAntiAffinitySortValue(pods[j])
+		if antiI, antiJ := requiredAntiAffinitySortValue(pods[i]), requiredAntiAffinitySortValue(pods[j]); antiI != antiJ {
+			return antiI < antiJ
+		}
+		return hostPortSortValue(pods[i]) < hostPortSortValue(pods[j])
 	})
 
 	bins := capacity.bins
@@ -307,6 +293,7 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		topologyBlockedReason := ""
 		affinityBlockedReason := ""
 		antiAffinityBlockedReason := ""
+		hostPortBlockedReason := ""
 		podInterPod := interPod.forPod(pod)
 		// Bins and eligible names are both sorted and unique, so one forward
 		// cursor answers membership without building a per-Pod set.
@@ -344,9 +331,21 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 				result.Blockers[len(result.Blockers)-1].Pod = podDisplayName(pod)
 				return result
 			}
-			if nextCPU > input.NodeCPUCapacityMilli || nextMem > input.NodeMemoryCapacityBytes ||
-				bins[i].podsUsed >= input.NodePodCapacity {
+			own := bins[i].capacity
+			if nextCPU > own.cpuMilli || nextMem > own.memBytes || bins[i].podsUsed >= own.pods {
 				continue
+			}
+
+			if len(pod.hostPorts) > 0 {
+				if !meter.charge(hostPortWork(pod.hostPorts, bins[i].hostPorts)) {
+					return budgetExceededNodeOptimizationResult(result, "during constraint evaluation")
+				}
+				if allowed, reason := hostPortPlacementAllowed(pod, bins[i].hostPorts, bins[i].name); !allowed {
+					if hostPortBlockedReason == "" {
+						hostPortBlockedReason = reason
+					}
+					continue
+				}
 			}
 
 			if units := topologySpreadWork(pod, result.Placements); units > 0 && !meter.charge(units) {
@@ -412,16 +411,16 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 				continue
 			}
 
-			remainingCPUValue, ok := checkedSubInt64(input.NodeCPUCapacityMilli, nextCPU)
+			remainingCPUValue, ok := checkedSubInt64(own.cpuMilli, nextCPU)
 			if !ok {
 				return invalidNodeOptimizationResult(result, "remaining_cpu_capacity_overflow", "remaining CPU capacity cannot be represented as int64")
 			}
-			remainingMemoryValue, ok := checkedSubInt64(input.NodeMemoryCapacityBytes, nextMem)
+			remainingMemoryValue, ok := checkedSubInt64(own.memBytes, nextMem)
 			if !ok {
 				return invalidNodeOptimizationResult(result, "remaining_memory_capacity_overflow", "remaining memory capacity cannot be represented as int64")
 			}
-			remainingCPU := float64(remainingCPUValue) / float64(input.NodeCPUCapacityMilli)
-			remainingMem := float64(remainingMemoryValue) / float64(input.NodeMemoryCapacityBytes)
+			remainingCPU := float64(remainingCPUValue) / float64(own.cpuMilli)
+			remainingMem := float64(remainingMemoryValue) / float64(own.memBytes)
 			score := remainingCPU + remainingMem
 
 			if bestIndex == -1 || score < bestScore || (score == bestScore && i < bestIndex) {
@@ -445,6 +444,9 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 			} else if antiAffinityBlockedReason != "" {
 				reason = "required_pod_anti_affinity"
 				message = antiAffinityBlockedReason + "; deterministic placement could not prove a valid assignment"
+			} else if hostPortBlockedReason != "" {
+				reason = "host_port_conflict"
+				message = hostPortBlockedReason + "; deterministic placement could not prove a valid assignment"
 			}
 			result.Blockers = append(result.Blockers, NodeOptimizationBlocker{
 				Reason:  reason,
@@ -457,6 +459,9 @@ func simulateSameShapeNodeCount(input NodeOptimizationInput, meter *nodeOptimiza
 		bins[bestIndex].cpuUsed = bestCPUUsed
 		bins[bestIndex].memUsed = bestMemoryUsed
 		bins[bestIndex].podsUsed++
+		if len(pod.hostPorts) > 0 {
+			bins[bestIndex].hostPorts = append(bins[bestIndex].hostPorts, pod.hostPorts...)
+		}
 		result.PlacedPodCount++
 		result.Placements = append(result.Placements, NodeOptimizationPlacement{
 			Namespace: pod.Namespace,
@@ -492,7 +497,10 @@ func nodeOptimizationPodValidationLess(a, b NodeOptimizationPodInput) bool {
 	if affinityA, affinityB := requiredAffinitySortValue(a), requiredAffinitySortValue(b); affinityA != affinityB {
 		return affinityA < affinityB
 	}
-	return requiredAntiAffinitySortValue(a) < requiredAntiAffinitySortValue(b)
+	if antiA, antiB := requiredAntiAffinitySortValue(a), requiredAntiAffinitySortValue(b); antiA != antiB {
+		return antiA < antiB
+	}
+	return hostPortSortValue(a) < hostPortSortValue(b)
 }
 
 func topologySpreadConstraintSortValue(pod NodeOptimizationPodInput) string {
@@ -890,17 +898,15 @@ func simulateNMinusOneNodeRemoval(
 		}
 
 		result := simulateSameShapeNodeCount(NodeOptimizationInput{
-			PoolKey:                 pool.key,
-			CurrentNodes:            len(nodes),
-			CandidateNodes:          len(candidateNodeNames),
-			NodeCPUCapacityMilli:    pool.cpuMilli,
-			NodeMemoryCapacityBytes: pool.memBytes,
-			NodePodCapacity:         pool.podCapacity,
-			CandidateNodeNames:      candidateNodeNames,
-			removedNodeName:         removedNodeName,
-			fixedLoads:              pool.fixedLoads,
-			unavailableNodes:        pool.unavailableNodes,
-			Pods:                    attemptPods,
+			PoolKey:            pool.key,
+			CurrentNodes:       len(nodes),
+			CandidateNodes:     len(candidateNodeNames),
+			CandidateNodeNames: candidateNodeNames,
+			nodeCapacities:     pool.nodeCapacities,
+			removedNodeName:    removedNodeName,
+			fixedLoads:         pool.fixedLoads,
+			unavailableNodes:   pool.unavailableNodes,
+			Pods:               attemptPods,
 		}, meter)
 		if result.Status == NodeOptimizationBudgetExceeded {
 			work.BudgetExceeded = true

@@ -254,7 +254,6 @@ func TestNodeOptimizationAllocatablePodCount(t *testing.T) {
 		{"missing count", func(s []capacityTestNode) { s[1].pods = "-" }, nodeOptimizationReasonPodCapacityUnknown},
 		{"zero count", func(s []capacityTestNode) { s[1].pods = "0" }, nodeOptimizationReasonPodCapacityUnknown},
 		{"fractional count", func(s []capacityTestNode) { s[1].pods = "1500m" }, nodeOptimizationReasonPodCapacityUnknown},
-		{"inconsistent counts", func(s []capacityTestNode) { s[1].pods = "30" }, nodeOptimizationReasonPodCapacityInconsistent},
 	} {
 		t.Run("fails closed on "+tt.name, func(t *testing.T) {
 			specs := capacityTestNodes(3)

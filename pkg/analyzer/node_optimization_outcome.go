@@ -14,7 +14,7 @@ import (
 // can be tied to the rules that produced it.
 const (
 	NodeOptimizationAlgorithm        = "same-shape-n-minus-1-best-fit-decreasing"
-	NodeOptimizationAlgorithmVersion = "1.3.0"
+	NodeOptimizationAlgorithmVersion = "1.6.0"
 	// NodeOptimizationModeFullPoolConsolidation removes one node and
 	// redistributes every modeled movable Pod of the pool, including Pods
 	// already running on retained nodes. It is not a drain prediction.
