@@ -37,7 +37,7 @@ func summarySheet(report reviewReport) excelSheet {
 		storage = reviewCell{Text: strconv.FormatInt(s.KnownBytes, 10), Number: true}
 	}
 	return excelSheet{Name: "Executive Summary", Filter: true, Rows: [][]reviewCell{
-		textCells("Resource Efficiency executive summary", "Value"),
+		textCells("Resource Hygiene executive summary", "Value"),
 		textCells("Cluster", m.Cluster), textCells("Evidence status", m.Status),
 		textCells("Scan time (UTC)", m.ScanTime), textCells("Report generated (UTC)", m.GeneratedAt),
 		textCells("Scope", report.Scope), textCells("Applied filters", report.Filters), textCells("Coverage", m.CoverageText()),

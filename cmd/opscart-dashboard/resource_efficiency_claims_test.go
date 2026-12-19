@@ -10,7 +10,7 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 )
 
-// Resource Efficiency is read-only evidence: it must never claim deletion is
+// Resource Hygiene is read-only evidence: it must never claim deletion is
 // safe, invent money, or let operational failures leak into the review.
 var forbiddenEfficiencyClaims = []string{
 	"safe to delete", "automatically safe", "safely delete", "can be deleted", "delete now",

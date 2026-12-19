@@ -25,7 +25,7 @@ var resourceEfficiencyTemplate = sync.OnceValue(func() *template.Template {
 		ParseFS(templateFS, "templates/base.html", "templates/sidebar.html", "templates/waste.html"))
 })
 
-// reviewView is one cluster's Resource Efficiency evidence for one request.
+// reviewView is one cluster's Resource Hygiene evidence for one request.
 type reviewView struct {
 	Ctx   string
 	Model reviewModel

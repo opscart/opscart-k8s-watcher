@@ -36,6 +36,7 @@ try {
   if(selected) await open('/infrastructure'+selected);
   check(`${name} evidence opens`,await js(`return document.querySelector('.capacity-detail[open]')!==null`));
   const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});writeFileSync(join(output,`${name}-1440.png`),Buffer.from(shot.data,'base64'));
+  if(name==='applications'){await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});await sleep(150);await js(`scrollTo(0,0);document.querySelectorAll('div[title^="Incident history will not survive"]').forEach(e=>e.remove());`);const view=await send('Page.captureScreenshot',{format:'png'});writeFileSync(join(output,'readme-capacity.png'),Buffer.from(view.data,'base64'));await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false})}
  }
  await open('/infrastructure?tab=capacity&cluster=one');
  const href=await js(`return document.querySelector('.capacity-pool-link').getAttribute('href')`);await open('/infrastructure'+href);

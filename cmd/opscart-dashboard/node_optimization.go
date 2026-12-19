@@ -99,18 +99,6 @@ type nodeOptimizationPoolView struct {
 	// Headroom/posture column: headroom for a proven candidate, "—" otherwise.
 	PostureSummaryText string
 
-	// SavingsSummaryText is a short value for the multi-pool summary table:
-	// either a formatted monthly amount or "Unavailable". It is always set.
-	SavingsSummaryText string
-
-	SavingsAvailable         bool
-	EstimatedMonthlySavings  string
-	HasMonthlyCostTotals     bool
-	CurrentMonthlyCostText   string
-	CandidateMonthlyCostText string
-	PricingCoverageText      string
-	PricingUnavailableReason string
-
 	VerifiedChecks    []string
 	HasVerifiedChecks bool
 
@@ -178,18 +166,9 @@ func renderNodeOptimizationPage(scan *clusterScan, activeCtx string, clusterList
 		q = "?cluster=" + url.QueryEscape(activeCtx)
 	}
 
-	var savings []analyzer.NodeOptimizationSavingsProjection
-	if scan != nil {
-		savings = scan.nodeOptimizationSavings
-	}
-
 	pools := make([]nodeOptimizationPoolView, 0, len(recommendations))
 	for i, rec := range recommendations {
-		var projection analyzer.NodeOptimizationSavingsProjection
-		if i < len(savings) {
-			projection = savings[i]
-		}
-		view := buildNodeOptimizationPoolView(i, rec, projection)
+		view := buildNodeOptimizationPoolView(i, rec)
 		query := url.Values{"pool": {view.PoolName}}
 		// pool_id keeps pools that share a display name distinguishable.
 		if rec.PoolID != "" {
@@ -346,7 +325,6 @@ var getNodeOptimizationEvidenceTmpl = sync.OnceValue(func() *template.Template {
 func buildNodeOptimizationPoolView(
 	index int,
 	rec analyzer.NodeOptimizationRecommendation,
-	savings analyzer.NodeOptimizationSavingsProjection,
 ) nodeOptimizationPoolView {
 	label, class := nodeOptimizationStatusView(rec.Status)
 
@@ -419,21 +397,6 @@ func buildNodeOptimizationPoolView(
 		view.PostureSummaryText = fmt.Sprintf("%s CPU / %s Mem headroom", view.CPUHeadroomPercent, view.MemoryHeadroomPercent)
 	} else {
 		view.PostureSummaryText = "—"
-	}
-
-	view.SavingsAvailable = savings.Available
-	if savings.Available && savings.EstimatedMonthlySavings != nil {
-		view.EstimatedMonthlySavings = formatNodeOptimizationMonthly(*savings.EstimatedMonthlySavings)
-		view.SavingsSummaryText = view.EstimatedMonthlySavings
-		if savings.CurrentMonthlyCost != nil && savings.CandidateMonthlyCost != nil {
-			view.HasMonthlyCostTotals = true
-			view.CurrentMonthlyCostText = formatNodeOptimizationMonthly(*savings.CurrentMonthlyCost)
-			view.CandidateMonthlyCostText = formatNodeOptimizationMonthly(*savings.CandidateMonthlyCost)
-			view.PricingCoverageText = fmt.Sprintf("%d of %d nodes priced", rec.CurrentNodeCount, rec.CurrentNodeCount)
-		}
-	} else {
-		view.SavingsSummaryText = "Unavailable"
-		view.PricingUnavailableReason = savings.ReasonUnavailable
 	}
 
 	view.AssignmentTotal = len(rec.Assignments)
@@ -752,12 +715,4 @@ func formatNodeOptimizationCPU(milli int64) string {
 func formatNodeOptimizationMemoryGB(bytes int64) string {
 	const gb = 1024 * 1024 * 1024
 	return fmt.Sprintf("%.1f GB", float64(bytes)/gb)
-}
-
-// formatNodeOptimizationMonthly formats an already-known exact monthly
-// dollar amount. It is never called with a missing/unavailable value — the
-// caller only invokes it once analyzer.NodeOptimizationSavingsProjection has
-// confirmed the figure is available, so this never renders a fabricated $0.
-func formatNodeOptimizationMonthly(amount float64) string {
-	return fmt.Sprintf("$%s/mo", formatMoney(amount))
 }

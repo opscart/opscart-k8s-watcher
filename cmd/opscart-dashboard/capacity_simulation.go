@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -206,6 +207,7 @@ func buildCapacityPool(rec analyzer.NodeOptimizationRecommendation, ctx string) 
 	}
 	query := url.Values{"cluster": {ctx}, "pool_id": {id}}
 	p.EvidenceHref = "/node-optimization/evidence?" + query.Encode()
+	query.Set("generation", strconv.FormatUint(rec.Model.Snapshot.Generation, 10))
 	p.PlacementHref = "/infrastructure/capacity-placements?" + query.Encode()
 	p.CandidateHref = "/infrastructure/capacity-candidates?" + query.Encode()
 	if rec.Disclosure.CandidateUnavailable {

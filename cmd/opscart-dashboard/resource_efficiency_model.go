@@ -144,7 +144,7 @@ func (s storageEvidence) Detail() string {
 
 func isReviewFinding(f analyzer.WasteFinding) bool { return f.Group != analyzer.WasteOperational }
 
-// reviewTotals counts Resource Efficiency resources and findings from an
+// reviewTotals counts Resource Hygiene resources and findings from an
 // existing presentation without building the full model.
 func reviewTotals(p analyzer.WastePresentation) (resources, findings int) {
 	seen := map[string]bool{}

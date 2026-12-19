@@ -652,7 +652,7 @@ func TestOverviewTemplate_RendersFullyPopulatedData(t *testing.T) {
 		"Cluster Overview", "Requires attention", "Affected namespaces", "Open War Room",
 		"3 pods in CrashLoopBackOff", "Investigate 3 pods", "2 namespaces affected",
 		"Operational memory", "Recovered in 24h", "Recent activity", "Timeline →",
-		"Cluster snapshot", "Configured retention:", "payments-api", "First detected 2d ago · accelerating", "In development",
+		"Cluster snapshot", "Configured retention:", "payments-api", "First detected 2d ago · accelerating", "Capacity simulation",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered output missing %q", want)
@@ -794,12 +794,12 @@ func TestOverviewTemplate_NodeOptimizationIsConservative(t *testing.T) {
 		t.Fatalf("template execution failed: %v", err)
 	}
 	out := buf.String()
-	for _, want := range []string{"In development", "Simulation foundation exists", "No operator action yet"} {
+	for _, want := range []string{"Capacity simulation", "Unavailable", "No node pool evidence in this scan"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("Node Optimization card missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{"simulation-backed node efficiency analysis", "Open optimization →"} {
+	for _, forbidden := range []string{"simulation-backed node efficiency analysis", "Open optimization →", "In development", "Node Optimization"} {
 		if strings.Contains(out, forbidden) {
 			t.Errorf("Node Optimization card overstates availability with %q", forbidden)
 		}
@@ -1297,7 +1297,7 @@ func TestOverviewTemplate_DoesNotDuplicateDetailedHealthGrids(t *testing.T) {
 			t.Errorf("did not expect removed Overview section %q", forbidden)
 		}
 	}
-	for _, want := range []string{"Nodes", "Namespaces", "Security", "Resource Efficiency", "Node Optimization"} {
+	for _, want := range []string{"Nodes", "Namespaces", "Security", "Resource Hygiene", "apacity simulation"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected compact posture card %q", want)
 		}
@@ -1361,8 +1361,7 @@ func TestSidebarTemplate_NewTaxonomyAndClusterPropagation(t *testing.T) {
 
 	labels := []string{
 		"Operations", "Overview", "War Room", "Incidents", "Nodes", "Namespaces",
-		"Efficiency", "Resource Efficiency",
-		"Risk", "Security", "System", "Diagnostics", "Settings",
+		"Governance", "Resource Hygiene", "Security", "System", "Diagnostics", "Settings",
 	}
 	last := -1
 	for _, label := range labels {
@@ -1885,7 +1884,7 @@ func TestWastePageStatesCategoriesAndReconciliation(t *testing.T) {
 	}
 	audit := &analyzer.WasteAudit{StalePods: []analyzer.StalePod{{Name: "failed", Kind: analyzer.StalePodZombie}, {Name: "idle", Kind: analyzer.StalePodIdle}}, OrphanedPVCs: []analyzer.OrphanedPVC{{Name: "claim", Status: analyzer.PVCBoundNoPod}}, OldReplicaSets: []analyzer.OldReplicaSet{{Name: "history"}}}
 	body := renderWasteForTest(t, audit)
-	for _, want := range []string{"Resource Efficiency", "Resource inventory", "Storage under review", "Retention finding", "idle", "claim", "history"} {
+	for _, want := range []string{"Resource Hygiene", "Resource inventory", "Storage under review", "Retention finding", "idle", "claim", "history"} {
 		if !strings.Contains(strings.ToLower(body), strings.ToLower(want)) {
 			t.Errorf("missing %q", want)
 		}
@@ -2092,7 +2091,7 @@ func TestWastePhase1CrossSurfaceCountsAndQuantities(t *testing.T) {
 		t.Fatalf("namespace counts=%v", got)
 	}
 	overview := buildOverviewData(scan, "test-ctx", []string{"test-ctx"}, &store.NullStore{}, time.Time{})
-	// The Overview uses Resource Efficiency semantics (2 operational findings
+	// The Overview uses Resource Hygiene semantics (2 operational findings
 	// excluded); the legacy waste_counts API below keeps all 7.
 	if overview.ReviewFindings != 5 || overview.ReviewResources != 4 {
 		t.Fatalf("overview findings=%d resources=%d", overview.ReviewFindings, overview.ReviewResources)
@@ -2116,7 +2115,7 @@ func TestWastePhase1CrossSurfaceCountsAndQuantities(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "active_operational_findings") || !strings.Contains(rec.Body.String(), "operational_findings") {
 		t.Fatal("misleading operational JSON name")
 	}
-	for name, body := range map[string]string{"waste": renderWasteForTest(t, a), "optimizations": renderOptimizationsPage(scan, "test-ctx", []string{"test-ctx"})} {
+	for name, body := range map[string]string{"waste": renderWasteForTest(t, a)} {
 		if !strings.Contains(body, "500 MiB") {
 			t.Errorf("%s lost byte quantity", name)
 		}

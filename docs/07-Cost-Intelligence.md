@@ -1,5 +1,11 @@
 # Cost Intelligence
 
+> **Dashboard presentation.** The OpsCart dashboard no longer presents cost,
+> pricing or savings pages. Cost analysis remains available through the
+> `opscart-scan` CLI and the backend, and the dashboard API keeps its existing
+> cost fields for compatibility. Descriptions below of a dashboard "Cost page"
+> refer to earlier dashboard releases.
+
 OpsCart estimates Kubernetes worker-node compute costs from node metadata and
 allocates the priced total across namespaces and workloads. The figures use
 public/list pricing and are not invoice or billing data.

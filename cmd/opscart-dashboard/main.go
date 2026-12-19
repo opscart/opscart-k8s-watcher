@@ -33,8 +33,8 @@ var (
 func main() {
 	rootCmd := &cobra.Command{
 		Use:   "opscart-dashboard",
-		Short: "OpsCart cloud cost dashboard server",
-		Long: `Serves a live cloud cost FinOps dashboard for Kubernetes clusters.
+		Short: "OpsCart Kubernetes operational visibility dashboard",
+		Long: `Serves the OpsCart dashboard for Kubernetes incident investigation, evidence-driven diagnostics and operational visibility.
 
 Routes:
   GET  /               — HTML dashboard (auto-refreshes every 60s)

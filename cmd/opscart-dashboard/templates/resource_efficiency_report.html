@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Resource Efficiency report — {{.Report.Model.Cluster}}</title>
+<title>Resource Hygiene report — {{.Report.Model.Cluster}}</title>
 <style>
 body{font:14px system-ui,sans-serif;color:#14243b;max-width:1200px;margin:2rem auto;padding:0 1rem}
 h1,h2{color:#172554}
@@ -20,7 +20,7 @@ small{color:#475569}
 </head>
 <body>
 {{- $r := .Report}}{{$m := .Report.Model}}
-<h1>Resource Efficiency report</h1>
+<h1>Resource Hygiene report</h1>
 {{if .Stale}}<p class="notice"><strong>HISTORICAL EVIDENCE — STALE CLUSTER.</strong> Results reflect the last known scan and are not current resource state.</p>{{end}}
 <p>Cluster: {{$m.Cluster}} · Evidence status: {{$m.Status}} · Scanned: {{$m.ScanTime}} · Generated: {{$m.GeneratedAt}}</p>
 <p>Scope: {{$r.Scope}} · Filters: {{$r.Filters}} · Coverage: {{$m.CoverageText}}</p>

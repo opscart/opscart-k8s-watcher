@@ -1,4 +1,4 @@
-// Browser interaction checks for the Resource Efficiency page. Run through
+// Browser interaction checks for the Resource Hygiene page. Run through
 // TestResourceEfficiencyBrowser; uses only Node built-ins and Chrome's
 // DevTools protocol. Exits non-zero when any check fails.
 import { spawn } from 'node:child_process';
@@ -61,6 +61,19 @@ try {
     const visible = () => [...document.querySelectorAll('#resource-rows tr[data-id]')].filter(r => !r.hidden);
     const set = (el, value) => { el.value = value; el.dispatchEvent(new Event(el.tagName === 'INPUT' ? 'input' : 'change')); };
     const row = name => document.querySelector('tr[data-name="' + name + '"]');`;
+
+  // Navigation and naming: Resource Hygiene sits under Governance with Security,
+  // and the page presents no monetary or FinOps content.
+  await open();
+  const nav = await js(`return { h1: document.querySelector('h1').textContent, title: document.title,
+    labels: [...document.querySelectorAll('.nav-label')].map(l => l.textContent.trim()),
+    active: document.querySelector('.nav-item.active')?.textContent.trim(),
+    governance: [...document.querySelectorAll('.nav-section')].find(s => s.querySelector('.nav-label')?.textContent.trim() === 'Governance')
+      ?.querySelectorAll('.nav-item').length,
+    money: /\$\s?\d|finops|savings|pricing|efficiency/i.test(document.body.innerText) };`);
+  check('Resource Hygiene is the heading, title and active Governance item',
+    nav.h1 === 'Resource Hygiene' && nav.title.startsWith('Resource Hygiene') && nav.active === 'Resource Hygiene' &&
+    nav.governance === 2 && nav.labels.includes('Governance') && !nav.labels.includes('Efficiency') && !nav.money, JSON.stringify(nav));
 
   // Sorting: unknown values sort last in both directions.
   for (const [key, tab, unknown] of [['age', 'all', 'migrate'], ['capacity', 'Storage', 'ledger-archive']]) {
@@ -141,7 +154,7 @@ try {
     document.querySelector('[data-format="csv"]').click();
     for (let i = 0; i < 40 && /Preparing/.test($('export-status').textContent); i++) await new Promise(r => setTimeout(r, 50));
     return $('export-status').textContent;`);
-  check('selected export downloads', /^Downloaded resource-efficiency\.csv/.test(state), state);
+  check('selected export downloads', /^Downloaded resource-hygiene\.csv/.test(state), state);
   await fetch(base + '/__test/rescan');
   state = await js(`${helpers}
     document.querySelector('[data-format="xlsx"]').click();

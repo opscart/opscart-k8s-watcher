@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Resource Efficiency — {{.ClusterName}}</title>{{template "base" .}}<link rel="stylesheet" href="/static/resource_efficiency.css">
+<title>Resource Hygiene — {{.ClusterName}}</title>{{template "base" .}}<link rel="stylesheet" href="/static/resource_efficiency.css">
 </head>
 <body>
 <div class="layout">{{template "sidebar.html" .}}<main class="main efficiency" id="resource-efficiency" data-export="{{.ExportHref}}" data-cluster="{{.ClusterName}}" data-evidence="{{.Model.EvidenceToken}}">
 <header class="eff-header">
 <div>
-<h1>Resource Efficiency</h1>
+<h1>Resource Hygiene</h1>
 </div>
 <div class="eff-actions">
 <div class="scan-status">{{if eq .Model.Status "Stale"}}Last known evidence{{else}}Last scan{{end}}<strong>{{.Model.ScanTime}}</strong>
@@ -252,7 +252,7 @@ Show all {{len .Model.Namespaces}} namespaces</button>{{end}}
 <p id="no-results" hidden>No resource review findings match these filters.</p>
 </section>
 <p class="method-note">Requested capacity is a PVC request, not measured idle storage or confirmed reclaimable capacity. Resource age is time since creation, not time in the observed state. Findings are observations from the scan time shown above, not live state, and require owner review. Times are UTC. Operational failures are excluded here; see <a href="{{.WrHref}}">War Room</a> and <a href="{{.IncidentsHref}}">Incidents</a>.</p>
-{{end}}<div class="footer">OpsCart · Resource Efficiency · Read-only evidence</div>
+{{end}}<div class="footer">OpsCart · Resource Hygiene · Read-only evidence</div>
 </main>
 </div>
 <script src="/static/resource_efficiency.js" defer>

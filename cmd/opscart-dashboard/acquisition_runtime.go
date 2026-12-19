@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
-	"github.com/opscart/opscart-k8s-watcher/pkg/billing"
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
@@ -239,7 +238,7 @@ func (s *dashboardState) stillTrusted(snapshot *clusterstate.ClusterSnapshot) bo
 		latest.AcquisitionSince().Equal(snapshot.AcquisitionSince())
 }
 
-// publishScan renders and atomically swaps state.scan/state.htmlPage —
+// publishScan atomically swaps state.scan —
 // docs/08 Phase 5's single publication point, replacing the seven
 // per-analyzer publishX copy-and-swaps (and their preserveNewerCoordinatorX
 // counterparts) Phase 4C/4D/4E built up while two independent analysis
@@ -259,19 +258,12 @@ func (s *dashboardState) stillTrusted(snapshot *clusterstate.ClusterSnapshot) bo
 // exactly as safe as "greater generation always wins" — see
 // pkg/clusterstate/coordinator.go's Run.
 func publishScan(state *dashboardState, scan *clusterScan, clusterList []string) {
-	var billingSnapshot billing.Snapshot
-	if state.billingRuntime != nil {
-		billingSnapshot = state.billingRuntime.Snapshot()
-	}
-	page := renderHTML(scan, state.ctx, clusterList, billingSnapshot, state.billingRuntime != nil)
-
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.scan != nil && scan.generation < state.scan.generation {
 		return
 	}
 	state.scan = scan
-	state.htmlPage = page
 }
 
 // persistenceInterval bounds how often persistAnalysis actually writes to

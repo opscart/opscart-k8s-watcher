@@ -14,6 +14,9 @@ func (srv *server) handleCapacityCandidates(w http.ResponseWriter, r *http.Reque
 	scan := state.scan
 	state.mu.RUnlock()
 	rec := capacityRecommendation(scan, ctx, r.URL.Query().Get("pool_id"))
+	if capacityGenerationRejected(w, r, rec) {
+		return
+	}
 	if rec == nil || len(rec.CandidateOutcomes) == 0 {
 		http.NotFound(w, r)
 		return

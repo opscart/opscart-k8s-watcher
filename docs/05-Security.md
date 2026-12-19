@@ -20,9 +20,11 @@ mutate cluster state.
 - Runs as non-root, UID 65534
 - Statically compiled (`CGO_ENABLED=0`), no dynamic linking
 - 0 known CVEs at time of each tagged release (Trivy-scanned)
-- Core scanning and embedded pricing make no outbound calls. Explicitly enabled
-  AWS pricing calls the AWS Pricing API; there is no telemetry, phone-home, or
-  license server.
+- Kubernetes scanning makes no outbound calls. Backend cost analysis on Azure
+  clusters queries the public Azure Retail Prices API (no credentials) without
+  configuration; AWS pricing calls the AWS Pricing API only when explicitly
+  enabled with `--pricing-source=aws-api`. There is no telemetry, phone-home,
+  or license server.
 
 ## What's stored
 

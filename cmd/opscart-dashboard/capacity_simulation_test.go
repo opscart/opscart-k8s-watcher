@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -126,14 +127,14 @@ func TestCapacityPlacementFragmentEscapesAndFilters(t *testing.T) {
 	state.mu.Lock()
 	state.scan = scanWithRecommendations(rec)
 	state.mu.Unlock()
-	req := httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil)
+	req := httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&generation=42&pool_id="+url.QueryEscape(rec.PoolID), nil)
 	out := httptest.NewRecorder()
 	srv.handleCapacityPlacements(out, req)
 	body := out.Body.String()
 	if out.Code != 200 || !strings.Contains(body, `data-moved="true"`) || !strings.Contains(body, `data-moved="false"`) || !strings.Contains(body, "&lt;script&gt;") || strings.Contains(body, "<script>") {
 		t.Fatalf("bad placement fragment: %d %s", out.Code, body)
 	}
-	req = httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&pool_id=other", nil)
+	req = httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&generation=42&pool_id=other", nil)
 	out = httptest.NewRecorder()
 	srv.handleCapacityPlacements(out, req)
 	if out.Code != 404 {
@@ -149,16 +150,63 @@ func TestCapacityCandidateFragmentScopesAndEscapes(t *testing.T) {
 	state.mu.Lock()
 	state.scan = scanWithRecommendations(rec)
 	state.mu.Unlock()
-	req := httptest.NewRequest("GET", "/infrastructure/capacity-candidates?cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil)
+	req := httptest.NewRequest("GET", "/infrastructure/capacity-candidates?cluster=one&generation=42&pool_id="+url.QueryEscape(rec.PoolID), nil)
 	out := httptest.NewRecorder()
 	srv.handleCapacityCandidates(out, req)
 	if out.Code != 200 || !strings.Contains(out.Body.String(), "Stopped after first feasible candidate") || !strings.Contains(out.Body.String(), "&lt;img src=x&gt;") || strings.Contains(out.Body.String(), "<img src=x>") {
 		t.Fatalf("candidate fragment invalid: %d %s", out.Code, out.Body.String())
 	}
-	req = httptest.NewRequest("GET", "/infrastructure/capacity-candidates?cluster=one&pool_id=other", nil)
+	req = httptest.NewRequest("GET", "/infrastructure/capacity-candidates?cluster=one&generation=42&pool_id=other", nil)
 	out = httptest.NewRecorder()
 	srv.handleCapacityCandidates(out, req)
 	if out.Code != 404 {
 		t.Fatalf("wrong pool accepted: %d", out.Code)
+	}
+}
+
+// Lazy fragments are pinned to the snapshot generation of the page that
+// links them, and never present columns that are unavailable for every row.
+func TestCapacityFragmentsArePinnedToRenderedGeneration(t *testing.T) {
+	srv, _ := reviewServer(t, "one")
+	rec := capacityFixture(analyzer.NodeOptimizationClassificationFeasible, "apps")
+	rec.Assignments = []analyzer.NodeOptimizationRecommendationAssignment{{Namespace: "ns", PodName: "pod", SourceNode: "a", DestinationNode: "b"}}
+	state := srv.getState("one")
+	state.mu.Lock()
+	state.scan = scanWithRecommendations(rec)
+	state.mu.Unlock()
+	page := httptest.NewRecorder()
+	srv.handleInfrastructurePage(page, httptest.NewRequest("GET", "/infrastructure?tab=capacity&cluster=one&pool_id="+url.QueryEscape(rec.PoolID), nil))
+	for _, path := range []string{"capacity-placements", "capacity-candidates"} {
+		if !strings.Contains(page.Body.String(), "/infrastructure/"+path+"?cluster=one&amp;generation=42&amp;pool_id=") {
+			t.Errorf("%s link does not carry the rendered generation", path)
+		}
+	}
+	for _, tc := range []struct {
+		path    string
+		handler func(http.ResponseWriter, *http.Request)
+	}{{"capacity-placements", srv.handleCapacityPlacements}, {"capacity-candidates", srv.handleCapacityCandidates}} {
+		base := "/infrastructure/" + tc.path + "?cluster=one&pool_id=" + url.QueryEscape(rec.PoolID)
+		stale := httptest.NewRecorder()
+		tc.handler(stale, httptest.NewRequest("GET", base+"&generation=41", nil))
+		if stale.Code != http.StatusConflict {
+			t.Errorf("%s accepted a different generation: %d", tc.path, stale.Code)
+		}
+		for generation, want := range map[string]int{"": 400, "&generation=abc": 400, "&generation=-1": 400, "&generation=4.2": 400, "&generation=99999999999999999999999": 400} {
+			bad := httptest.NewRecorder()
+			tc.handler(bad, httptest.NewRequest("GET", base+generation, nil))
+			if bad.Code != want {
+				t.Errorf("%s generation %q: status %d, want %d", tc.path, generation, bad.Code, want)
+			}
+		}
+		current := httptest.NewRecorder()
+		tc.handler(current, httptest.NewRequest("GET", base+"&generation=42", nil))
+		if current.Code != http.StatusOK {
+			t.Errorf("%s rejected the rendered generation: %d", tc.path, current.Code)
+		}
+	}
+	out := httptest.NewRecorder()
+	srv.handleCapacityPlacements(out, httptest.NewRequest("GET", "/infrastructure/capacity-placements?cluster=one&generation=42&pool_id="+url.QueryEscape(rec.PoolID), nil))
+	if strings.Contains(out.Body.String(), "Unavailable") || strings.Contains(out.Body.String(), "CPU request") {
+		t.Errorf("placement table presents an always-unavailable column: %s", out.Body.String())
 	}
 }

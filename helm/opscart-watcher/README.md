@@ -312,7 +312,7 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 
 - Runs as non-root (UID 65534)
 - Read-only ClusterRole (`get`/`list`; includes `pods/log` access by default and removes it when `logs.enabled=false`)
-- Core scanning and embedded pricing require no cloud credentials. Optional AWS
+- Core scanning requires no cloud credentials; Azure node pricing uses the public Azure Retail Prices API without credentials. Optional AWS
   public pricing uses workload identity; see
   [Cost Intelligence](../../docs/07-Cost-Intelligence.md).
 - No agents, no mutations

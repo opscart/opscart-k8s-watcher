@@ -1,4 +1,4 @@
-/* Resource Efficiency page: metric cards, paired finding charts, the paged
+/* Resource Hygiene page: metric cards, paired finding charts, the paged
    inventory with inspection panels, and the export menu. Scoped to .efficiency
    except for table cells, which only this page's template renders here. */
 .efficiency{background:#0b1220;color:#edf3fc;min-width:0}

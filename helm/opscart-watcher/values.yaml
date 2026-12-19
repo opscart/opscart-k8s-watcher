@@ -22,7 +22,7 @@ serviceAccount:
   name: opscart-dashboard
   # For Azure Workload Identity with Foundry or billing:
   # azure.workload.identity/client-id: "<the workload identity's client ID>"
-  # See docs/09-Azure-Billing.md for the full federated-credential setup.
+  # See docs/08-Azure-Billing.md for the full federated-credential setup.
   annotations: {}
 
 service:
@@ -58,7 +58,7 @@ ai:
 
 azureBilling:
   # Real Azure Cost Management billing, disabled by default. See
-  # docs/09-Azure-Billing.md for the required Azure permissions, Workload
+  # docs/08-Azure-Billing.md for the required Azure permissions, Workload
   # Identity federated-credential setup, and how to reconcile figures
   # against the Azure Portal.
   enabled: false

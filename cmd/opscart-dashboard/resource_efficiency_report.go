@@ -162,7 +162,7 @@ func (srv *server) handleResourceEfficiencyExport(w http.ResponseWriter, r *http
 		writeSelectionError(w, selErr)
 		return
 	}
-	name := "resource-efficiency"
+	name := "resource-hygiene"
 	if m.Status == availStale {
 		name += "-HISTORICAL"
 	}

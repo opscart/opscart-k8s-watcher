@@ -136,6 +136,11 @@ try {
   await viewport(1440);
 
   // ── Identity, observation and summary (CrashLoopBackOff, Spring Boot) ──
+  await open('/warroom?cluster=east');
+  await viewport(1440, 900);
+  await js(`document.querySelectorAll('div[title^="Incident history will not survive"]').forEach(e=>e.remove());`);
+  await shot('readme-warroom', false);
+  await viewport(1440);
   await open(checkout);
   await shot('01-default-evidence');
   let s = await js(`return { h1: document.querySelector('h1').textContent,
@@ -200,6 +205,16 @@ try {
   check('timestamps and levels are presented', s.ts === '16:55:09.101' && /Application run failed/.test(s.error) && s.warn,
     JSON.stringify(s));
   await shot('02-previous-logs-loaded');
+  // Documentation screenshot: the log viewer in view at a fixed desktop viewport.
+  await viewport(1440, 900);
+  // The fixture's hostile-markup test line and the fixture-only ephemeral-storage banner are
+  // hidden in this capture only; both are test-environment artefacts, not product content.
+  await js(`document.querySelectorAll('#inv-log-output .inv-ln').forEach(l => { if (/__xss/.test(l.textContent)) l.remove(); });
+    document.querySelectorAll('div[title^="Incident history will not survive"]').forEach(e=>e.remove());
+    document.getElementById('container-logs').scrollIntoView({ block: 'start' });`);
+  await shot('readme-evidence-logs', false);
+  await js(`scrollTo(0, 0);`);
+  await viewport(1440);
 
   const before = logRequests();
   await js(`const q = document.getElementById('inv-log-search'); q.value = 'caused'; q.dispatchEvent(new Event('input'));`);

@@ -244,6 +244,10 @@ try {
   check('an evidence number opens and focuses its evidence item', s.open && s.focus === s.id, JSON.stringify(s));
   await js(`document.querySelectorAll('.ai-used details').forEach(d => d.open = false);`);
   await shot('ai-04-generated');
+  await viewport(1440, 900);
+  await js(`document.querySelectorAll('div[title^="Incident history will not survive"]').forEach(e=>e.remove());`);
+  await shot('readme-ai-analysis', false);
+  await viewport(1440);
 
   // ── Preview for the next investigation leaves the result's evidence alone ──
   const usedBefore = await js(`return document.querySelector('.ai-used').innerHTML;`);

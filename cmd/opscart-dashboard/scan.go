@@ -172,7 +172,6 @@ type dashboardState struct {
 	ctx           string
 	mu            sync.RWMutex
 	scan          *clusterScan
-	htmlPage      string
 	scanning      atomic.Bool
 	db            store.Store
 	retentionDays int

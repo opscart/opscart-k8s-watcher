@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Node Optimization Evidence — {{.ClusterName}}</title>
+<title>Capacity Simulation Evidence — {{.ClusterName}}</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 {{template "base" .}}
 <style>
@@ -22,7 +22,7 @@
 <div class="layout">
 {{.Sidebar}}
 <main class="main">
-  <a class="noe-back" href="{{.BackURL}}">← Back to Node Optimization</a>
+  <a class="noe-back" href="{{.BackURL}}">← Back to Capacity Simulation</a>
   {{if .Found}}
   <div class="noe-head noe-head-{{.StatusClass}}">
     <div><div class="noe-pool">{{.PoolName}}</div><div class="noe-meta"><span class="noe-status noe-status-{{.StatusClass}}">{{.StatusLabel}}</span><span class="noe-count">{{.ReasonTotal}} reason{{if ne .ReasonTotal 1}}s{{end}} total</span></div></div>
@@ -46,7 +46,7 @@
   {{end}}
   {{else}}
   <div class="noe-head"><div><div class="noe-pool">Evidence unavailable</div><div class="noe-meta"><span class="noe-count">Unknown node pool{{if .PoolName}}: {{.PoolName}}{{end}}</span></div></div></div>
-  <div class="noe-section noe-empty">This pool is not present in the current Node Optimization results.</div>
+  <div class="noe-section noe-empty">This pool is not present in the current Capacity Simulation results.</div>
   {{end}}
 </main>
 </div>

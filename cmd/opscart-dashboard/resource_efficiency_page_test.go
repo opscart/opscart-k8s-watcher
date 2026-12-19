@@ -140,7 +140,7 @@ func TestResourceEfficiencyPresentationContracts(t *testing.T) {
 		t.Error("Other tab shown although no resource is in that category")
 	}
 	if strings.Contains(body, `M19 6l-1 14H6L5 6`) || !strings.Contains(body, `M10 16V8M14 16v-5M18 16V5`) {
-		t.Error("Resource Efficiency navigation should use the bar-chart icon, not the trash icon")
+		t.Error("Resource Hygiene navigation should use the bar-chart icon, not the trash icon")
 	}
 
 	audit.OrphanedServices = []analyzer.OrphanedService{{Name: "legacy", Namespace: "app", Type: "ClusterIP"}}

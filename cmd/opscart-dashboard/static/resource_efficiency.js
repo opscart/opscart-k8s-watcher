@@ -1,4 +1,4 @@
-// Resource Efficiency inventory: client-side filtering, sorting, pagination,
+// Resource Hygiene inventory: client-side filtering, sorting, pagination,
 // selection, inspection and export. Selection is keyed by stable resource
 // IDs, so it survives sorting, paging and filtering; exports send each
 // resource's token and the server rejects any selection that no longer
@@ -192,7 +192,7 @@
       const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(await response.blob());
-      link.download = name ? name[1] : 'resource-efficiency.' + format;
+      link.download = name ? name[1] : 'resource-hygiene.' + format;
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(link.href), 10000);
       status.textContent = 'Downloaded ' + link.download + '.';

@@ -1,6 +1,6 @@
 # OpsCart Watcher
 
-**Kubectl shows resources. Lens shows state. OpsCart shows what deserves your attention.**
+**Kubernetes incident investigation and operational visibility, backed by evidence.**
 
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/opscart/opscart-k8s-watcher)](https://github.com/opscart/opscart-k8s-watcher/releases)
@@ -8,78 +8,59 @@
 [![Trivy](https://img.shields.io/badge/trivy-0%20CVEs-success)](https://trivy.dev)
 [![CI](https://github.com/opscart/opscart-k8s-watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/opscart/opscart-k8s-watcher/actions/workflows/ci.yml)
 
-**Read-only** &nbsp;·&nbsp; **No agents** &nbsp;·&nbsp; **Credential-free core** &nbsp;·&nbsp; **Deploy in 30 seconds**
+**Read-only** · **No agents** · **Credential-free core** · **Single container**
 
----
+OpsCart shows what is failing in your clusters, what changed, and the evidence behind each
+diagnosis. It remembers incident history across pod restarts, lets you read container logs on
+demand, and tells you what to investigate next. It never changes your workloads.
 
-## What in this cluster deserves attention right now?
+![War Room: prioritized workload findings with the selected incident's evidence and a read-only kubectl command](docs/media/dashboard-war-room.png)
 
-```
-kubectl    →  shows resources
-Grafana    →  shows metrics
-Lens       →  shows cluster state
-OpsCart    →  shows what deserves attention first
-```
-
-## See OpsCart in action
-
-### Dashboard — prioritized operational intelligence
-
-![OpsCart dashboard showing prioritized Kubernetes issues](docs/media/opscart-dashboard.gif)
-
-### CLI — evidence-backed Kubernetes triage
-
-![OpsCart CLI showing severity-ranked triage and operational history](docs/media/opscart-cli-triage.gif)
-
----
-
-[![OpsCart Watcher Demo](https://img.youtube.com/vi/BAu-zp48Hh8/maxresdefault.jpg)](https://youtube.com/watch?v=BAu-zp48Hh8)
-*[Watch the 5-minute demo →](https://www.youtube.com/watch?v=BAu-zp48Hh8)*
-
----
-
-## How OpsCart works
-
-![Current OpsCart architecture](docs/opscart-architecture-current.png)
-
-OpsCart has two operational paths:
-
-- The CLI performs a one-shot scan whenever `opscart-scan triage` is invoked.
-- The dashboard uses an event-driven Kubernetes acquisition pipeline built on client-go shared informers.
-
-For the dashboard, Kubernetes state is maintained in local informer caches, published through `ClusterState` as immutable cluster snapshots, and analyzed after coalesced resource changes.
-
-During healthy steady-state operation, the dashboard does not perform an application-level recurring full Kubernetes LIST cycle. Initial synchronization and watch recovery are handled by client-go, while recurring analysis runs against cached cluster state.
-
-A clock-driven analysis trigger also re-evaluates the latest snapshot for time-dependent behavior such as incident resolution, resource age, and pricing-cache expiry. This reevaluation does not re-query Kubernetes.
-
-Interactive Investigation remains intentionally separate from the recurring analysis path and may perform targeted Kubernetes API reads when an operator requests deeper evidence.
-
-The CLI and dashboard still have separate execution environments and presentation paths, but they share common classification, models, and storage contracts where appropriate.
+<sub>Screenshots use a synthetic fixture cluster rendered by the dashboard.</sub>
 
 ---
 
 ## Why OpsCart?
 
-A healthy dashboard does not always mean a healthy cluster.
+A healthy metrics dashboard does not always mean a healthy cluster. Crash loops, image pull
+failures, probe failures, unhealthy nodes, missing NetworkPolicies and unattached storage are
+spread across `kubectl`, events and several tools. OpsCart answers the questions an operator asks
+during triage:
 
-Metrics show whether services are meeting their SLOs. OpsCart surfaces operational conditions that can remain hidden or fragmented across dashboards—crash-looping workloads, image pull failures, privileged containers, missing NetworkPolicies, unattached storage, and resource waste.
+- **What is failing?** A prioritized queue of workload, namespace and node findings.
+- **What changed?** A per-incident timeline: first detected, restart milestones, resolved, reoccurred.
+- **What supports the diagnosis?** Observed state, events, configuration and bounded container logs.
+- **What next?** Read-only investigation steps, with optional AI analysis that cites its evidence.
+- **Which resources need attention?** Resource Hygiene and Security findings.
+- **Can workloads fit?** Request-based node pool capacity simulation.
 
-This is not another alert aggregator. OpsCart preserves operational memory over time: when an incident was first detected, whether it resolved and later reoccurred, how restart behavior changed, and which pod currently represents the incident. A replacement pod may be only five minutes old while the workload incident has existed for weeks. OpsCart keeps that workload-level history without presenting the new pod as the identity of the incident.
+A replacement pod may be five minutes old while the workload's incident is weeks old. OpsCart
+tracks the incident at the workload level and keeps that history.
 
-Instead of requiring operators to correlate several dashboards during triage, OpsCart presents a prioritized view of what deserves attention, the observed evidence behind it, and read-only investigation commands for the next step.
+## Core capabilities
 
-OpsCart is designed for platform engineers managing Kubernetes clusters who want faster operational triage without deploying node agents or modifying application workloads.
+| Capability | What it gives you |
+|------------|-------------------|
+| Fleet and cluster visibility | One dashboard for several Kubernetes contexts, with a fleet overview and a cluster selector. |
+| War Room | Prioritized findings with severity, restarts and the reason for each rank. |
+| Workload-scoped incidents | Incident identity follows the workload, not the current pod. |
+| Incident history and timeline | Every incident the cluster has seen, active and resolved, persisted in SQLite. |
+| Evidence-based investigation | State, events, configuration, resources and probes, blast radius and next steps. |
+| On-demand container logs | Bounded current or previous logs for one container, fetched live and never stored. |
+| AI Analysis (optional) | A finding, next check and verification, citing numbered evidence. Off by default. |
+| Resource Hygiene | Read-only review of resource states and drift, with exports. |
+| Capacity Simulation | Could a node pool run on one fewer node, based on resource requests? |
+| Security findings | Workload security posture findings and NetworkPolicy coverage. |
+| CLI scanning | `opscart-scan` for triage, security, waste and report from a terminal. |
 
-Optional [AI investigation](docs/AI-Investigation.md) lets operators preview sanitized incident evidence and request a finding, a next check or remediation, and a way to verify recovery. AI is disabled by default.
+Details: [Dashboard features](docs/Dashboard-Features.md).
 
----
-
-## Quick Start
-
-### Helm (Recommended)
+## Quick start
 
 ```bash
+git clone https://github.com/opscart/opscart-k8s-watcher.git
+cd opscart-k8s-watcher
+
 helm install opscart-watcher ./helm/opscart-watcher \
   --namespace opscart-system \
   --create-namespace
@@ -88,252 +69,141 @@ kubectl port-forward -n opscart-system svc/opscart-watcher 8080:80
 open http://localhost:8080
 ```
 
-Incident history persists on a PVC by default — see the [chart README](helm/opscart-watcher/README.md) for storage options and minikube-specific notes. The raw manifest below is a quickstart; the Helm chart is canonical.
-Official container images support both `linux/amd64` and `linux/arm64`.
-
-### kubectl
+Helm creates the login credentials in a Secret:
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/opscart/opscart-k8s-watcher/main/deploy/dashboard.yaml
-kubectl port-forward -n opscart-system svc/opscart-watcher 8080:80
-open http://localhost:8080
+kubectl get secret -n opscart-system opscart-watcher-auth -o jsonpath='{.data.username}' | base64 --decode; echo
+kubectl get secret -n opscart-system opscart-watcher-auth -o jsonpath='{.data.password}' | base64 --decode; echo
 ```
 
-For one dashboard with several Kubernetes contexts, see [Multi-cluster setup](docs/Multi-Cluster.md).
+Other options, such as the raw manifest, a developer build, your own credentials, oauth2-proxy
+and the multi-cluster setup, are in [Installation](docs/Installation.md) and the
+[chart README](helm/opscart-watcher/README.md). Images support `linux/amd64` and `linux/arm64`.
 
-### Developer Build
+## Investigation workflow
 
-```bash
-git clone https://github.com/opscart/opscart-k8s-watcher.git
-cd opscart-k8s-watcher
-go build -o opscart-dashboard ./cmd/opscart-dashboard
-./opscart-dashboard --cluster my-cluster --port 8080
+1. **Start in War Room.** Pick the top finding and read why it ranks first.
+2. **Open the investigation.** Check the timeline, state, events, resources and probes.
+3. **Read the logs.** In Evidence, load the previous or current logs of one container.
+4. **Decide the next check.** Follow the recommended read-only steps and `kubectl` commands.
+5. **Optionally ask AI Analysis.** Preview the outbound evidence first, then review the cited result.
+
+![Container logs, events and resource configuration for a crash-looping workload](docs/media/investigation-logs.png)
+
+## Optional AI and privacy controls
+
+AI Analysis is optional and disabled by default. It needs a configured provider and model.
+
+- **Local log viewing is separate from AI.** Viewing logs in the dashboard never sends them anywhere.
+- **AI log transmission defaults to off,** for every provider, including private models.
+- **Signals and excerpts are separate permissions.** `logs.transmission` is `off`, `signals` (structured signals only) or `excerpts`.
+  Sanitized excerpts also require `ai.incidentEvidence`.
+- **Previews disclose what leaves the cluster.** **Preview evidence** shows the provider, destination origin, model and the
+  full request body before anything is sent. Previewing makes no provider call.
+- **Recommendations never execute.** OpsCart does not change Kubernetes resources; the operator decides.
+
+Credential redaction applies before excerpts enter the evidence snapshot, but application messages can still contain
+sensitive data, so review the preview. Configuration and transport rules are in
+[AI investigation](docs/AI-Investigation.md).
+
+<details>
+<summary>AI Analysis with evidence citations</summary>
+
+![AI Analysis showing a finding, a next check, a verification step and the numbered evidence used](docs/media/ai-analysis.png)
+
+</details>
+
+## Capacity Simulation
+
+On **Nodes → Capacity simulation**, OpsCart tests whether each node pool could go from N to N−1 nodes.
+
+- **Full-pool consolidation:** all movable Pods in the pool may be placed again, including Pods on retained nodes.
+- **Request-based:** placement uses resource requests and usable capacity, not live utilization.
+- **Scheduling constraints:** readiness, taints, selectors, affinity, topology spread, storage topology and Pod limits.
+- **Evidence-backed outcomes:** Feasible, Blocked, Inconclusive, Insufficient evidence or No candidate, each with its evidence.
+- **Limitations:** PodDisruptionBudgets and runtime consumption are not evaluated and application availability is not verified.
+  A result does not guarantee drain safety or workload availability.
+
+<details>
+<summary>Capacity Simulation with an expanded result</summary>
+
+![Capacity Simulation with a feasible pool expanded to show remaining capacity after the simulation](docs/media/capacity-simulation.png)
+
+</details>
+
+See [Capacity Simulation](docs/Capacity-Simulation.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  K[(Kubernetes API)] -->|client-go informers| C[Cluster snapshots]
+  C -->|coalesced changes| A[Analysis]
+  A --> D[Dashboard]
+  A --> S[(SQLite: incident history)]
+  D -.->|on request: logs, events| K
+  D -.->|optional, previewed| P[AI provider]
+  CLI[opscart-scan] -->|one-shot read| K
 ```
 
----
-
-## First Login
-
-OpsCart requires authentication by default. When `auth.existingSecret` is
-empty, Helm creates a release-managed Secret and preserves its generated
-credentials across pod restarts and chart upgrades.
-
-```bash
-kubectl get secret -n opscart-system opscart-watcher-auth \
-  -o jsonpath='{.data.username}' | base64 --decode
-echo
-kubectl get secret -n opscart-system opscart-watcher-auth \
-  -o jsonpath='{.data.password}' | base64 --decode
-echo
-```
-
-To supply credentials yourself, create a Secret with `username` and `password`
-keys and set `auth.existingSecret`:
-
-```bash
-kubectl create secret generic opscart-auth \
-  --from-literal=username=admin \
-  --from-literal=password=<your-password> \
-  -n opscart-system
-```
-
-```yaml
-auth:
-  existingSecret: "opscart-auth"
-```
-
-Standalone execution without configured credentials still generates and logs a
-random password at startup; that password changes when the process restarts.
-
-For team deployments, authenticate at the ingress layer instead with [oauth2-proxy](helm/opscart-watcher/values-oauth2-proxy-example.yaml) — supports Azure AD, Google, GitHub, and generic OIDC. See [Security](docs/05-Security.md) for the full pattern and threat model.
-
----
-
-
-## Reproduce OpsCart findings
-
-Want to evaluate OpsCart without breaking workloads manually? The repository includes a self-contained Kubernetes failure lab with intentionally unhealthy and healthy workloads distributed across eight namespaces.
-
-The lab exercises:
-
-* CrashLoopBackOff
-* OOMKilled
-* Liveness probe failure
-* ImagePullBackOff
-* Privileged-container detection
-* Missing NetworkPolicy coverage
-* Unused PersistentVolumeClaims
-* Zero-replica Deployments
-* Healthy workloads for comparison
-
-> **Warning:** The lab intentionally creates failing workloads, invalid image
-> pulls, a privileged container, and unused storage claims. Run it only in a
-> disposable or non-production Kubernetes cluster.
-
-```bash
-./examples/failure-lab/scripts/setup.sh
-
-# Allow 30–60 seconds for failures and Kubernetes events to develop
-opscart-scan triage \
-  --cluster "$(kubectl config current-context)" \
-  --next-steps
-
-# Remove every lab-owned namespace and workload
-./examples/failure-lab/scripts/cleanup.sh
-```
-
-See the [OpsCart Kubernetes Failure Lab](examples/failure-lab/README.md) for the complete scenario inventory, setup instructions, validation commands, and cleanup procedure.
-
-## Features
-
-### Overview
-
-The entry point isn't a KPI grid — it's a written assessment. **Situation Briefing** states what's actually wrong in plain sentences ("fraud-detection has been crash-looping for 7 days and its restart rate is accelerating"), not a wall of gauges. Below it:
-- **Operational Memory scoreboard** — total incidents ever seen, resolved, reopened, currently accelerating, longest-running incident, most unstable namespace — numbers only possible because OpsCart remembers, not just observes
-- **Top 5 Things To Fix** — ranked by severity and restart rate, each with a memory line (first detected, reopen count, trend) and a direct link to investigate
-- **Cluster Health, Namespace Health, and Security Status** at a glance
-
-No competitor in this space — Grafana, Lens, k9s — can produce any of this, because none of them preserve this operational history over time.
-
-### Operational Triage
-
-**Incident Score** — A single 0–100 score derived from crash loops, image-pull failures, unhealthy node conditions, security posture, waste, and NetworkPolicy coverage gaps. Trend arrows and a 7-point sparkline show whether the cluster is getting better or worse.
-
-**War Room** — Active workload and node incidents in one prioritized view. Workload findings include crash loops, image pull failures, probe failures, and privileged containers. Kubernetes node conditions are also eligible for ranking: `Ready=False/Unknown` is CRITICAL, while `DiskPressure`, `MemoryPressure`, `PIDPressure`, and `NetworkUnavailable` are HIGH.
-
-Colocated workload count is shown as operational context and does not increase node-condition severity. Each card provides evidence and a read-only investigation path.
-
-**Node Health & Workload Placement** — Detects Kubernetes-reported node conditions including `Ready=False/Unknown`, `DiskPressure`, `MemoryPressure`, `PIDPressure`, and `NetworkUnavailable`. OpsCart correlates workloads currently scheduled to an unhealthy node using Kubernetes node placement, helping distinguish several workload symptoms from a shared infrastructure condition.
-
-Placement correlation is evidence of co-location only — it is **not a
-claim of causation**. Unscheduled pods without `spec.nodeName` are not
-correlated.
-
-**Investigation** — One click from detection to investigation. Every pod-level incident includes:
-- OpsCart Assessment: what the pattern means and estimated investigation time, including whether the restart rate is accelerating
-- Incident Timeline: an operational journal — first detected, restart milestones, severity changes, resolved/reoccurred — persisted across pod restarts
-- Evidence: severity, first detected, restart count, state, age, owner
-- Container Logs: bounded current/previous logs for one selected container at a time, fetched live and never persisted. Enabled by default; set `OPSCART_LOGS_ENABLED=false` or Helm `logs.enabled=false` to disable it.
-- Blast Radius: replicas down, sibling pod health, services routing to the workload, ingress exposure, namespace-wide health, and a customer-impact heuristic (internal vs. possible external traffic)
-- Recommended Investigation: numbered steps with High / Medium / Low confidence and specific kubectl commands
-- Recent Events: last 10 events filtered to this pod
-- Related Resources: ConfigMaps, Secrets, PVCs referenced by the pod spec
-
-Namespace-level findings (unprotected namespaces, idle namespaces) get their own dedicated view — a sample NetworkPolicy and namespace-scoped remediation steps, not a pod investigation that doesn't apply.
-
-**Node Investigation** — Node-condition incidents have a dedicated investigation view showing node identity, node pool, Kubernetes-reported condition status/reason/message, workload-placement correlation, and the incident timeline.
-
-When a condition resolves, OpsCart preserves the last retained condition and placement evidence while clearly distinguishing it from the current node state. Node investigations provide read-only commands such as `kubectl describe node` and do not expose application Container Logs.
-
-Node/workload relationships are labeled **correlated by node placement — not a claim of causation**.
-
-**Incidents** — The full system of record: every incident this cluster has seen, active and resolved. Search by name, namespace, or issue type; filter by severity and status; sorted and paginated. Resolved incidents stay visible with recovery time, so you can see what was broken last week — not just what's broken now.
-
-### Operational Insights
-
-**Security Posture** — CIS Kubernetes Benchmark scoring, workload-security findings, and per-pod NetworkPolicy selector coverage. NetworkPolicy analysis distinguishes ingress and egress coverage, detects directional default-deny policies, reports partially covered namespaces, and surfaces incomplete API checks rather than presenting an uncertain audit as a pass.
-
-**Waste & Drift** — Age-gated review candidates such as orphaned PVCs, zero-replica workloads, and abandoned namespaces. Currently active Ingress routing and HPA autoscaling failures are labeled separately as operational failures rather than financial waste. Failed pods are tracked through operational incidents instead of being presented as waste.
-
-**Cost Intelligence** — Provider-aware worker-node estimates with namespace allocation, embedded Azure pricing with Azure Retail Prices API fallback, and optional AWS public pricing. See [Cost Intelligence](docs/07-Cost-Intelligence.md).
-
-**Azure Billing** — Optional, disabled-by-default real Azure Cost Management billing for an AKS cluster's resource group and node resource group, shown alongside (never in place of) the public/list-price estimate above. See [Azure Billing](docs/08-Azure-Billing.md).
-
-### Platform
-
-**Operational Memory** — OpsCart remembers what happened. A lightweight local database tracks cluster snapshots, incident lifecycle (detected → milestones → resolved → reopened) as an append-only event journal, and analysis metadata. Powers trend arrows, sparklines, incident age, and the per-incident timeline. Backed by SQLite, persisted on a PVC that survives pod restarts and `helm uninstall`. Configurable retention (90 days by default) keeps the database from growing unbounded.
-
-**Authentication** — Basic auth on by default with no disable path: environment variables, a Kubernetes Secret, or an auto-generated password logged at startup. For teams, front it with oauth2-proxy for Azure AD / Google / GitHub / OIDC — see [First Login](#first-login) above.
-
-**Helm Chart** — Full Helm chart with configurable values, PVC-backed persistence, read-only RBAC, and non-root security context. See the [chart README](helm/opscart-watcher/README.md) for persistence options, minikube notes, and all values.
-
-**Agentless** — Runs as a single container. No sidecars, no DaemonSets, and no node access. Core analysis needs no cloud credentials; optional AWS API pricing uses workload identity.
----
+The dashboard keeps per-cluster informer caches, publishes immutable snapshots and analyzes after coalesced changes. Steady-state
+operation does not repeat full Kubernetes LIST cycles. A clock-driven pass re-evaluates the latest snapshot for time-based behavior
+without re-querying Kubernetes. Investigations perform targeted reads only when an operator asks. The CLI is a separate one-shot scan.
 
 ## Security
 
 | Property | Detail |
 |----------|--------|
-| **Base image** | `scratch` — no OS, no shell, no package manager |
-| **User** | Non-root (UID 65534) |
-| **Binary** | `CGO_ENABLED=0`, statically compiled, `-trimpath` |
-| **CVE scan** | 0 vulnerabilities (Trivy) |
-| **Cluster permissions** | Read-only ClusterRole (`get`, `list`); includes `get` on `pods/log` by default and removes it when `logs.enabled=false` |
-| **Mutations** | None — never modifies cluster state |
-| **External calls** | No telemetry or phone-home. Azure pricing may query the public Azure Retail Prices API for SKUs absent from the embedded catalog; optional AWS pricing uses the AWS Price List API. Operator-initiated AI investigations send evidence to the configured provider when enabled. |
-| **Authentication** | Basic auth on by default, no disable path — env var, Secret, or auto-generated password |
+| **Cluster permissions** | Read-only ClusterRole (`get`, `list`); `get` on `pods/log` by default, removed with `logs.enabled=false` |
+| **Mutations** | None. OpsCart never modifies cluster state. |
+| **Container** | `scratch` base, non-root (UID 65534), static binary, 0 CVEs in Trivy scan |
+| **Authentication** | Basic auth on by default with no disable path; front it with oauth2-proxy for teams |
+| **External calls** | No telemetry. Cost analysis in the backend looks up Azure node prices from the public Azure Retail Prices API on Azure clusters, without configuration; AWS pricing is opt-in (`--pricing-source=aws-api`). Operator-initiated AI requests go to the configured provider when enabled. |
 
-```bash
-# Audit it yourself
-trivy image ghcr.io/opscart/opscart-dashboard:latest
-kubectl describe clusterrole opscart-dashboard
-```
+See [Security](docs/05-Security.md) for the threat model.
 
-See [docs/05-Security.md](docs/05-Security.md) for the full threat model and security philosophy.
+## Documentation
 
----
+| Topic | Document |
+|-------|----------|
+| Installation and first login | [Installation](docs/Installation.md) |
+| Helm values, persistence, RBAC options | [Chart README](helm/opscart-watcher/README.md) |
+| Multi-cluster setup | [Multi-cluster](docs/Multi-Cluster.md) |
+| RBAC and threat model | [Security](docs/05-Security.md), [ClusterRole template](helm/opscart-watcher/templates/clusterrole.yaml) |
+| AI configuration and privacy | [AI investigation](docs/AI-Investigation.md) |
+| Dashboard features | [Dashboard features](docs/Dashboard-Features.md) |
+| Capacity Simulation | [Capacity Simulation](docs/Capacity-Simulation.md) |
+| Architecture diagram | [Current architecture](docs/opscart-architecture-current.png) |
+| Incident identity | [Investigation episode identity](docs/Investigation-Episode-Identity.md) |
+| CLI | [CLI reference](docs/CLI.md) |
+| Cost analysis (CLI and backend) | [Cost Intelligence](docs/07-Cost-Intelligence.md), [Azure Billing](docs/08-Azure-Billing.md) |
+| Reproduce findings | [Failure lab](examples/failure-lab/README.md) |
+| Roadmap | [Roadmap and handoff](docs/OpsCart-Roadmap-and-Handoff.md) |
 
-## How It Compares
+<details>
+<summary>More demos (earlier versions)</summary>
 
-| Tool | Primary Question |
-|------|-----------------|
-| **kubectl** | What resources exist? |
-| **Lens / k9s** | What is running right now? |
-| **Grafana** | Are metrics within thresholds? |
-| **Kubecost** | Where is money being spent? |
-| **OpsCart** | What deserves attention first? |
+CLI triage demo:
 
-OpsCart is not a replacement for these tools. It is the triage layer that tells you which questions to ask of your observability stack.
+![OpsCart CLI showing severity-ranked triage and operational history](docs/media/opscart-cli-triage.gif)
 
----
+Demo video, recorded on an earlier version; the dashboard has changed since:
 
-## Helm Configuration
+[![OpsCart Watcher demo video](https://img.youtube.com/vi/BAu-zp48Hh8/maxresdefault.jpg)](https://youtube.com/watch?v=BAu-zp48Hh8)
 
-See [helm/opscart-watcher/README.md](helm/opscart-watcher/README.md)
-for the full values reference, persistence configuration, and
-environment-specific notes (minikube, multi-node, local images).
+</details>
 
----
+## Contributing
 
-## CLI Reference
+Issues and pull requests are welcome. Please keep changes scoped, add tests for behavior changes, and run
+`go test ./...`, `go vet ./...` and `go build ./...` before opening a pull request. Engineering conventions are in
+[AGENTS.md](AGENTS.md). Report security concerns privately to [info@opscart.com](mailto:info@opscart.com).
 
-```bash
-go build -o opscart-scan ./cmd/opscart-scan
+## License
 
-./opscart-scan triage --cluster prod                    # Prioritized operational triage from the terminal
-./opscart-scan triage --cluster prod --next-steps       # Include read-only kubectl inspection commands
-./opscart-scan triage --cluster prod -n payments        # Limit triage to one namespace
-./opscart-scan security --cluster prod                  # Workload security posture
-./opscart-scan waste --cluster prod                     # Waste and drift review
-./opscart-scan cloud-costs --cluster prod               # Provider-aware cost analysis
-./opscart-scan network --cluster prod                   # NetworkPolicy gaps
-./opscart-scan report --cluster prod                    # Generate an HTML report
-```
-Emergency triage also surfaces active Kubernetes node conditions with derived severity, Kubernetes-reported reason, compact workload/pod placement counts, and read-only `kubectl describe node` guidance. Healthy nodes do not add noise to the CLI output.
+MIT. See [LICENSE](LICENSE).
 
-Generated next steps are inspection commands only. OpsCart does not automatically apply, patch, delete, restart, scale, or otherwise modify workloads.
----
-
-## Coming Next
-
-- Related incidents (cross-incident correlation — same namespace, shared config/secrets, correlated timing)
-- Root cause confidence scoring (deterministic, evidence-based)
-- Native OIDC authentication + namespace-scoped authorization (SubjectAccessReview-based)
-- Slack and Teams notifications
----
-
-## Disclaimer
-
-Awareness tool — not for formal compliance auditing. Use [kube-bench](https://github.com/aquasecurity/kube-bench) for official CIS compliance. Cost figures are public-pricing estimates, not invoices; see [Cost Intelligence](docs/07-Cost-Intelligence.md).
-
----
+OpsCart is an awareness tool, not a formal compliance audit. Use [kube-bench](https://github.com/aquasecurity/kube-bench)
+for official CIS compliance.
 
 **Author:** Shamsher Khan — [opscart.com](https://opscart.com) · [IEEE Senior Member](https://ieee.org) · [DZone Core Member](https://dzone.com/users/shamsher_khan)
-
-[![Release](https://img.shields.io/github/v/release/opscart/opscart-k8s-watcher)](https://github.com/opscart/opscart-k8s-watcher/releases)
-
-**License:** MIT
-
-## Contact
-
-Questions, feedback, or security concerns: [info@opscart.com](mailto:info@opscart.com)
