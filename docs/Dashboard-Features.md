@@ -29,7 +29,7 @@ correlated.
 - OpsCart Assessment: what the pattern means and estimated investigation time, including whether the restart rate is accelerating
 - Incident Timeline: an operational journal — first detected, restart milestones, severity changes, resolved/reoccurred — persisted across pod restarts
 - Evidence: severity, first detected, restart count, state, age, owner
-- Container Logs: bounded current/previous logs for one selected container at a time, fetched live and never persisted. Enabled by default; set `OPSCART_LOGS_ENABLED=false` or Helm `logs.enabled=false` to disable it.
+- Container Logs: bounded current/previous logs for one selected container at a time, fetched live and never persisted. Enabled by default in both the Helm chart and the raw manifest, which grant cluster-wide read-only `get` on `pods/log`. To disable it, set Helm `logs.enabled=false`, or in the raw manifest set `OPSCART_LOGS_ENABLED=false` and remove the rule ([how to disable](Upgrade-v1.18.0.md#log-viewing-in-helm-and-the-raw-manifest)).
 - Blast Radius: replicas down, sibling pod health, services routing to the workload, ingress exposure, namespace-wide health, and a customer-impact heuristic (internal vs. possible external traffic)
 - Recommended Investigation: numbered steps with High / Medium / Low confidence and specific kubectl commands
 - Recent Events: last 10 events filtered to this pod
@@ -53,7 +53,7 @@ Node/workload relationships are labeled **correlated by node placement — not a
 
 **Capacity Simulation** — The third tab of **Nodes**. Tests whether each node pool could run on one fewer node using the pool's resource requests. See [Capacity Simulation](Capacity-Simulation.md).
 
-**Cost analysis** — The dashboard does not present cost, pricing or savings. Provider-aware cost estimates and optional Azure billing remain available through the `opscart-scan` CLI and the documents [Cost Intelligence](07-Cost-Intelligence.md) and [Azure Billing](08-Azure-Billing.md). Existing dashboard API responses keep their fields for compatibility.
+**Cost analysis** — The dashboard does not present cost, pricing or savings. Provider-aware cost estimates and optional Azure billing remain available through the `opscart-scan` CLI and the documents [Cost Intelligence](07-Cost-Intelligence.md) and [Azure Billing](08-Azure-Billing.md). Existing dashboard API responses keep their fields for compatibility. With pricing disabled, `/refresh` and `/api/overview` (`total_monthly_cost`) and `/api/summary` (`monthly_cost`) return `0` without a pricing-availability flag; `/api/report` reports `Pricing disabled` and per-pool `pricing_available: false`. See the [upgrade notes](Upgrade-v1.18.0.md#legacy-json-pricing-limitations).
 
 ## Platform
 

@@ -23,6 +23,17 @@ expect_dashboard_security() {
             capabilities:
               drop: ["ALL"]'* ]] || { echo "Missing dashboard security settings" >&2; exit 1; }
 }
+# With AI disabled the chart renders exactly one AI variable: log transmission
+# pinned to "off". Anything else (enablement, credentials, provider settings)
+# must stay absent.
+expect_ai_disabled() {
+  local names
+  names=$(grep -o 'name: OPSCART_AI_[A-Z_]*' <<<"$manifest" || true)
+  [[ "$names" == 'name: OPSCART_AI_LOG_TRANSMISSION' ]] || { echo "Unexpected OPSCART_AI_ variables: ${names:-none}" >&2; exit 1; }
+  grep -A1 -F 'name: OPSCART_AI_LOG_TRANSMISSION' <<<"$manifest" | grep -Fq 'value: "off"' || { echo "OPSCART_AI_LOG_TRANSMISSION is not \"off\"" >&2; exit 1; }
+  absent OPSCART_AI_ENABLED
+  absent OPSCART_AI_API_KEY
+}
 reject() {
   local reason=$1
   shift
@@ -34,7 +45,7 @@ manifest=$(render)
 expect_dashboard_security "$manifest"
 expect "kind: ClusterRoleBinding"
 expect "kind: ClusterRole"
-absent OPSCART_AI_
+expect_ai_disabled
 absent 'tolerations:'
 absent 'azure.workload.identity/use'
 
@@ -106,7 +117,7 @@ absent 'azure.workload.identity/use'
 manifest=$(render "${cluster_identity[@]}" --set serviceAccount.create=false,serviceAccount.name=reader)
 expect 'azure.workload.identity/use: "true"'
 expect 'serviceAccountName: reader'
-absent OPSCART_AI_
+expect_ai_disabled
 absent 'name: KUBECONFIG'
 manifest=$(render "${cluster_identity[@]}" --set-string 'serviceAccount.annotations.azure\.workload\.identity/client-id=example-client')
 expect 'azure.workload.identity/use: "true"'

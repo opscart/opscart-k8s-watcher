@@ -13,7 +13,7 @@ import (
 func TestReadmeAndDocsLinksResolve(t *testing.T) {
 	root := filepath.Join("..", "..")
 	link := regexp.MustCompile(`\]\(([^)#\s]+)(#[^)]*)?\)|src="([^"]+)"`)
-	files := []string{"README.md", "docs/Installation.md", "docs/Dashboard-Features.md", "docs/Capacity-Simulation.md", "docs/CLI.md"}
+	files := []string{"README.md", "docs/Installation.md", "docs/Dashboard-Features.md", "docs/Capacity-Simulation.md", "docs/CLI.md", "docs/Upgrade-v1.18.0.md"}
 	for _, file := range files {
 		raw, err := os.ReadFile(filepath.Join(root, file))
 		if err != nil {

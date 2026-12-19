@@ -193,7 +193,7 @@ The dashboard operates without an AI provider or external cloud pricing services
 
 | Property | Detail |
 |----------|--------|
-| **Cluster permissions** | Read-only ClusterRole: `get`, `list` and `watch`, plus an optional `get` on `pods/log` (Helm default; removed with `logs.enabled=false`; not in the raw manifest) |
+| **Cluster permissions** | Read-only ClusterRole: `get`, `list` and `watch`, plus an optional `get` on `pods/log` (cluster-wide, on by default in both Helm and the raw manifest; disable with Helm `logs.enabled=false`, or in the raw manifest by setting `OPSCART_LOGS_ENABLED=false` and removing the rule, see [upgrade notes](docs/Upgrade-v1.18.0.md#log-viewing-in-helm-and-the-raw-manifest)) |
 | **Mutations** | None. OpsCart never modifies cluster state. |
 | **Container** | `scratch` base, non-root (UID 65534), statically compiled binary. CI scans every image build with Trivy and fails on fixable HIGH or CRITICAL findings. |
 | **Authentication** | Basic auth on by default with no disable path; front it with oauth2-proxy for teams |
@@ -213,7 +213,8 @@ See [Security](docs/05-Security.md) for the threat model.
 | Dashboard features | [Dashboard features](docs/Dashboard-Features.md) |
 | Capacity Simulation | [Capacity Simulation](docs/Capacity-Simulation.md) |
 | Architecture diagram | [Current architecture](docs/opscart-architecture-current.png) |
-| Incident identity | [Investigation episode identity](docs/Investigation-Episode-Identity.md) |
+| Upgrading from v1.17.0 | [Upgrade notes for v1.18.0](docs/Upgrade-v1.18.0.md) |
+| Incident identity (internal design; not a v1.18.0 feature) | [Investigation episode identity](docs/Investigation-Episode-Identity.md) |
 | CLI | [CLI reference](docs/CLI.md) |
 | Cost analysis (CLI; dashboard opt-in) | [Cost Intelligence](docs/07-Cost-Intelligence.md), [Azure Billing](docs/08-Azure-Billing.md) |
 | Reproduce findings | [Failure lab](examples/failure-lab/README.md) |

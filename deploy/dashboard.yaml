@@ -37,6 +37,12 @@ rules:
       - replicationcontrollers
       - events
     verbs: ["get", "list", "watch"]
+  # Local container log viewing: read-only get on the pods/log subresource,
+  # cluster-wide. No exec, attach, write, update or delete. To disable log
+  # access, remove this rule and set OPSCART_LOGS_ENABLED to "false" below.
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
     verbs: ["get", "list", "watch"]
@@ -136,6 +142,13 @@ spec:
             # embedded (Azure Retail Prices API) or aws-api.
             - name: OPSCART_PRICING_SOURCE
               value: "none"
+            # Local container log viewing is on, matching the Helm default, and
+            # is backed by the read-only pods/log rule in the ClusterRole above.
+            # To disable it, set this to "false" and remove that rule. Sending
+            # logs to an AI provider stays off (OPSCART_AI_LOG_TRANSMISSION is
+            # unset). See docs/Upgrade-v1.18.0.md.
+            - name: OPSCART_LOGS_ENABLED
+              value: "true"
           ports:
             - name: http
               containerPort: 8080
@@ -147,6 +160,10 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: opscart-data
               mountPath: /data

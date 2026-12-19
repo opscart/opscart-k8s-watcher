@@ -111,7 +111,7 @@
     <details class="ai-current" id="ai-current-evidence">
       <summary>Scan evidence prepared locally ({{len .CurrentEvidence}} items)</summary>
       <p class="ai-ev-note">Prepared from the latest scan and incident history — not yet sent or analyzed.{{if .IncidentEvidenceEnabled}} Investigate adds the pod state, events and any permitted log evidence it collects; preview to see the complete request.{{end}}</p>
-      <div class="ai-ev-list">{{range .CurrentEvidence}}<div class="ai-ev-row"><div class="ai-ev-label">{{.Summary}}</div><pre class="ai-ev-value">{{.Details}}</pre></div>{{end}}</div>
+      <div class="ai-ev-list">{{range .CurrentEvidenceRows}}<div class="ai-ev-row"><div class="ai-ev-label">{{.Heading}}</div><pre class="ai-ev-value">{{.Details}}</pre></div>{{end}}</div>
     </details>
     {{end}}
   </section>
@@ -186,7 +186,7 @@
       <p class="ai-used-meta">{{len .GenerationEvidence}} {{if eq (len .GenerationEvidence) 1}}item{{else}}items{{end}} sent with this {{if .Refined}}refined {{end}}request{{if .IncidentResult}}{{with .CitedCount}} · {{.}} cited by the result{{end}}{{end}}</p>
       <div class="ai-ev-tools" data-ev-tools="ai-used-list"><button type="button" data-ev-open="1">Expand all</button><button type="button" data-ev-open="0">Collapse all</button></div>
       <div class="ai-ev-list" id="ai-used-list">{{range .UsedEvidence}}
-        <details class="ai-ev-row" id="ai-ev-{{.Index}}"><summary><span class="ai-ev-num">[{{.Index}}]</span> <span class="ai-ev-sum">{{.Summary}}</span>{{if .Cited}} <span class="ai-cited">Cited</span>{{end}}</summary><pre class="ai-ev-value">{{.Details}}</pre></details>{{end}}
+        <details class="ai-ev-row" id="ai-ev-{{.Index}}"><summary><span class="ai-ev-num">[{{.Index}}]</span> <span class="ai-ev-sum">{{.Heading}}</span>{{if .Cited}} <span class="ai-cited">Cited</span>{{end}}</summary><pre class="ai-ev-value">{{.Details}}</pre></details>{{end}}
       </div>
       {{if .IncidentResult}}{{if not .ExcerptSent}}<p class="ai-ev-note ai-gap">No container log excerpt was sent with this request.{{with .LogGapRef}} Item [{{.}}] records why.{{end}}</p>{{end}}{{end}}
       {{else}}<p class="ai-ev-note">Generation-time evidence was not retained.</p>{{end}}
@@ -277,7 +277,7 @@
   <h3>Request identity</h3>
   <pre class="ai-ev-value ai-pv-identity" id="ai-disclosure">{{with .Previewed}}{{.Disclosure.Summary}}{{end}}</pre>
   <div class="ai-ev-head"><h3>Selected evidence</h3><div class="ai-ev-tools" data-ev-tools="ai-evidence-items"><button type="button" data-ev-open="1">Expand all</button><button type="button" data-ev-open="0">Collapse all</button></div></div>
-  <div class="ai-ev-list" id="ai-evidence-items">{{with .Previewed}}{{range .Items}}<details class="ai-ev-item"{{if eq .Type "log_excerpt"}} open{{end}}><summary><span class="ai-ev-num">[{{.Index}}]</span> <span class="ai-ev-sum">{{.Summary}}</span></summary><pre class="ai-ev-value">{{.Details}}</pre></details>{{end}}{{end}}</div>
+  <div class="ai-ev-list" id="ai-evidence-items">{{with .Previewed}}{{range .Items}}<details class="ai-ev-item"{{if eq .Type "log_excerpt"}} open{{end}}><summary><span class="ai-ev-num">[{{.Index}}]</span> <span class="ai-ev-sum">{{.Heading}}</span></summary><pre class="ai-ev-value">{{.Details}}</pre></details>{{end}}{{end}}</div>
   <details id="ai-wire" class="ai-wire">
     <summary>Full request body including instructions</summary>
     <pre class="ai-ev-value" id="ai-wire-body" tabindex="0" aria-label="Full request body">{{with .Previewed}}{{.Disclosure.Body}}{{end}}</pre>
@@ -467,7 +467,7 @@ function aiReplaceSnapshot(id){
         row.open=item.type==='log_excerpt';
         var head=document.createElement('summary');
         var num=document.createElement('span');num.className='ai-ev-num';num.textContent='['+item.index+']';
-        var sum=document.createElement('span');sum.className='ai-ev-sum';sum.textContent=item.summary;
+        var sum=document.createElement('span');sum.className='ai-ev-sum';sum.textContent=item.heading||item.summary;
         head.appendChild(num);head.appendChild(document.createTextNode(' '));head.appendChild(sum);
         var value=document.createElement('pre');value.className='ai-ev-value';value.textContent=item.details;
         row.appendChild(head);row.appendChild(value);items.appendChild(row);

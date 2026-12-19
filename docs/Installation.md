@@ -27,6 +27,11 @@ kubectl port-forward -n opscart-system svc/opscart-watcher 8080:80
 open http://localhost:8080
 ```
 
+Like the Helm chart, the raw manifest enables local container log viewing
+(`OPSCART_LOGS_ENABLED=true`) and grants cluster-wide read-only `get` on
+`pods/log`. Sending logs to an AI provider stays off. To disable log access,
+see the [v1.18.0 upgrade notes](Upgrade-v1.18.0.md#log-viewing-in-helm-and-the-raw-manifest).
+
 For one dashboard with several Kubernetes contexts, see
 [Multi-cluster setup](Multi-Cluster.md).
 

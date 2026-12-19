@@ -5,9 +5,10 @@
 OpsCart's Kubernetes RBAC is `get`/`list`/`watch` only — no create, update,
 patch, or delete verbs on any resource, including `endpointslices` (added in v1.7.1).
 The Investigation log preview adds only `get` on the `pods/log` subresource.
-It is enabled by default and can be disabled with
-`OPSCART_LOGS_ENABLED=false` or Helm `logs.enabled=false`. It does not add a
-mutation verb.
+It is enabled by default in both Helm and the raw manifest, cluster-wide, and
+can be disabled with Helm `logs.enabled=false` or, in the raw manifest,
+`OPSCART_LOGS_ENABLED=false` plus removing the `pods/log` rule. It does not add
+a mutation verb; sending logs to an AI provider remains off by default.
 There is no code path in the binary that issues a write call to the
 Kubernetes API. This is enforced at the RBAC layer, not just by convention:
 even if the binary were compromised, the ServiceAccount it runs under cannot

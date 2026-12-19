@@ -75,6 +75,9 @@ jobs:
       - name: Check scheduling, RBAC and AI authentication
         run: bash scripts/check-helm.sh
 
+      - name: Check raw manifest hardening
+        run: bash scripts/check-raw-manifest.sh
+
       - name: Render chart without log access
         run: helm template opscart-watcher helm/opscart-watcher --namespace opscart-system --set logs.enabled=false >/dev/null
 

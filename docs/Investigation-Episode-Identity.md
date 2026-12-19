@@ -1,9 +1,17 @@
 # Investigation episode identity
 
-A local readiness investigation reads only for the incident episode it was
-started for, in the cluster it was started for. This document states how that
-identity is established today, where it cannot be, and the planned durable
-design. Code: `pkg/store/incident_episode.go`,
+> **Internal design note. Not an available feature in v1.18.0.** The bounded
+> readiness investigation described here has no production caller: no route,
+> scan or background task starts it, and the dashboard exposes no page or
+> setting for it. What operators can use is the Evidence page, optional AI
+> Analysis, and operator-initiated log viewing and evidence sharing. This
+> document records the rules the internal executor enforces so they are fixed
+> before any caller is added.
+
+A local readiness investigation, once a caller exists, reads only for the
+incident episode it was started for, in the cluster it was started for. This
+document states how that identity is established, where it cannot be, and the
+planned durable design. Code: `pkg/store/incident_episode.go`,
 `cmd/opscart-dashboard/investigation_readiness_episode.go`.
 
 ## Current rules

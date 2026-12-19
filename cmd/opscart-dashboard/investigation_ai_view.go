@@ -35,6 +35,7 @@ type aiEvidenceRow struct {
 	Index   int
 	Type    string
 	Summary string
+	Heading string // readable display form of Summary
 	Details string
 	Cited   bool
 }
@@ -136,6 +137,11 @@ func (d investigationAIPageData) UsedEvidence() []aiEvidenceRow {
 	return evidenceRows(d.GenerationEvidence, cited)
 }
 
+// CurrentEvidenceRows are the locally prepared scan evidence items for display.
+func (d investigationAIPageData) CurrentEvidenceRows() []aiEvidenceRow {
+	return evidenceRows(d.CurrentEvidence, nil)
+}
+
 // CitedCount is the number of distinct evidence items the result references.
 func (d investigationAIPageData) CitedCount() int {
 	n := 0
@@ -198,7 +204,7 @@ func logAvailabilityRef(items []aianalysis.EvidenceItem) int {
 func evidenceRows(items []aianalysis.EvidenceItem, cited map[int]bool) []aiEvidenceRow {
 	rows := make([]aiEvidenceRow, len(items))
 	for i, item := range items {
-		rows[i] = aiEvidenceRow{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Details: item.Details, Cited: cited[i+1]}
+		rows[i] = aiEvidenceRow{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Heading: evidenceHeading(item), Details: item.Details, Cited: cited[i+1]}
 	}
 	return rows
 }

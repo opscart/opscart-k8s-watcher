@@ -351,7 +351,7 @@
         evidenceOut.appendChild(disclosure);
         payload.items.forEach(function (item) {
           var card = document.createElement('div'); card.className = 'inv-evidence-item';
-          var title = document.createElement('h3'); title.textContent = '[' + item.index + '] ' + item.summary; card.appendChild(title);
+          var title = document.createElement('h3'); title.textContent = '[' + item.index + '] ' + (item.heading || item.summary); card.appendChild(title);
           var body = document.createElement('pre'); body.textContent = item.details; card.appendChild(body);
           evidenceOut.appendChild(card);
         });

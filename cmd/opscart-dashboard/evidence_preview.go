@@ -16,6 +16,9 @@ type evidencePreviewItem struct {
 	Index   int    `json:"index"` // the citation number the finding will use
 	Type    string `json:"type"`
 	Summary string `json:"summary"`
+	// Heading is the readable form of Summary for display; the provider
+	// request carries Summary unchanged.
+	Heading string `json:"heading"`
 	Details string `json:"details"`
 }
 
@@ -139,7 +142,7 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		Container: focus.Container, Run: focus.Run, Disclosure: disclosure,
 	}
 	for i, item := range request.Evidence {
-		response.Items = append(response.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Details: item.Details})
+		response.Items = append(response.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Heading: evidenceHeading(item), Details: item.Details})
 	}
 	writeEvidencePreview(w, response)
 }
@@ -186,7 +189,7 @@ func newPreviewedEvidence(snapshot *evidenceSnapshot) *previewedEvidence {
 		Attempted: snapshot.attempted.Load(),
 	}
 	for i, item := range snapshot.evidence() {
-		shown.Items = append(shown.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Details: item.Details})
+		shown.Items = append(shown.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Heading: evidenceHeading(item), Details: item.Details})
 	}
 	return shown
 }
