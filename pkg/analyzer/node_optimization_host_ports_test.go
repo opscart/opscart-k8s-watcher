@@ -82,8 +82,12 @@ func TestHostPortsFailClosedOnAmbiguousConfigurations(t *testing.T) {
 			pod.Spec.InitContainers = []corev1.Container{{Name: "proxy", RestartPolicy: &always, Ports: []corev1.ContainerPort{hostPort(15001, "", "")}}}
 		}, "init containers"},
 		{"IPv6 unspecified address", func(pod *corev1.Pod) { pod.Spec.Containers[0].Ports = []corev1.ContainerPort{hostPort(80, "", "::")} }, "IPv6 unspecified"},
-		{"non-canonical address", func(pod *corev1.Pod) { pod.Spec.Containers[0].Ports = []corev1.ContainerPort{hostPort(80, "", "010.0.0.1")} }, "canonical IP"},
-		{"not an address", func(pod *corev1.Pod) { pod.Spec.Containers[0].Ports = []corev1.ContainerPort{hostPort(80, "", "localhost")} }, "canonical IP"},
+		{"non-canonical address", func(pod *corev1.Pod) {
+			pod.Spec.Containers[0].Ports = []corev1.ContainerPort{hostPort(80, "", "010.0.0.1")}
+		}, "canonical IP"},
+		{"not an address", func(pod *corev1.Pod) {
+			pod.Spec.Containers[0].Ports = []corev1.ContainerPort{hostPort(80, "", "localhost")}
+		}, "canonical IP"},
 		{"unknown protocol", func(pod *corev1.Pod) { pod.Spec.Containers[0].Ports = []corev1.ContainerPort{hostPort(80, "HTTP", "")} }, "protocol"},
 		{"port out of range", func(pod *corev1.Pod) {
 			pod.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 80, HostPort: 70000}}

@@ -150,7 +150,10 @@ type NodeOptimizationRecommendation struct {
 	// did not change the modeled scheduling, such as a bound claim whose
 	// StorageClass differs from its volume's.
 	ConfigurationWarnings []string
-	NotEvaluated          []string
+	// NodeAllocatable is the range of the pool's per-node allocatable
+	// resources, copied from the scenario.
+	NodeAllocatable NodeOptimizationNodeAllocatable
+	NotEvaluated    []string
 	// Evidence contains only evidence relevant to this recommendation's pool.
 	Evidence NodeOptimizationRecommendationEvidence
 	// SnapshotEvidence is scan-wide health context. Only Evidence and genuinely
@@ -352,6 +355,7 @@ func recommendationStatusFromScenario(
 		VerifiedChecks:                normalizeVerifiedChecks(scenario.VerifiedChecks),
 		Caveats:                       recommendationCaveats(scenario),
 		ConfigurationWarnings:         append([]string(nil), scenario.ConfigurationWarnings...),
+		NodeAllocatable:               scenario.NodeAllocatable,
 		NotEvaluated:                  nodeOptimizationNotEvaluatedList(),
 		Evidence:                      evidence,
 		SnapshotEvidence:              snapshotEvidence,
@@ -778,7 +782,6 @@ func recommendationEvidenceReasons(warnings []string) []NodeOptimizationRecommen
 var nodeOptimizationStableEvidenceCodes = []string{
 	nodeOptimizationReasonReadinessUnknown,
 	nodeOptimizationReasonPodCapacityUnknown,
-	nodeOptimizationReasonPodCapacityInconsistent,
 	nodeOptimizationReasonStaticPodUnverified,
 	nodeOptimizationReasonSchedulingEvidenceRequired,
 	// Grouped constraint warnings carry their recommendation code.

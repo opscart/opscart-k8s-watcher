@@ -156,12 +156,11 @@ func budgetExceededPoolResult(nodeCount, podCount int, work NodeOptimizationSimu
 // nodeOptimizationPoolSimulation is one pool's N-1 simulation input, collected
 // while scenarios are built so that the budget can be divided across pools.
 type nodeOptimizationPoolSimulation struct {
-	key         CostPoolKey
-	nodeNames   []string
-	cpuMilli    int64
-	memBytes    int64
-	podCapacity int64
-	pods        []NodeOptimizationPodInput
+	key       CostPoolKey
+	nodeNames []string
+	// nodeCapacities is each pool node's own capacity for simulated Pods.
+	nodeCapacities map[string]nodeOptimizationNodeCapacity
+	pods           []NodeOptimizationPodInput
 	// fixedLoads and unavailableNodes are keyed by pool node name; see
 	// NodeOptimizationInput.
 	fixedLoads       map[string]nodeOptimizationNodeLoad

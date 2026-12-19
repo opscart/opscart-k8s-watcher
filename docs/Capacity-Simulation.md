@@ -13,6 +13,15 @@ or cloud calls of its own.
 - **Request-based placement.** Placement uses effective CPU and memory requests,
   Pod-slot capacity and the usable capacity of each node. Fixed DaemonSet and
   static Pod overhead is subtracted first. Live utilization is not used.
+- **Per-node capacity.** Each node is evaluated with its own
+  `status.allocatable` CPU, memory and Pod count, read as exact millicores,
+  bytes and Pod slots. Nodes of one pool often differ by a few KiB of memory,
+  and may differ more; the pool is still simulated, each removal candidate
+  gets the capacity of the nodes it actually retains, and the result notes
+  the difference. No average, minimum, maximum or representative node and no
+  cloud instance-type table is used. A node whose allocatable CPU, memory or
+  Pod count is missing or not representable excludes its pool from the
+  simulation.
 - **Scheduling constraints.** Node readiness and cordon state, allocatable Pod
   limits, node selectors, required node affinity (`In`, `NotIn` and `Exists`;
   a node without the label satisfies `NotIn`), taints and tolerations, hard
@@ -24,6 +33,21 @@ or cloud calls of its own.
   outcome; unsupported or missing evidence is reported rather than assumed.
 - **Bounded search.** Placement is deterministic greedy best-fit-decreasing. The
   first feasible candidate ends the search and total work is bounded.
+
+## Proofs with per-node capacity
+
+A removal is **blocked** only when a proof holds against the nodes that remain:
+total requests exceed their combined usable capacity once Pods that could stay
+on unusable retained nodes are set aside; a Pod exceeds what every retained
+node offers even when empty; or a Pod that must move fits none of its eligible
+usable nodes, each with its own capacity and fixed load. A Pod that is too
+large for one node may still fit a larger one. When aggregate capacity is
+sufficient but placement does not succeed, the result is inconclusive.
+
+Pool discovery is unchanged: nodes are grouped by provider, pool label,
+instance type, capacity type, region, operating system and architecture.
+Nodes without an instance-type label have no canonical pool and are not
+simulated.
 
 ## Host ports
 

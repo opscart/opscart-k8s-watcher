@@ -83,7 +83,7 @@ type NodeOptimizationInput struct {
 	// simulated Pods. It must be positive: Pod density is never unlimited.
 	NodePodCapacity int64
 
-	// CandidateNodeNames gives the otherwise same-shape bins stable identities.
+	// CandidateNodeNames gives the candidate bins stable identities.
 	// When present, it must contain exactly CandidateNodes unique, non-empty names.
 	// Nil preserves the legacy anonymous-bin behavior for direct simulator callers.
 	CandidateNodeNames []string
@@ -91,6 +91,10 @@ type NodeOptimizationInput struct {
 	// removedNodeName identifies the node absent from an internally constructed
 	// N-1 attempt. Topology domain and fixed-Pod counts must exclude it.
 	removedNodeName string
+
+	// nodeCapacities, set only by the snapshot pipeline, gives every
+	// candidate its own capacity in place of the uniform fields above.
+	nodeCapacities map[string]nodeOptimizationNodeCapacity
 
 	// fixedLoads is per-node demand that cannot move (static Pods), and
 	// unavailableNodes are candidate nodes that accept no new Pods (not
@@ -217,7 +221,10 @@ type NodeOptimizationScenario struct {
 	// ConfigurationWarnings are inconsistencies in the cluster's own
 	// configuration that did not change the modeled scheduling.
 	ConfigurationWarnings []string
-	VerifiedChecks        []NodeOptimizationVerifiedCheck
+	// NodeAllocatable discloses how the pool's nodes differ in allocatable
+	// resources; each node is simulated with its own.
+	NodeAllocatable NodeOptimizationNodeAllocatable
+	VerifiedChecks  []NodeOptimizationVerifiedCheck
 	// movablePodKeys is the deterministic identity proof used to ensure that a
 	// positive recommendation exposes exactly one assignment per movable Pod.
 	movablePodKeys []string
@@ -277,11 +284,9 @@ func buildNMinusOneNodeOptimizationScenarios(
 		key       CostPoolKey
 		nodeCount int
 		nodeNames []string
-		cpuMilli  int64
-		memBytes  int64
-		invalid   bool
-		// nodeCPU and nodeMem keep each node's own capacity, so capacity
-		// observations stay exact for a pool whose nodes differ.
+		// nodeCPU and nodeMem keep each node's own allocatable capacity:
+		// nodes of one canonical pool may differ, and each is simulated
+		// with its own values.
 		nodeCPU map[string]int64
 		nodeMem map[string]int64
 	}
@@ -450,11 +455,9 @@ func buildNMinusOneNodeOptimizationScenarios(
 		pool := pools[key]
 		if pool == nil {
 			pool = &poolSnapshot{
-				key:      key,
-				cpuMilli: cpuMilli,
-				memBytes: memBytes,
-				nodeCPU:  make(map[string]int64),
-				nodeMem:  make(map[string]int64),
+				key:     key,
+				nodeCPU: make(map[string]int64),
+				nodeMem: make(map[string]int64),
 			}
 			pools[key] = pool
 		}
@@ -462,9 +465,6 @@ func buildNMinusOneNodeOptimizationScenarios(
 		pool.nodeNames = append(pool.nodeNames, info.Name)
 		pool.nodeCPU[info.Name] = cpuMilli
 		pool.nodeMem[info.Name] = memBytes
-		if pool.cpuMilli != cpuMilli || pool.memBytes != memBytes {
-			pool.invalid = true
-		}
 	}
 
 	podsByPool := make(map[CostPoolKey][]NodeOptimizationPodInput)
@@ -933,7 +933,6 @@ func buildNMinusOneNodeOptimizationScenarios(
 		}
 
 		var schedulingCaveats []string
-		var podCapacity int64
 		var unavailable map[string]struct{}
 		var nodeStates map[string]nodeOptimizationNodeState
 		var poolNodes []NodeOptimizationSchedulingNode
@@ -955,7 +954,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 				scoped.Warnings = append(scoped.Warnings, warning)
 				continue
 			}
-			capacity, evidenceWarning := poolNodeEvidenceReason(key.PoolName, nodes)
+			evidenceWarning := poolNodeEvidenceReason(key.PoolName, nodes)
 			if evidenceWarning != "" {
 				summary.EvidenceIncomplete = true
 				summary.Warnings = append(summary.Warnings, evidenceWarning)
@@ -964,7 +963,6 @@ func buildNMinusOneNodeOptimizationScenarios(
 				scoped.Warnings = append(scoped.Warnings, evidenceWarning)
 				continue
 			}
-			podCapacity = capacity
 			unavailable = unavailableNodeNames(nodes)
 			nodeStates = make(map[string]nodeOptimizationNodeState, len(nodes))
 			for _, node := range nodes {
@@ -1141,19 +1139,6 @@ func buildNMinusOneNodeOptimizationScenarios(
 			continue
 		}
 
-		if pool.invalid {
-			warning := fmt.Sprintf(
-				"pool %s skipped because nodes with the same canonical identity expose inconsistent CPU or memory capacity",
-				key.PoolName,
-			)
-			summary.EvidenceIncomplete = true
-			summary.Warnings = append(summary.Warnings, warning)
-			scoped := markPoolSkipped(key)
-			scoped.EvidenceIncomplete = true
-			scoped.UnresolvedNodeCount += pool.nodeCount
-			scoped.Warnings = append(scoped.Warnings, warning)
-			continue
-		}
 		if pool.nodeCount < 2 {
 			summary.SingleNodePools = append(summary.SingleNodePools, NodeOptimizationSingleNodePool{
 				PoolKey: key, NodeName: pool.nodeNames[0],
@@ -1252,57 +1237,25 @@ func buildNMinusOneNodeOptimizationScenarios(
 			continue
 		}
 
-		usableCPUPerNode, cpuOK := checkedSubInt64(pool.cpuMilli, daemonCPUPerNode)
-		usableMemPerNode, memoryOK := checkedSubInt64(pool.memBytes, daemonMemPerNode)
-		if !cpuOK || !memoryOK {
-			warning := fmt.Sprintf(
-				"pool %s skipped because allocatable capacity minus DaemonSet overhead cannot be represented as int64",
-				key.PoolName,
-			)
+		// Each DaemonSet observed on every pool node holds its requests and
+		// one Pod slot on each node; every node keeps its own allocatable.
+		nodeCapacities, capacityWarning := poolNodeCapacities(
+			key.PoolName, poolNodes, pool.nodeCPU, pool.nodeMem,
+			daemonCPUPerNode, daemonMemPerNode, int64(daemonSetCount),
+		)
+		if capacityWarning != "" {
 			summary.EvidenceIncomplete = true
-			summary.Warnings = append(summary.Warnings, warning)
+			summary.Warnings = append(summary.Warnings, capacityWarning)
 			scoped := markPoolSkipped(key)
 			scoped.EvidenceIncomplete = true
-			scoped.Warnings = append(scoped.Warnings, warning)
-			continue
-		}
-		if usableCPUPerNode <= 0 || usableMemPerNode <= 0 {
-			summary.EvidenceIncomplete = true
-			warning := fmt.Sprintf(
-				"pool %s skipped because observed DaemonSet per-node overhead leaves no positive CPU or memory capacity for movable workloads",
-				key.PoolName,
-			)
-			summary.Warnings = append(summary.Warnings, warning)
-			scoped := markPoolSkipped(key)
-			scoped.EvidenceIncomplete = true
-			scoped.Warnings = append(scoped.Warnings, warning)
-			continue
-		}
-
-		// Each DaemonSet observed on every pool node holds one Pod slot per
-		// node, exactly as it holds its CPU and memory requests.
-		usablePodsPerNode := podCapacity - int64(daemonSetCount)
-		if usablePodsPerNode <= 0 {
-			summary.EvidenceIncomplete = true
-			warning := fmt.Sprintf(
-				"pool %s skipped because %d DaemonSet Pods per node leave no allocatable Pod slots of %d for movable workloads",
-				key.PoolName,
-				daemonSetCount,
-				podCapacity,
-			)
-			summary.Warnings = append(summary.Warnings, warning)
-			scoped := markPoolSkipped(key)
-			scoped.EvidenceIncomplete = true
-			scoped.Warnings = append(scoped.Warnings, warning)
+			scoped.Warnings = append(scoped.Warnings, capacityWarning)
 			continue
 		}
 
 		simulations = append(simulations, nodeOptimizationPoolSimulation{
 			key:              key,
 			nodeNames:        pool.nodeNames,
-			cpuMilli:         usableCPUPerNode,
-			memBytes:         usableMemPerNode,
-			podCapacity:      usablePodsPerNode,
+			nodeCapacities:   nodeCapacities,
 			pods:             scenarioPods,
 			fixedLoads:       staticLoadsByPool[key],
 			unavailableNodes: unavailable,
@@ -1322,6 +1275,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 			DaemonSetMemoryPerNodeBytes: daemonMemPerNode,
 			SchedulingCaveats:           caveats,
 			ConfigurationWarnings:       nonEmptyStrings(storageClassMismatchWarning(storageClassMismatchesByPool[key])),
+			NodeAllocatable:             nodeOptimizationNodeAllocatableRange(nodeOptimizationCapacityNodes(poolNodes, pool.nodeCPU, pool.nodeMem, nil, nil)),
 			VerifiedChecks:              nodeOptimizationScenarioVerifiedChecks(movablePodsByPool[key], evidence != nil, storageEvidence != nil, daemonSetCount, len(staticPodsByPool[key]) > 0),
 			movablePodKeys:              nodeOptimizationMovablePodKeys(movablePodsByPool[key]),
 		})

@@ -29,6 +29,8 @@ type NodeOptimizationCapacityObservation struct {
 	// Candidates has one entry per pool node, in name order, when the pool
 	// has at least two nodes.
 	Candidates []NodeOptimizationCapacityCandidate
+	// NodeAllocatable is the range of the nodes' own allocatable resources.
+	NodeAllocatable NodeOptimizationNodeAllocatable
 }
 
 // NodeOptimizationCapacityMetric is one resource. When Known is false the
@@ -91,7 +93,10 @@ func buildNodeOptimizationCapacityObservation(
 ) NodeOptimizationCapacityObservation {
 	sorted := append([]nodeOptimizationCapacityNode(nil), nodes...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].name < sorted[j].name })
-	observation := NodeOptimizationCapacityObservation{NodeCount: len(sorted), WorkloadPodCount: int(demand.pods)}
+	observation := NodeOptimizationCapacityObservation{
+		NodeCount: len(sorted), WorkloadPodCount: int(demand.pods),
+		NodeAllocatable: nodeOptimizationNodeAllocatableRange(sorted),
+	}
 
 	type resource struct {
 		metric      *NodeOptimizationCapacityMetric

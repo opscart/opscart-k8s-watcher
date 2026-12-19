@@ -7,6 +7,7 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -28,6 +29,9 @@ type optimizationWorkloadShape struct {
 	// hostPortEvery gives every k-th Pod one of twenty host ports (0 =
 	// none), so relocated Pods contend for ports on the same nodes.
 	hostPortEvery int
+	// memoryStepKi lowers node i's allocatable memory by (i%5)*step KiB, as
+	// real kubelets report slightly different values for one VM shape.
+	memoryStepKi int
 }
 
 var optimizationWorkloadShapes = []optimizationWorkloadShape{
@@ -39,6 +43,8 @@ var optimizationWorkloadShapes = []optimizationWorkloadShape{
 	{name: "fit-resident-anti", pools: 2, podCPU: "300m", residentAnti: true},
 	{name: "fit-1pool-hostport10pct", pools: 1, podCPU: "300m", hostPortEvery: 10},
 	{name: "fail-1pool-hostport10pct", pools: 1, podCPU: "370m", fail: true, hostPortEvery: 10},
+	{name: "fit-1pool-memvary", pools: 1, podCPU: "300m", memoryStepKi: 8},
+	{name: "fail-1pool-memvary", pools: 1, podCPU: "370m", fail: true, memoryStepKi: 8},
 }
 
 // optimizationWorkload builds nodes of 4 CPU / 8 GiB and pods of 64 MiB.
@@ -50,6 +56,13 @@ func optimizationWorkload(shape optimizationWorkloadShape, nodeCount, podCount i
 		for i := 0; i < perPool; i++ {
 			name := fmt.Sprintf("p%02d-n%04d", pool, i)
 			info, node := topologySpreadTestNode(name, fmt.Sprintf("pool-%02d", pool), name, fmt.Sprintf("zone-%d", i%3), "region-1")
+			if shape.memoryStepKi > 0 {
+				lowered := int64(i%5*shape.memoryStepKi) << 10
+				info.MemGBCapacity -= float64(lowered) / (1 << 30)
+				memory := node.Status.Allocatable[corev1.ResourceMemory]
+				memory.Sub(*resource.NewQuantity(lowered, resource.BinarySI))
+				node.Status.Allocatable[corev1.ResourceMemory] = memory
+			}
 			infos = append(infos, info)
 			nodes = append(nodes, node)
 		}

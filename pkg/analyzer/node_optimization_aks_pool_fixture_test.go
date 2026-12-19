@@ -4,11 +4,31 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/models"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
+// aksUserPoolAllocatableMemoryKi is allocatable memory reported by four
+// Standard_D48as_v5 nodes of one AKS user pool (8 KiB apart), and an
+// explicitly synthetic fifth value inside that range: the fifth node's
+// values were not captured. Every node reports 47420m CPU and 110 Pods.
+var aksUserPoolAllocatableMemoryKi = []int64{195444644, 195444636, 195444636, 195444640, 195444640}
+
+// setNodeAllocatable records CPU and memory in Node.Status.Allocatable and
+// derives NodeInfo exactly as NodeInfoFromNode does.
+func setNodeAllocatable(info *models.NodeInfo, node *corev1.Node, cpuMilli, memoryKi int64) {
+	cpu := *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI)
+	memory := *resource.NewQuantity(memoryKi<<10, resource.BinarySI)
+	node.Status.Allocatable[corev1.ResourceCPU] = cpu
+	node.Status.Allocatable[corev1.ResourceMemory] = memory
+	info.CPUCapacity = float64(cpu.MilliValue()) / 1000.0
+	info.MemGBCapacity = float64(memory.Value()) / (1024 * 1024 * 1024)
+}
+
 // syntheticAKSUserPool is shaped like the AKS user pool that CAP-01 reported
-// as insufficient evidence with no candidate evaluated: five Ready nodes,
+// as insufficient evidence with no candidate evaluated: five Ready nodes
+// with the allocatable resources above,
 // twelve DaemonSets (60 Pods, one with a host port), 140 movable Pods, two
 // of them with required node affinity NotIn, one with a host port, and one
 // mounting an Azure Files RWX volume whose bound PV names a different
@@ -18,7 +38,8 @@ func syntheticAKSUserPool() storageFixtureCluster {
 	var nodes []string
 	for i := 0; i < 5; i++ {
 		name := fmt.Sprintf("aks-user-%02d", i)
-		info, node := storageFixtureNode(name, "user", "Standard_E48s_v5", fmt.Sprintf("region-1-%d", i%3+1), 48, 384, 110)
+		info, node := storageFixtureNode(name, "user", "Standard_D48as_v5", fmt.Sprintf("region-1-%d", i%3+1), 0, 0, 110)
+		setNodeAllocatable(&info, &node, 47420, aksUserPoolAllocatableMemoryKi[i])
 		node.Labels["kubernetes.azure.com/mode"] = "user"
 		if i == 4 {
 			node.Labels["workload-tier"] = "batch"
@@ -86,7 +107,7 @@ func TestSyntheticAKSUserPoolReachesCandidateEvaluation(t *testing.T) {
 	if recommendation.Classification == NodeOptimizationClassificationInsufficientEvidence || recommendation.EvaluatedCandidateCount == 0 {
 		t.Fatalf("classification = %q, evaluated = %d, constraints = %#v, want candidate evaluation", recommendation.Classification, recommendation.EvaluatedCandidateCount, recommendation.Constraints)
 	}
-	// The fixture leaves about 20 cores of N-1 headroom; the engine finds a
+	// The fixture leaves about 18 cores of N-1 headroom; the engine finds a
 	// complete assignment. This pins the outcome, it does not force it.
 	if recommendation.Classification != NodeOptimizationClassificationFeasible || recommendation.PodsAssigned != 140 {
 		t.Fatalf("classification = %q, assigned = %d, blockers = %#v, want feasible with 140 Pods", recommendation.Classification, recommendation.PodsAssigned, recommendation.Blockers)
@@ -111,5 +132,35 @@ func TestSyntheticAKSUserPoolReachesCandidateEvaluation(t *testing.T) {
 	}
 	if destinations["search/web-003"] == "" || destinations["search/web-003"] == recommendation.CandidateRemovedNode {
 		t.Fatalf("host-port Pod destination = %q, want a retained node", destinations["search/web-003"])
+	}
+}
+
+// The user pool's nodes differ by 8 KiB of allocatable memory. Each retained
+// node keeps its own value, so the selected candidate's usable memory is the
+// exact sum of the other four nodes, less the DaemonSet Pods on each.
+func TestSyntheticAKSUserPoolUsesEachNodesAllocatable(t *testing.T) {
+	summary, recommendations := syntheticAKSUserPool().run()
+	recommendation := storageFixtureRecommendation(recommendations, "user")
+	if len(summary.Scenarios) != 1 || recommendation.EvaluatedCandidateCount == 0 {
+		t.Fatalf("scenarios = %d, evaluated = %d, warnings = %v, want the pool simulated", len(summary.Scenarios), recommendation.EvaluatedCandidateCount, summary.Warnings)
+	}
+	scenario := summary.Scenarios[0]
+	const daemonMemory = 12 * 64 << 20
+	var want int64
+	for i, memoryKi := range aksUserPoolAllocatableMemoryKi {
+		if fmt.Sprintf("aks-user-%02d", i) != scenario.RemovedNodeName {
+			want += memoryKi<<10 - daemonMemory
+		}
+	}
+	if got := scenario.Simulation.CandidateMemoryCapacityBytes; got != want {
+		t.Fatalf("retained memory = %d bytes, want %d from each node's own allocatable", got, want)
+	}
+	if got := scenario.Simulation.CandidateCPUCapacityMilli; got != 4*(47420-12*25) {
+		t.Fatalf("retained CPU = %dm, want %dm", got, 4*(47420-12*25))
+	}
+	allocatable := recommendation.NodeAllocatable
+	if !allocatable.Varies() || allocatable.MemoryBytes.Min != 195444636<<10 || allocatable.MemoryBytes.Max != 195444644<<10 ||
+		allocatable.CPUMilli.Min != 47420 || allocatable.CPUMilli.Max != 47420 || allocatable.Pods.Min != 110 || allocatable.Pods.Max != 110 {
+		t.Fatalf("node allocatable = %+v, want memory 195444636Ki-195444644Ki and uniform CPU and Pods", allocatable)
 	}
 }

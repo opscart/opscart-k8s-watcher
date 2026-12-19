@@ -28,13 +28,15 @@ type capacityPool struct {
 	Assigned                                                                                              int
 	CPU, Memory, Slots                                                                                    capacityHeadroom
 	Overhead                                                                                              string
-	Warnings, Caveats                                                                                     []string
-	Reasons                                                                                               []capacityReason
-	Candidates                                                                                            []capacityCandidate
-	Checks                                                                                                []capacityCheck
-	Placements                                                                                            int
-	PlacementHref                                                                                         string
-	CandidateSummary                                                                                      string
+	// Allocatable discloses per-node allocatable differences, or is "".
+	Allocatable       string
+	Warnings, Caveats []string
+	Reasons           []capacityReason
+	Candidates        []capacityCandidate
+	Checks            []capacityCheck
+	Placements        int
+	PlacementHref     string
+	CandidateSummary  string
 	// CandidateTable renders the opened pool's candidate outcomes from the
 	// page's own snapshot, so they never come from a different generation.
 	CandidateTable template.HTML
@@ -189,6 +191,7 @@ func buildCapacityPool(rec analyzer.NodeOptimizationRecommendation, ctx string) 
 	digest := sha256.Sum256([]byte(id))
 	p := capacityPool{ID: fmt.Sprintf("capacity-%x", digest[:8]), PoolID: id, Name: nodeOptimizationPoolDisplayName(rec.PoolKey), Label: label, Tone: tone,
 		Summary: rec.Summary, Candidate: rec.CandidateRemovedNode, Assigned: rec.PodsAssigned, Budget: rec.BudgetExhausted,
+		Allocatable:  capacityAllocatableText(rec),
 		Feasible:     rec.Classification == analyzer.NodeOptimizationClassificationFeasible,
 		Blocked:      rec.Classification == analyzer.NodeOptimizationClassificationBlocked,
 		Inconclusive: rec.Classification == analyzer.NodeOptimizationClassificationInconclusive,

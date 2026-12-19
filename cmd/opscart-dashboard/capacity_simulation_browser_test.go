@@ -47,6 +47,9 @@ func TestCapacitySimulationBrowser(t *testing.T) {
 		}
 		if c == analyzer.NodeOptimizationClassificationInsufficientEvidence {
 			capacityBrowserInsufficientEvidence(&rec)
+			rec.CapacityObservation.NodeAllocatable = analyzer.NodeOptimizationNodeAllocatable{Known: true,
+				CPUMilli:    analyzer.NodeOptimizationAllocatableRange{Min: 47420, Max: 47420},
+				MemoryBytes: analyzer.NodeOptimizationAllocatableRange{Min: 195444636 << 10, Max: 195444644 << 10}}
 			rec.CheckResults = []analyzer.NodeOptimizationCheckResult{
 				{Check: analyzer.NodeOptimizationCheckCPUCapacity, Outcome: analyzer.NodeOptimizationCheckInsufficientEvidence},
 				{Check: analyzer.NodeOptimizationCheckSupportedSemantics, Outcome: analyzer.NodeOptimizationCheckUnsupported},

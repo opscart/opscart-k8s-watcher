@@ -357,7 +357,9 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnUnresolvedDemand(t 
 	}
 }
 
-func TestBuildNMinusOneNodeOptimizationScenariosSkipsInconsistentPoolCapacity(t *testing.T) {
+// Nodes of one canonical pool may report different allocatable capacity;
+// the pool is simulated with each node's own values instead of skipped.
+func TestBuildNMinusOneNodeOptimizationScenariosSimulatesDifferingPoolCapacity(t *testing.T) {
 	nodeInfos := []models.NodeInfo{
 		{Name: "node-a", NodePool: "userpool", VMSize: "Standard_D4s_v3", Region: "centralus", OS: "linux", Priority: "Regular", Provider: "azure", Architecture: "amd64", CPUCapacity: 4, MemGBCapacity: 8},
 		{Name: "node-b", NodePool: "userpool", VMSize: "Standard_D4s_v3", Region: "centralus", OS: "linux", Priority: "Regular", Provider: "azure", Architecture: "amd64", CPUCapacity: 3.5, MemGBCapacity: 8},
@@ -365,14 +367,16 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsInconsistentPoolCapacity(t 
 
 	got := buildOptimizationScenarios(nodeInfos, nil)
 
-	if len(got.Scenarios) != 0 {
-		t.Fatalf("scenario count = %d, want 0", len(got.Scenarios))
+	if len(got.Scenarios) != 1 || got.SkippedPoolCount != 0 {
+		t.Fatalf("scenarios = %d skipped = %d warnings %#v, want one simulated pool", len(got.Scenarios), got.SkippedPoolCount, got.Warnings)
 	}
-	if got.SkippedPoolCount != 1 {
-		t.Fatalf("SkippedPoolCount = %d, want 1", got.SkippedPoolCount)
+	if capacity := got.Scenarios[0].Simulation.CandidateCPUCapacityMilli; capacity != 3500 && capacity != 4000 {
+		t.Fatalf("retained CPU = %dm, want one node's own allocatable", capacity)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "inconsistent CPU or memory capacity") {
-		t.Fatalf("warnings = %#v, want inconsistent-capacity warning", got.Warnings)
+	for _, warning := range got.Warnings {
+		if strings.Contains(warning, "inconsistent CPU or memory capacity") {
+			t.Fatalf("pool skipped for differing capacity: %q", warning)
+		}
 	}
 }
 
