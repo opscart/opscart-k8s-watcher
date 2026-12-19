@@ -35,6 +35,11 @@ type capacityPool struct {
 	Placements                                                                                            int
 	PlacementHref                                                                                         string
 	CandidateHref, CandidateSummary                                                                       string
+	// Lead, Constraints and Observation explain an insufficient-evidence
+	// pool from structured evidence. Observation is resource-only.
+	Lead        string
+	Constraints capacityConstraints
+	Observation *capacityObservation
 }
 
 func (p capacityPool) Headroom() []capacityHeadroom {
@@ -50,7 +55,7 @@ type capacityReason struct {
 	Shortfalls         []capacityShortfall
 }
 type capacityShortfall struct{ Resource, Requested, Available, Amount, Staying string }
-type capacityCandidate struct{ Node, Label, Tone, Explanation string }
+type capacityCandidate struct{ Node, Label, Tone, Explanation, CPU, Memory, Slots string }
 type capacityCheck struct{ Label, Outcome, Tone, Icon string }
 
 var capacityTmpl = sync.OnceValue(func() *template.Template {
@@ -232,7 +237,16 @@ func buildCapacityPool(rec analyzer.NodeOptimizationRecommendation, ctx string) 
 			p.Overhead = fmt.Sprintf("Fixed overhead on retained nodes: %d DaemonSet Pod slots and %d static Pod slots; %s CPU, %s memory total.", rec.FixedOverhead.DaemonSetPodSlots, rec.FixedOverhead.StaticPodCount, formatNodeOptimizationCPU(rec.FixedOverhead.TotalCPUMilli), formatNodeOptimizationMemoryGB(rec.FixedOverhead.TotalMemoryBytes))
 		}
 	}
+	if p.Insufficient {
+		p.Lead = capacityConstraintLead(rec.Constraints)
+		p.Constraints = buildCapacityConstraints(rec.Constraints)
+		p.Observation = buildCapacityObservation(rec.CapacityObservation)
+	}
+	summarized := capacityConstraintBlockerCodes(rec.Constraints)
 	for _, b := range rec.Blockers {
+		if _, grouped := summarized[b.Code]; grouped {
+			continue
+		}
 		row := capacityReason{Message: b.Message, Pod: b.Pod, Node: b.Node}
 		for _, s := range b.Shortfalls {
 			row.Shortfalls = append(row.Shortfalls, capacityShortfall{Resource: s.Resource, Requested: capacityAmount(s.Resource, s.Requested), Available: capacityAmount(s.Resource, s.Available), Amount: capacityAmount(s.Resource, s.Amount), Staying: capacityAmount(s.Resource, s.Staying)})

@@ -38,6 +38,19 @@ try {
   const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});writeFileSync(join(output,`${name}-1440.png`),Buffer.from(shot.data,'base64'));
   if(name==='applications'){await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});await sleep(150);await js(`scrollTo(0,0);document.querySelectorAll('div[title^="Incident history will not survive"]').forEach(e=>e.remove());`);const view=await send('Page.captureScreenshot',{format:'png'});writeFileSync(join(output,'readme-capacity.png'),Buffer.from(view.data,'base64'));await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false})}
  }
+ for(const width of [1440,390]){
+  await send('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<600});
+  await open('/infrastructure?tab=capacity&cluster=one');
+  const selected=await js(`return [...document.querySelectorAll('.capacity-table>tbody')].find(x=>x.querySelector('.capacity-pool-link')?.textContent.includes('data'))?.querySelector('.capacity-pool-link')?.getAttribute('href')`);
+  await open('/infrastructure'+selected);
+  const insufficient=await js(`const d=document.querySelector('.capacity-detail[open]');const ex=d.querySelector('.capacity-examples');ex.open=true;await new Promise(r=>setTimeout(r,150));const t=d.innerText;return {lead:t.includes('45 Pods use storage or scheduling constraints'),observation:t.includes('not a placement result')&&d.querySelectorAll('[aria-label="Resource capacity observations"] tbody tr').length===2&&t.includes('Pod slots is not shown'),groups:d.querySelectorAll('.capacity-constraints tbody tr').length===2&&t.includes('Affected: 45 Pods, 42 PVCs, 42 PVs'),examples:ex.querySelectorAll('li').length===5&&t.includes('37 more not shown'),noEnvelope:!t.includes('skipped because'),noPlacement:!d.querySelector('.capacity-placements'),overflow:document.documentElement.scrollWidth>innerWidth}`);
+  check(`${width}px insufficient evidence`,insufficient.lead&&insufficient.observation&&insufficient.groups&&insufficient.examples&&insufficient.noEnvelope&&insufficient.noPlacement&&!insufficient.overflow);
+  if(!(insufficient.lead&&insufficient.observation&&insufficient.groups&&insufficient.examples))console.log(JSON.stringify(insufficient));
+  const resource=await js(`const d=document.querySelector('.capacity-candidates');if(!d)return false;d.open=true;await new Promise(r=>setTimeout(r,300));const ok=d.textContent.includes("CPU left (resource-only)")&&d.textContent.includes("5.3 cores left")&&document.documentElement.scrollWidth<=innerWidth;return ok||[d.innerText.slice(0,500),document.documentElement.scrollWidth,innerWidth]`);
+  check(`${width}px resource-only candidates`,resource===true);if(resource!==true)console.log(JSON.stringify(resource));
+  const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});writeFileSync(join(output,`insufficient-${width}.png`),Buffer.from(shot.data,'base64'));
+ }
+ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
  await open('/infrastructure?tab=capacity&cluster=one');
  const href=await js(`return document.querySelector('.capacity-pool-link').getAttribute('href')`);await open('/infrastructure'+href);
  const placements=await js(`const d=document.querySelector('.capacity-placements');d.open=true;await new Promise(r=>setTimeout(r,300));const input=d.querySelector('input[type=checkbox]');input.checked=true;input.dispatchEvent(new Event('change'));return {rows:d.querySelectorAll('tr[data-moved]').length,hidden:d.querySelectorAll('tr[data-moved][hidden]').length}`);

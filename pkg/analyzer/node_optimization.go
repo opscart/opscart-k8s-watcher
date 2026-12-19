@@ -190,6 +190,12 @@ type NodeOptimizationPoolEvidence struct {
 	Warnings                      []string
 	// NodeNames lists a skipped pool's nodes, none of which was evaluated.
 	NodeNames []string
+	// Constraints groups the unmodeled constraints of a pool skipped for
+	// them. CapacityObservation is that pool's resource-only capacity facts,
+	// when Node scheduling evidence was available; it is not a placement
+	// result.
+	Constraints         NodeOptimizationConstraintEvidence
+	CapacityObservation *NodeOptimizationCapacityObservation
 }
 
 // NodeOptimizationScenario is one N-1 same-shape pool simulation derived from
@@ -266,6 +272,10 @@ func buildNMinusOneNodeOptimizationScenarios(
 		cpuMilli  int64
 		memBytes  int64
 		invalid   bool
+		// nodeCPU and nodeMem keep each node's own capacity, so capacity
+		// observations stay exact for a pool whose nodes differ.
+		nodeCPU map[string]int64
+		nodeMem map[string]int64
 	}
 
 	type daemonSetKey struct {
@@ -435,11 +445,15 @@ func buildNMinusOneNodeOptimizationScenarios(
 				key:      key,
 				cpuMilli: cpuMilli,
 				memBytes: memBytes,
+				nodeCPU:  make(map[string]int64),
+				nodeMem:  make(map[string]int64),
 			}
 			pools[key] = pool
 		}
 		pool.nodeCount++
 		pool.nodeNames = append(pool.nodeNames, info.Name)
+		pool.nodeCPU[info.Name] = cpuMilli
+		pool.nodeMem[info.Name] = memBytes
 		if pool.cpuMilli != cpuMilli || pool.memBytes != memBytes {
 			pool.invalid = true
 		}
@@ -451,9 +465,24 @@ func buildNMinusOneNodeOptimizationScenarios(
 	daemonPodsByPool := make(map[CostPoolKey][]corev1.Pod)
 	eligibilityWarningsByPool := make(map[CostPoolKey][]string)
 	daemonSetsByPool := make(map[CostPoolKey]map[daemonSetKey]*daemonSetObservation)
-	unsupportedConstraintsByPool := make(map[CostPoolKey][]string)
+	constraintsByPool := make(map[CostPoolKey]*nodeOptimizationConstraintCollector)
+	addConstraint := func(key CostPoolKey, namespace, name string, issue *nodeOptimizationConstraintIssue) {
+		collector := constraintsByPool[key]
+		if collector == nil {
+			collector = newNodeOptimizationConstraintCollector()
+			constraintsByPool[key] = collector
+		}
+		collector.add(namespace+"/"+name, issue)
+	}
 	staticLoadsByPool := make(map[CostPoolKey]map[string]nodeOptimizationNodeLoad)
 	staticPodsByPool := make(map[CostPoolKey]map[string][]string)
+	// Observed DaemonSet load per node and the requests of every other
+	// non-static Pod feed only the resource-only capacity observation of a
+	// pool that cannot be simulated; placement does not read them.
+	daemonLoadsByPool := make(map[CostPoolKey]map[string]nodeOptimizationNodeLoad)
+	workloadDemandByPool := make(map[CostPoolKey]nodeOptimizationNodeLoad)
+	capacityOverflowByPool := make(map[CostPoolKey]bool)
+	azureFilesPodsByPool := make(map[CostPoolKey]int)
 
 	podNameCounts := make(map[string]int, len(pods))
 	persistentVolumeClaimPodCounts := make(map[string]int)
@@ -617,7 +646,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 				interPodAffinityReasons[0],
 			)
 			summary.Warnings = append(summary.Warnings, warning)
-			unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], warning)
+			addConstraint(key, input.Namespace, input.PodName, schedulingConstraintIssue("inter_pod_affinity_unsupported", interPodAffinityReasons[0]))
 			continue
 		}
 		eligibleTopologyPods = append(eligibleTopologyPods, nodeOptimizationTopologyPod{
@@ -687,44 +716,45 @@ func buildNMinusOneNodeOptimizationScenarios(
 			continue
 		}
 
+		if input.WorkloadKind == "DaemonSet" {
+			loads := daemonLoadsByPool[key]
+			if loads == nil {
+				loads = make(map[string]nodeOptimizationNodeLoad)
+				daemonLoadsByPool[key] = loads
+			}
+			load, ok := loads[input.NodeName].add(input.CPURequestMilli, input.MemoryRequestBytes)
+			capacityOverflowByPool[key] = capacityOverflowByPool[key] || !ok
+			loads[input.NodeName] = load
+		} else {
+			demand, ok := workloadDemandByPool[key].add(input.CPURequestMilli, input.MemoryRequestBytes)
+			capacityOverflowByPool[key] = capacityOverflowByPool[key] || !ok
+			workloadDemandByPool[key] = demand
+		}
+
 		if input.WorkloadKind != "DaemonSet" {
 			if reason := unsupportedPodSchedulingConstraintReason(pod, storageEvidence != nil); reason != "" {
 				summary.UnsupportedConstraintPodCount++
-				unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-					"pod %s/%s: %s",
-					input.Namespace,
-					input.PodName,
-					reason,
-				))
+				issue := schedulingConstraintIssue("scheduling_constraint_unsupported", reason)
+				if reason == unsupportedPodStorageSchedulingReason(pod, storageEvidence != nil) {
+					issue = storageConstraintIssue("pod_volume_unsupported", reason)
+				}
+				addConstraint(key, input.Namespace, input.PodName, issue)
 				continue
 			}
 		} else {
 			if podReferencesPersistentVolumeClaim(pod) {
 				summary.UnsupportedConstraintPodCount++
-				unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-					"DaemonSet pod %s/%s: PVC-backed DaemonSet storage placement is not modeled",
-					input.Namespace,
-					input.PodName,
-				))
+				addConstraint(key, input.Namespace, input.PodName, storageConstraintIssue("daemonset_pvc_unsupported", "PVC-backed DaemonSet storage placement is not modeled"))
 				continue
 			}
 			if reason := unsupportedPodStorageSchedulingReason(pod, true); reason != "" {
 				summary.UnsupportedConstraintPodCount++
-				unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-					"DaemonSet pod %s/%s: %s",
-					input.Namespace,
-					input.PodName,
-					reason,
-				))
+				addConstraint(key, input.Namespace, input.PodName, storageConstraintIssue("pod_volume_unsupported", "DaemonSet "+reason))
 				continue
 			}
 			if hasHardTopologySpreadConstraints(pod) {
 				summary.UnsupportedConstraintPodCount++
-				unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-					"DaemonSet pod %s/%s: hard topology spread is not modeled for per-node overhead",
-					input.Namespace,
-					input.PodName,
-				))
+				addConstraint(key, input.Namespace, input.PodName, schedulingConstraintIssue("daemonset_topology_spread_unsupported", "hard topology spread is not modeled for DaemonSet per-node overhead"))
 				continue
 			}
 		}
@@ -739,19 +769,14 @@ func buildNMinusOneNodeOptimizationScenarios(
 				input.PodName,
 			)
 			summary.Warnings = append(summary.Warnings, warning)
-			unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], warning)
+			addConstraint(key, input.Namespace, input.PodName, schedulingConstraintIssue("scheduling_evidence_required", "required inter-Pod affinity needs scheduling topology evidence"))
 			continue
 		}
 
 		if evidence == nil && input.WorkloadKind != "DaemonSet" {
 			if reason := nodeSelectorCompatibilityReason(pod.Spec.NodeSelector, key); reason != "" {
 				summary.UnsupportedConstraintPodCount++
-				unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-					"pod %s/%s: %s",
-					input.Namespace,
-					input.PodName,
-					reason,
-				))
+				addConstraint(key, input.Namespace, input.PodName, schedulingConstraintIssue("node_selector_unsupported", reason))
 				continue
 			}
 		}
@@ -889,9 +914,11 @@ func buildNMinusOneNodeOptimizationScenarios(
 		var podCapacity int64
 		var unavailable map[string]struct{}
 		var nodeStates map[string]nodeOptimizationNodeState
+		var poolNodes []NodeOptimizationSchedulingNode
 		scenarioPods := append([]NodeOptimizationPodInput(nil), podsByPool[key]...)
 		if evidence != nil {
 			nodes := schedulingNodesForPool(*evidence, key)
+			poolNodes = nodes
 			if len(nodes) != pool.nodeCount {
 				warning := fmt.Sprintf(
 					"pool %s skipped because scheduling evidence covers %d of %d nodes",
@@ -935,27 +962,29 @@ func buildNMinusOneNodeOptimizationScenarios(
 					"PreferNoSchedule taints are advisory and are not modeled as hard placement blockers")
 			}
 
-			var unsupported []string
 			for i, pod := range movablePodsByPool[key] {
 				eligible, reason := podEligibleNodeNames(pod, destinationNodes, true)
 				if reason != "" {
 					summary.UnsupportedConstraintPodCount++
-					unsupported = append(unsupported, fmt.Sprintf("pod %s/%s: %s", pod.Namespace, pod.Name, reason))
+					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue("node_eligibility_unsupported", reason))
 					continue
 				}
-				storageEligible, hasPersistentStorage, storageReason := podStorageEligibleNodeNames(
+				storage, storageIssue := podStorageEligibleNodeNames(
 					pod,
 					nodes,
 					storageEvidence,
 					persistentVolumeClaimPodCounts,
 				)
-				if storageReason != "" {
+				if storageIssue != nil {
 					summary.UnsupportedConstraintPodCount++
-					unsupported = append(unsupported, fmt.Sprintf("pod %s/%s: %s", pod.Namespace, pod.Name, storageReason))
+					addConstraint(key, pod.Namespace, pod.Name, storageIssue)
 					continue
 				}
-				if hasPersistentStorage {
-					eligible = intersectSortedNodeNames(eligible, storageEligible)
+				if storage.persistent {
+					eligible = intersectSortedNodeNames(eligible, storage.eligible)
+				}
+				if storage.azureFiles {
+					azureFilesPodsByPool[key]++
 				}
 				scenarioPods[i].EligibleNodeNames = eligible
 				if len(eligible) == 0 {
@@ -970,7 +999,7 @@ func buildNMinusOneNodeOptimizationScenarios(
 				)
 				if topologyReason != "" {
 					summary.SchedulingBlockedPodCount++
-					unsupported = append(unsupported, fmt.Sprintf("pod %s/%s: %s", pod.Namespace, pod.Name, topologyReason))
+					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue("topology_spread_unsupported", topologyReason))
 					continue
 				}
 				scenarioPods[i].topologySpreadConstraints = topologyConstraints
@@ -996,77 +1025,55 @@ func buildNMinusOneNodeOptimizationScenarios(
 				eligible, reason := daemonSetPodEligibleNodeNames(pod, nodes)
 				if reason != "" {
 					summary.UnsupportedConstraintPodCount++
-					unsupported = append(unsupported, fmt.Sprintf("DaemonSet pod %s/%s: %s", pod.Namespace, pod.Name, reason))
+					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue("daemonset_eligibility_unsupported", "DaemonSet "+reason))
 					continue
 				}
 				if len(eligible) != len(nodes) {
 					summary.SchedulingBlockedPodCount++
-					unsupported = append(unsupported, fmt.Sprintf(
-						"DaemonSet pod %s/%s is eligible on %d of %d pool nodes",
-						pod.Namespace,
-						pod.Name,
-						len(eligible),
-						len(nodes),
-					))
+					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue(
+						"daemonset_partial_eligibility",
+						"DaemonSet Pod is eligible on only part of the pool, so its per-node overhead is not modeled",
+					).withDetail(fmt.Sprintf("eligible on %d of %d pool nodes", len(eligible), len(nodes))))
 				}
 			}
-
-			if len(unsupported) > 0 {
-				sort.Strings(unsupported)
-				warning := fmt.Sprintf(
-					"pool %s skipped because scheduling constraints are not fully modeled: %s",
-					key.PoolName,
-					strings.Join(unsupported, "; "),
-				)
-				summary.Warnings = append(summary.Warnings, warning)
-				scoped := markPoolSkipped(key)
-				scoped.UnsupportedConstraintPodCount += len(unsupported)
-				scoped.Warnings = append(scoped.Warnings, warning)
-				continue
+			if azureFiles := azureFilesPodsByPool[key]; azureFiles > 0 {
+				schedulingCaveats = append(schedulingCaveats, azureFilesSchedulingCaveat(azureFiles))
 			}
 		} else {
 			for _, pod := range movablePodsByPool[key] {
 				if podReferencesPersistentVolumeClaim(pod) {
 					summary.UnsupportedConstraintPodCount++
-					unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-						"pod %s/%s: persistent volume topology requires scheduling Node and PVC/PV storage evidence",
-						pod.Namespace,
-						pod.Name,
-					))
+					addConstraint(key, pod.Namespace, pod.Name, storageConstraintIssue("storage_evidence_unavailable", "persistent volume topology requires scheduling Node and PVC/PV storage evidence"))
 					continue
 				}
 				if hasHardTopologySpreadConstraints(pod) {
 					summary.UnsupportedConstraintPodCount++
-					unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-						"pod %s/%s: hard topology spread constraints require scheduling topology evidence",
-						pod.Namespace,
-						pod.Name,
-					))
+					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue("scheduling_evidence_required", "hard topology spread constraints require scheduling topology evidence"))
 					continue
 				}
 				if hasRequiredNodeAffinity(pod) {
 					summary.UnsupportedConstraintPodCount++
-					unsupportedConstraintsByPool[key] = append(unsupportedConstraintsByPool[key], fmt.Sprintf(
-						"pod %s/%s: required node affinity cannot be evaluated without scheduling evidence",
-						pod.Namespace,
-						pod.Name,
-					))
+					addConstraint(key, pod.Namespace, pod.Name, schedulingConstraintIssue("scheduling_evidence_required", "required node affinity cannot be evaluated without scheduling evidence"))
 					continue
 				}
 			}
 		}
 
-		if blockers := unsupportedConstraintsByPool[key]; len(blockers) > 0 {
-			sort.Strings(blockers)
-			warning := fmt.Sprintf(
-				"pool %s skipped because scheduling constraints are unsupported or lack evidence: %s",
-				key.PoolName,
-				strings.Join(blockers, "; "),
-			)
-			summary.Warnings = append(summary.Warnings, warning)
+		if collector := constraintsByPool[key]; !collector.empty() {
+			warnings := collector.poolWarnings(key.PoolName)
+			summary.Warnings = append(summary.Warnings, warnings...)
 			scoped := markPoolSkipped(key)
-			scoped.UnsupportedConstraintPodCount += len(blockers)
-			scoped.Warnings = append(scoped.Warnings, warning)
+			scoped.UnsupportedConstraintPodCount += collector.podCount()
+			scoped.Warnings = append(scoped.Warnings, warnings...)
+			scoped.Constraints = collector.evidence()
+			if poolNodes != nil {
+				observation := buildNodeOptimizationCapacityObservation(
+					nodeOptimizationCapacityNodes(poolNodes, pool.nodeCPU, pool.nodeMem, daemonLoadsByPool[key], staticLoadsByPool[key]),
+					workloadDemandByPool[key],
+					!capacityOverflowByPool[key],
+				)
+				scoped.CapacityObservation = &observation
+			}
 			continue
 		}
 

@@ -501,107 +501,59 @@ func TestNodeOptimizationPage_BlockerNotDuplicatedInHero(t *testing.T) {
 	}
 }
 
-// 16b. Real analyzer warnings can arrive as one pool-level string containing
-// dozens of semicolon-separated per-Pod reasons. Every PARTIAL pool must show
-// only semantic category counts and an evidence link, while the dedicated
-// forensic page retains all raw reasons. BLOCKED uses the same path.
-func TestNodeOptimizationPage_ConcatenatedEvidenceGroupedPerPool(t *testing.T) {
-	makeRecommendation := func(pool string, status analyzer.NodeOptimizationRecommendationStatus, affinityCount, storageCount, notInCount int) analyzer.NodeOptimizationRecommendation {
-		reasons := make([]string, 0, affinityCount+storageCount+notInCount)
-		for i := 0; i < affinityCount; i++ {
-			reasons = append(reasons, fmt.Sprintf("DaemonSet pod kube-system/affinity-%d: required node affinity matchFields are not modeled yet", i))
-		}
-		for i := 0; i < storageCount; i++ {
-			reasons = append(reasons, fmt.Sprintf("pod apps/storage-%d: PersistentVolume pv-%d uses a volume source whose attachment and driver-specific scheduling constraints are not modeled", i, i))
-		}
-		for i := 0; i < notInCount; i++ {
-			reasons = append(reasons, fmt.Sprintf("pod apps/not-in-%d: required node affinity operator NotIn is not modeled yet", i))
-		}
-		rawSummary := strings.Join(reasons, "; ")
+// 16b. Unmodeled constraints arrive as structured, bounded groups. The
+// evidence page renders those fields directly; it does not parse analyzer
+// messages, and the summary warnings the groups replace are not repeated.
+func TestNodeOptimizationEvidencePage_RendersStructuredConstraintGroups(t *testing.T) {
+	makeRecommendation := func(pool string, affinity, storage int) analyzer.NodeOptimizationRecommendation {
 		return analyzer.NodeOptimizationRecommendation{
-			Status:       status,
-			Summary:      rawSummary,
-			PoolKey:      analyzer.CostPoolKey{PoolName: pool},
-			Blockers:     []analyzer.NodeOptimizationRecommendationReason{{Code: "unsupported_hard_scheduling_constraint", Message: "pool " + pool + " skipped because scheduling constraints are not fully modeled: " + rawSummary}},
+			Status:         analyzer.NodeOptimizationRecommendationPartial,
+			Classification: analyzer.NodeOptimizationClassificationInsufficientEvidence,
+			PoolKey:        analyzer.CostPoolKey{PoolName: pool},
+			Blockers: []analyzer.NodeOptimizationRecommendationReason{
+				{Code: "pvc_storage_mobility_unproven", Message: fmt.Sprintf("pool %s skipped because %d Pods use storage constraints (pvc_storage_mobility_unproven)", pool, storage)},
+				{Code: "unsupported_hard_scheduling_constraint", Message: fmt.Sprintf("pool %s skipped because %d Pods use scheduling constraints (unsupported_hard_scheduling_constraint)", pool, affinity)},
+			},
+			Constraints: analyzer.NodeOptimizationConstraintEvidence{
+				AffectedPodCount: affinity + storage, ClaimCount: 2, VolumeCount: 2, Truncated: true,
+				Groups: []analyzer.NodeOptimizationConstraintGroup{
+					{Category: analyzer.NodeOptimizationConstraintStorage, Code: "pv_source_unsupported", BlockerCode: "pvc_storage_mobility_unproven",
+						Constraint:    "PersistentVolume uses a CSI driver whose attachment limits and driver-specific scheduling constraints are not modeled",
+						StorageSource: "csi:disk.csi.azure.com", AccessMode: "ReadWriteOnce", PodCount: storage, ClaimCount: 2, VolumeCount: 2,
+						Examples:            []analyzer.NodeOptimizationConstraintExample{{Pod: "apps/db-0", Claim: "apps/data-0", Volume: "pv-0"}},
+						OmittedExampleCount: storage - 1, Truncated: true},
+					{Category: analyzer.NodeOptimizationConstraintScheduling, Code: "node_eligibility_unsupported", BlockerCode: "unsupported_hard_scheduling_constraint",
+						Constraint: "required node affinity matchFields are not modeled yet", PodCount: affinity,
+						Examples: []analyzer.NodeOptimizationConstraintExample{{Pod: "kube-system/agent-0"}}, OmittedExampleCount: affinity - 1, Truncated: true},
+				},
+			},
 			NotEvaluated: []string{"drain or eviction execution"},
 		}
 	}
-
-	recommendations := []analyzer.NodeOptimizationRecommendation{
-		makeRecommendation("systempool", analyzer.NodeOptimizationRecommendationPartial, 38, 22, 2),
-		makeRecommendation("userpool", analyzer.NodeOptimizationRecommendationPartial, 77, 107, 3),
-		makeRecommendation("blockedpool", analyzer.NodeOptimizationRecommendationBlocked, 30, 21, 3),
-	}
+	recommendations := []analyzer.NodeOptimizationRecommendation{makeRecommendation("systempool", 38, 22), makeRecommendation("userpool", 77, 107)}
 	scan := scanWithRecommendations(recommendations...)
-	out := renderNodeOptimizationPage(scan, "prod-eastus", []string{"prod-eastus"})
-
-	for index, counts := range []struct {
-		affinity int
-		storage  int
-		notIn    int
-	}{{38, 22, 2}, {77, 107, 3}, {30, 21, 3}} {
-		card := nodeOptimizationPoolCard(t, out, index)
-		total := counts.affinity + counts.storage + counts.notIn
-
-		for _, want := range []string{
-			fmt.Sprintf("%d Pods use required node affinity matchFields, which are not modeled", counts.affinity),
-			fmt.Sprintf("%d Pods use volume attachment/driver scheduling semantics that are not modeled", counts.storage),
-			fmt.Sprintf("%d Pods use required node affinity operator NotIn, which is not modeled", counts.notIn),
-			fmt.Sprintf("%d reasons total", total),
-		} {
-			if !strings.Contains(card, want) {
-				t.Errorf("pool %d default-visible body missing %q", index, want)
-			}
-		}
-		poolName := recommendations[index].PoolKey.PoolName
-		if !strings.Contains(card, `href="/node-optimization/evidence?cluster=prod-eastus&amp;pool=`+poolName+`"`) {
-			t.Errorf("pool %d missing cluster-aware evidence link", index)
-		}
-		for _, raw := range []string{"affinity-0: required node affinity matchFields are not modeled yet", "storage-0: PersistentVolume pv-0 uses a volume source whose attachment and driver-specific scheduling constraints are not modeled", "not-in-0: required node affinity operator NotIn is not modeled yet"} {
-			if strings.Contains(card, raw) {
-				t.Errorf("pool %d leaked raw evidence into the main page: %q", index, raw)
-			}
-		}
-		if strings.Contains(card, "pool "+poolName+" skipped because") {
-			t.Errorf("pool %d leaked the concatenated backend warning envelope into the visible body", index)
-		}
-		if strings.Contains(card, recommendations[index].Summary) {
-			t.Errorf("pool %d rendered the raw recommendation Summary", index)
-		}
-
+	for index, rec := range recommendations {
+		poolName := rec.PoolKey.PoolName
 		evidence, found := renderNodeOptimizationEvidencePage(scan, "prod-eastus", []string{"prod-eastus"}, poolName, "")
 		if !found {
 			t.Fatalf("pool %d evidence page did not resolve %q", index, poolName)
 		}
+		storage, affinity := rec.Constraints.Groups[0].PodCount, rec.Constraints.Groups[1].PodCount
 		for _, want := range []string{
-			fmt.Sprintf("%d reasons total", total),
-			`href="/node-optimization?cluster=prod-eastus"`,
-			`noe-group noe-accent-amber`,
-			`noe-group noe-accent-orange`,
-			`noe-group noe-accent-cyan`,
-			`noe-chip noe-accent-amber`,
-			`noe-chip noe-accent-orange`,
-			`noe-chip noe-accent-cyan`,
-			"Required node affinity",
-			"Required node affinity NotIn",
-			"Storage / volume scheduling",
-			"affinity-0: required node affinity matchFields are not modeled yet",
-			"storage-0: PersistentVolume pv-0 uses a volume source whose attachment and driver-specific scheduling constraints are not modeled",
-			"not-in-0: required node affinity operator NotIn is not modeled yet",
+			"Grouped constraints",
+			fmt.Sprintf("Affected: %d Pods, 2 PVCs, 2 PVs, in 2 constraint groups.", storage+affinity),
+			"csi:disk.csi.azure.com", "ReadWriteOnce",
+			fmt.Sprintf("<td>%d</td>", storage), fmt.Sprintf("<td>%d</td>", affinity),
+			fmt.Sprintf("Examples (1 of %d)", storage), "apps/db-0 · PVC apps/data-0 · PV pv-0",
+			fmt.Sprintf("%d more not shown.", affinity-1),
+			fmt.Sprintf("%d reasons total", storage+affinity),
 		} {
 			if !strings.Contains(evidence, want) {
 				t.Errorf("pool %d evidence page missing %q", index, want)
 			}
 		}
-		statusClass := "partial"
-		if recommendations[index].Status == analyzer.NodeOptimizationRecommendationBlocked {
-			statusClass = "blocked"
-		}
-		if !strings.Contains(evidence, `class="noe-head noe-head-`+statusClass+`"`) {
-			t.Errorf("pool %d evidence header missing %s status accent", index, statusClass)
-		}
-		if rows := strings.Count(evidence, `<tr>`); rows != total+1 {
-			t.Errorf("pool %d evidence table rows = %d, want %d (header plus every raw reason)", index, rows, total+1)
+		if strings.Contains(evidence, "skipped because") {
+			t.Errorf("pool %d evidence page repeated a warning that the grouped table replaces", index)
 		}
 	}
 }

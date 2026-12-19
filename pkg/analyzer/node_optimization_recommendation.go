@@ -177,6 +177,12 @@ type NodeOptimizationRecommendation struct {
 	// CheckResults gives every applicable check its outcome. VerifiedChecks
 	// lists only the checks that passed.
 	CheckResults []NodeOptimizationCheckResult
+	// Constraints groups the unmodeled constraints that kept this pool from
+	// being simulated. CapacityObservation holds resource-only capacity facts
+	// for such a pool; it is not a placement result and never makes the pool
+	// feasible.
+	Constraints         NodeOptimizationConstraintEvidence
+	CapacityObservation *NodeOptimizationCapacityObservation
 }
 
 var nodeOptimizationNotEvaluated = []string{
@@ -245,6 +251,8 @@ func BuildNodeOptimizationRecommendations(
 			CandidateOutcomes:   candidates,
 			TotalCandidateCount: len(candidates),
 			CheckResults:        nodeOptimizationCheckResults(nil, NodeOptimizationClassificationInsufficientEvidence, blockers),
+			Constraints:         scoped.Constraints,
+			CapacityObservation: scoped.CapacityObservation,
 		})
 		evaluatedPools[scoped.PoolKey] = struct{}{}
 	}
@@ -762,6 +770,11 @@ var nodeOptimizationStableEvidenceCodes = []string{
 	nodeOptimizationReasonPodCapacityInconsistent,
 	nodeOptimizationReasonStaticPodUnverified,
 	nodeOptimizationReasonSchedulingEvidenceRequired,
+	// Grouped constraint warnings carry their recommendation code.
+	"pvc_storage_mobility_unproven",
+	"unsupported_hard_scheduling_constraint",
+	"incomplete_scheduling_evidence",
+	"incomplete_or_unsupported_evidence",
 }
 
 func recommendationEvidenceReasonCode(warning string) string {

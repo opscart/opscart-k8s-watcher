@@ -22,6 +22,25 @@ or cloud calls of its own.
 - **Bounded search.** Placement is deterministic greedy best-fit-decreasing. The
   first feasible candidate ends the search and total work is bounded.
 
+## Storage
+
+Persistent volumes are judged by the volume source recorded on the bound
+PersistentVolume, never by StorageClass names or the cluster's default class.
+The claim and volume must be bound to each other, and both must declare their
+access modes.
+
+| Volume source | Treatment |
+|---------------|-----------|
+| Azure Files: in-tree `azureFile` (evaluated as `file.csi.azure.com` under CSI migration) or CSI `file.csi.azure.com` | Modeled when claim and volume both offer only ReadWriteMany, the claim's modes are offered by the volume, their storage classes match (a static volume needs no class) and the volume uses Filesystem mode. PV node affinity is honoured; zone or region labels on the PV are not modeled. |
+| NFS | Modeled as before. |
+| Local | Modeled through required PV node affinity. |
+| Azure Disk, other CSI drivers, other in-tree sources | Not modeled: the pool reports insufficient evidence. |
+| ReadWriteOncePod, ambiguous sources, contradictory binding | Not modeled: the pool reports insufficient evidence. |
+
+A storage gap affects only the pools of the Pods that mount the volume. Shared
+mount availability, network access, credentials and CSINode volume limits are
+not in the snapshot; results that place Azure Files Pods say so.
+
 ## Reading a result
 
 | Result | Meaning |
@@ -31,6 +50,14 @@ or cloud calls of its own.
 | Inconclusive | No fit and no proof was found, for example because the work budget was reached. A feasible arrangement may still exist. |
 | Insufficient evidence | Required scheduling information is missing, inconsistent or unsupported. |
 | No candidate | A single-node pool has no N−1 removal candidate. |
+
+An insufficient-evidence pool lists its unmodeled constraints, grouped by
+constraint, storage source and access mode, with distinct Pod, PVC and PV counts
+and a few examples; long lists are counted rather than shown. Where the evidence
+allows, it also shows **resource capacity observations**: requested CPU, memory
+and Pod slots against usable capacity, and what each N−1 candidate would leave.
+These are resource arithmetic only. They are not a placement result and do not
+show that the workloads fit.
 
 Each result shows the snapshot time, generation and algorithm version it was
 computed from. Candidate outcomes and placements load on demand and are tied to

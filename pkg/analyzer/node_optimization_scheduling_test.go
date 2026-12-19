@@ -228,7 +228,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosAcceptsOSAndArchitectureNodeSele
 	if len(got.Scenarios) != 0 || got.UnsupportedConstraintPodCount != 0 {
 		t.Fatalf("scenarios=%d unsupported=%d, want 0/0; warnings=%v", len(got.Scenarios), got.UnsupportedConstraintPodCount, got.Warnings)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "("+nodeOptimizationReasonSchedulingEvidenceRequired+")") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "("+nodeOptimizationReasonSchedulingEvidenceRequired+")") {
 		t.Fatalf("warnings = %#v, want only the scheduling-evidence-required warning", got.Warnings)
 	}
 }
@@ -275,7 +275,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsMismatchedOSNodeSelector(t 
 	if got.SkippedPoolCount != 1 {
 		t.Fatalf("SkippedPoolCount = %d, want 1", got.SkippedPoolCount)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "does not match pool OS") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "does not match pool OS") {
 		t.Fatalf("warnings = %#v, want OS mismatch warning", got.Warnings)
 	}
 }
@@ -299,7 +299,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsMismatchedArchitectureNodeS
 	if got.UnsupportedConstraintPodCount != 1 || got.SkippedPoolCount != 1 {
 		t.Fatalf("unsupported/skipped counts = %d/%d, want 1/1", got.UnsupportedConstraintPodCount, got.SkippedPoolCount)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "does not match pool architecture") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "does not match pool architecture") {
 		t.Fatalf("warnings = %#v, want architecture mismatch warning", got.Warnings)
 	}
 }
@@ -326,7 +326,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsUnsupportedNodeSelector(t *
 	if got.SkippedPoolCount != 1 {
 		t.Fatalf("SkippedPoolCount = %d, want 1", got.SkippedPoolCount)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "is not modeled by the same-shape simulator") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "is not modeled by the same-shape simulator") {
 		t.Fatalf("warnings = %#v, want unsupported nodeSelector warning", got.Warnings)
 	}
 }
@@ -350,7 +350,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosSkipsHostnameNodeSelector(t *tes
 	if got.UnsupportedConstraintPodCount != 1 {
 		t.Fatalf("UnsupportedConstraintPodCount = %d, want 1", got.UnsupportedConstraintPodCount)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "kubernetes.io/hostname") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "kubernetes.io/hostname") {
 		t.Fatalf("warnings = %#v, want hostname selector warning", got.Warnings)
 	}
 }
@@ -810,7 +810,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceSkipsUnsup
 	if got.UnsupportedConstraintPodCount != 1 {
 		t.Fatalf("UnsupportedConstraintPodCount = %d, want 1", got.UnsupportedConstraintPodCount)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "operator NotIn is not modeled yet") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "operator NotIn is not modeled yet") {
 		t.Fatalf("warnings = %#v, want unsupported-operator warning", got.Warnings)
 	}
 }
@@ -850,7 +850,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosWithSchedulingEvidenceSkipsRequi
 	if got.UnsupportedConstraintPodCount != 1 {
 		t.Fatalf("UnsupportedConstraintPodCount = %d, want 1", got.UnsupportedConstraintPodCount)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "matchFields are not modeled yet") {
+	if len(got.Warnings) != 1 || !strings.Contains(nodeOptimizationDiagnosticText(got), "matchFields are not modeled yet") {
 		t.Fatalf("warnings = %#v, want matchFields warning", got.Warnings)
 	}
 }
@@ -1225,7 +1225,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosFailsClosedOnDeferredSchedulingC
 			if len(got.Scenarios) != 0 || got.UnsupportedConstraintPodCount != 1 || got.SkippedPoolCount != 1 {
 				t.Fatalf("summary = %#v, want one fail-closed unsupported constraint", got)
 			}
-			if !strings.Contains(strings.Join(got.Warnings, " "), tt.wantReason) {
+			if !strings.Contains(nodeOptimizationDiagnosticText(got), tt.wantReason) {
 				t.Fatalf("warnings = %#v, want %q", got.Warnings, tt.wantReason)
 			}
 		})
@@ -1845,7 +1845,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsUnsupportedHardTopologySp
 			if len(got.Scenarios) != 0 || got.UnsupportedConstraintPodCount != 1 || got.SkippedPoolCount != 1 {
 				t.Fatalf("summary = %#v, want unsupported hard topology constraint", got)
 			}
-			if !strings.Contains(strings.Join(got.Warnings, " "), tt.wantReason) {
+			if !strings.Contains(nodeOptimizationDiagnosticText(got), tt.wantReason) {
 				t.Fatalf("warnings = %#v, want %q", got.Warnings, tt.wantReason)
 			}
 		})
@@ -2210,7 +2210,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsUnsupportedRequiredPodAnt
 			if len(got.Scenarios) != 0 || got.UnsupportedConstraintPodCount != 1 || got.SkippedPoolCount != 1 {
 				t.Fatalf("summary = %#v, want unsupported required anti-affinity to skip every scenario", got)
 			}
-			if !strings.Contains(strings.Join(got.Warnings, " "), tt.wantReason) {
+			if !strings.Contains(nodeOptimizationDiagnosticText(got), tt.wantReason) {
 				t.Fatalf("warnings = %#v, want %q", got.Warnings, tt.wantReason)
 			}
 		})
@@ -2233,7 +2233,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAntiAffinityRequiresS
 	if len(got.Scenarios) != 0 || got.SkippedPoolCount != 1 {
 		t.Fatalf("summary = %#v, want all candidate pools skipped without scheduling evidence", got)
 	}
-	if !strings.Contains(strings.Join(got.Warnings, " "), "required inter-Pod affinity needs scheduling topology evidence") {
+	if !strings.Contains(nodeOptimizationDiagnosticText(got), "required inter-Pod affinity needs scheduling topology evidence") {
 		t.Fatalf("warnings = %#v, want required inter-Pod affinity evidence warning", got.Warnings)
 	}
 }
@@ -2772,7 +2772,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRejectsUnsupportedRequiredPodAff
 			if len(got.Scenarios) != 0 || got.UnsupportedConstraintPodCount != 1 || got.SkippedPoolCount != 1 {
 				t.Fatalf("summary = %#v, want unsupported required affinity to skip every scenario", got)
 			}
-			if !strings.Contains(strings.Join(got.Warnings, " "), tt.wantReason) {
+			if !strings.Contains(nodeOptimizationDiagnosticText(got), tt.wantReason) {
 				t.Fatalf("warnings = %#v, want %q", got.Warnings, tt.wantReason)
 			}
 		})
@@ -2792,7 +2792,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosRequiredPodAffinityRequiresSched
 	if len(got.Scenarios) != 0 || got.SkippedPoolCount != 1 {
 		t.Fatalf("summary = %#v, want missing scheduling evidence to block required affinity globally", got)
 	}
-	if !strings.Contains(strings.Join(got.Warnings, " "), "required inter-Pod affinity needs scheduling topology evidence") {
+	if !strings.Contains(nodeOptimizationDiagnosticText(got), "required inter-Pod affinity needs scheduling topology evidence") {
 		t.Fatalf("warnings = %#v, want explicit missing inter-Pod affinity evidence warning", got.Warnings)
 	}
 }
@@ -3226,7 +3226,7 @@ func TestPodStorageEligibleNodeNamesSupportsPVNodeAffinity(t *testing.T) {
 			claim, volume := boundOptimizationTestVolume("apps", "data", "pv-data", optimizationTestVolumeNodeAffinity(tt.key, corev1.NodeSelectorOpIn, tt.value))
 			evidence := BuildNodeOptimizationStorageEvidence([]corev1.PersistentVolumeClaim{claim}, []corev1.PersistentVolume{volume})
 
-			got, hasStorage, reason := podStorageEligibleNodeNames(pod, nodes, &evidence, nil)
+			got, hasStorage, reason := storageEligibilityForTest(pod, nodes, &evidence)
 
 			if reason != "" || !hasStorage || !reflect.DeepEqual(got, tt.wantNodes) {
 				t.Fatalf("eligible = %#v, hasStorage=%t, reason=%q, want %#v", got, hasStorage, reason, tt.wantNodes)
@@ -3260,7 +3260,7 @@ func TestPodStorageEligibleNodeNamesIntersectsMultiplePVCs(t *testing.T) {
 			[]corev1.PersistentVolumeClaim{zoneClaim, fastClaim},
 			[]corev1.PersistentVolume{zoneVolume, fastVolume},
 		)
-		got, hasStorage, reason := podStorageEligibleNodeNames(pod, nodes, &evidence, nil)
+		got, hasStorage, reason := storageEligibilityForTest(pod, nodes, &evidence)
 		if reason != "" || !hasStorage || !reflect.DeepEqual(got, []string{"node-1"}) {
 			t.Fatalf("eligible = %#v, hasStorage=%t, reason=%q, want node-1", got, hasStorage, reason)
 		}
@@ -3272,7 +3272,7 @@ func TestPodStorageEligibleNodeNamesIntersectsMultiplePVCs(t *testing.T) {
 			[]corev1.PersistentVolumeClaim{zoneClaim, fastClaim},
 			[]corev1.PersistentVolume{zoneVolume, fastVolume},
 		)
-		got, hasStorage, reason := podStorageEligibleNodeNames(pod, nodes, &evidence, nil)
+		got, hasStorage, reason := storageEligibilityForTest(pod, nodes, &evidence)
 		if reason != "" || !hasStorage || got == nil || len(got) != 0 {
 			t.Fatalf("eligible = %#v, hasStorage=%t, reason=%q, want explicit empty set", got, hasStorage, reason)
 		}
@@ -3295,7 +3295,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosStorageEvidenceFailsClosed(t *te
 			build: func() (corev1.Pod, []corev1.PersistentVolumeClaim, []corev1.PersistentVolume) {
 				return pvcBackedOptimizationTestPod("apps", "api", "node-0", "missing"), nil, nil
 			},
-			wantWarning: "missing PersistentVolumeClaim apps/missing",
+			wantWarning: "pvc_missing | Pod references a missing PersistentVolumeClaim",
 		},
 		{
 			name: "unbound PVC",
@@ -3325,7 +3325,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosStorageEvidenceFailsClosed(t *te
 				claim, _ := boundOptimizationTestVolume("apps", "data", "pv-missing", nil)
 				return pod, []corev1.PersistentVolumeClaim{claim}, nil
 			},
-			wantWarning: "missing PersistentVolume \"pv-missing\"",
+			wantWarning: "pv_missing | PersistentVolumeClaim references a missing PersistentVolume",
 		},
 		{
 			name: "inconsistent PVC PV binding",
@@ -3386,7 +3386,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosStorageEvidenceFailsClosed(t *te
 				volume.Spec.PersistentVolumeSource = corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "storage.example.csi", VolumeHandle: "volume-1"}}
 				return pod, []corev1.PersistentVolumeClaim{claim}, []corev1.PersistentVolume{volume}
 			},
-			wantWarning: "CSI attachment limits and driver-specific scheduling constraints are not modeled",
+			wantWarning: "CSI driver whose attachment limits and driver-specific scheduling constraints are not modeled",
 		},
 		{
 			name: "unsupported attachable PersistentVolume source",
@@ -3415,7 +3415,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosStorageEvidenceFailsClosed(t *te
 				claim, volume := boundOptimizationTestVolume("apps", "data", "pv-data", optimizationTestVolumeNodeAffinity(corev1.LabelHostname, corev1.NodeSelectorOpIn, "worker-1"))
 				return pod, []corev1.PersistentVolumeClaim{claim}, []corev1.PersistentVolume{volume}
 			},
-			wantWarning: "observed on node node-0, which does not satisfy its PersistentVolume node-affinity intersection",
+			wantWarning: "observed on a node that does not satisfy its PersistentVolume node-affinity intersection",
 		},
 	}
 
@@ -3429,7 +3429,7 @@ func TestBuildNMinusOneNodeOptimizationScenariosStorageEvidenceFailsClosed(t *te
 					t.Fatalf("summary = %#v, unsupported/incomplete storage produced positive placement", got)
 				}
 			}
-			if !strings.Contains(strings.Join(got.Warnings, " "), tt.wantWarning) {
+			if !strings.Contains(nodeOptimizationDiagnosticText(got), tt.wantWarning) {
 				t.Fatalf("warnings = %#v, want %q", got.Warnings, tt.wantWarning)
 			}
 		})
@@ -3461,7 +3461,7 @@ func TestSharedReadWriteOncePVCFailsClosed(t *testing.T) {
 			t.Fatalf("summary = %#v, shared ReadWriteOnce PVC produced positive placement", got)
 		}
 	}
-	if !strings.Contains(strings.Join(got.Warnings, " "), "shared multi-attach placement is not modeled") {
+	if !strings.Contains(nodeOptimizationDiagnosticText(got), "shared multi-attach placement is not modeled") {
 		t.Fatalf("warnings = %#v, want explicit shared ReadWriteOnce blocker", got.Warnings)
 	}
 }
@@ -3546,7 +3546,7 @@ func TestPersistentVolumeTopologyEvidenceFailsClosed(t *testing.T) {
 					t.Fatalf("summary = %#v, incomplete PV topology evidence produced positive placement", got)
 				}
 			}
-			if !strings.Contains(strings.Join(got.Warnings, " "), tt.wantWarning) {
+			if !strings.Contains(nodeOptimizationDiagnosticText(got), tt.wantWarning) {
 				t.Fatalf("warnings = %#v, want %q", got.Warnings, tt.wantWarning)
 			}
 		})
@@ -3794,7 +3794,7 @@ func TestPVCBackedDaemonSetFailsClosed(t *testing.T) {
 
 	got := buildStorageAwareOptimizationScenarios(nodeInfos, nodes, []corev1.Pod{daemon0, daemon1}, []corev1.PersistentVolumeClaim{claim}, []corev1.PersistentVolume{volume})
 
-	if len(got.Scenarios) != 0 || !strings.Contains(strings.Join(got.Warnings, " "), "PVC-backed DaemonSet storage placement is not modeled") {
+	if len(got.Scenarios) != 0 || !strings.Contains(nodeOptimizationDiagnosticText(got), "PVC-backed DaemonSet storage placement is not modeled") {
 		t.Fatalf("summary = %#v, want PVC-backed DaemonSet fail closed", got)
 	}
 }
