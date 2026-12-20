@@ -253,7 +253,7 @@ func (srv *server) buildInvestigationAIPageData(scan *clusterScan, cluster, sele
 		investigationTabs:          tabs,
 		IncidentEvidenceEnabled:    srv.incidentEvidenceEnabled,
 		LogExcerptsAllowed:         srv.permitsLogExcerpts(),
-		LocalLogReads:              srv.logsEnabled && srv.podLogReader != nil,
+		LocalLogReads:              srv.permitsLocalLogReads(),
 		Selector:                   selector,
 		Endpoint:                   warRoomAIEndpoint(cluster),
 		EvidencePreviewEndpoint:    evidencePreviewEndpoint(cluster),

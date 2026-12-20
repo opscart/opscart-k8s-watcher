@@ -9,6 +9,16 @@ import (
 
 var errAILogTransmissionBlocked = errors.New("AI log sharing is disabled by server policy")
 
+// Three separate decisions govern container logs. permitsLocalLogReads is
+// whether this process may read them at all: OPSCART_LOGS_ENABLED and a
+// configured reader. Local interpretation of bytes already read
+// (pkg/logsignal, diagnoseLocalLogs) needs nothing more. permitsLogSignals and
+// permitsLogExcerpts only decide what derived from logs may leave the process
+// for an AI provider; they never gate local interpretation.
+func (srv *server) permitsLocalLogReads() bool {
+	return srv.logsEnabled && srv.podLogReader != nil
+}
+
 func (srv *server) permitsLogSignals() bool {
 	return srv.logsEnabled && (srv.logTransmission == aianalysis.LogTransmissionSignals || srv.logTransmission == aianalysis.LogTransmissionExcerpts)
 }

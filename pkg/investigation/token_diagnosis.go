@@ -17,7 +17,8 @@ const (
 // dependency rejected with HTTP 401. Any other failed request, including
 // another 401, is no token failure. The report establishes the operation,
 // dependency and status, and a credential expiry only when the application
-// stated one. It never establishes why the request was rejected, which
+// stated one. A simulated expiry is acknowledged as simulated and never
+// treated as an actual expiry. It never establishes why the request was rejected, which
 // credential or Secret is involved, who owns it, or that the rejection
 // restarted the container. A pod specification that runs the failing
 // container as an init container changes the attribution and verification.
@@ -70,6 +71,16 @@ func DiagnoseToken(c Case) (Result, bool, error) {
 		Summary: "Check the identity provider's diagnostic for this failed " + tokenOperation +
 			" request to " + target + " to identify the rejection reason."}
 	outcome := OutcomePartial
+	if fail.Detail.Expiry == ExpirySimulated {
+		// A fault drill's expiry is acknowledged as simulated; it says
+		// nothing about the real credential, so the reason stays unknown.
+		f.Summary = subject + " failed " + tokenOperation + " against " + target +
+			" with HTTP 401. The application reported a simulated client secret expiry from a fault drill," +
+			" which does not show that the actual credential expired; the rejection reason is unknown."
+		next.Summary = "Check the identity provider's diagnostic for this failed " + tokenOperation +
+			" request to " + target + " and whether the simulated expiry is still being injected;" +
+			" do not rotate the credential on the strength of a simulated expiry."
+	}
 	if fail.Detail.Expiry == ExpiryReported {
 		// The application's statement names expiry; where the credential is
 		// configured, its version and its owner stay unknown.

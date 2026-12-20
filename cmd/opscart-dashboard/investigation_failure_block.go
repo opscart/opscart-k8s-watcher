@@ -8,10 +8,11 @@ import (
 	"unicode/utf8"
 )
 
-// PROTOTYPE, local only. selectFailureBlocks reads the same bounded log bytes the
-// first investigation request already reads and groups them into short failure
-// blocks. Nothing calls it from the request path: the selected raw text is not
-// sanitized, so it must stay in memory and never be logged, persisted or sent.
+// selectFailureBlocks reads the same bounded log bytes the first investigation
+// request already reads and groups them into short failure blocks. It is the
+// only block selector: failureContextExcerpt (failure_context.go) sanitizes its
+// selection into the provider excerpt. The selected raw text is not sanitized,
+// so it must stay in memory and never be logged, persisted or sent as is.
 //
 // Grouping uses only generic structure: record starts (explicit severity or
 // termination markers, exception-form lines), continuation lines (indentation,

@@ -40,9 +40,9 @@ func TestDiagnoseTokenReportedExpiry(t *testing.T) {
 }
 
 // T02: a 401 alone leaves the rejection reason unknown and never implies
-// expiry. A simulated expiry is no reported expiry.
+// expiry.
 func TestDiagnoseTokenUnexplainedRejection(t *testing.T) {
-	for _, expiry := range []Expiry{ExpiryNone, ExpirySimulated} {
+	for _, expiry := range []Expiry{ExpiryNone} {
 		for _, s := range subjects {
 			t.Run(string(expiry)+s.cluster, func(t *testing.T) {
 				r := mustMatch(t, DiagnoseToken, s.newCase(
@@ -61,6 +61,34 @@ func TestDiagnoseTokenUnexplainedRejection(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// T02b: a simulated expiry is acknowledged as simulated, never claimed as an
+// actual expiry, and leaves the rejection reason unknown.
+func TestDiagnoseTokenSimulatedExpiry(t *testing.T) {
+	for _, s := range subjects {
+		t.Run(s.cluster, func(t *testing.T) {
+			r := mustMatch(t, DiagnoseToken, s.newCase(
+				obsRequest(s.container("worker", RecencyCurrent), 401, tokenDetail("", ExpirySimulated))))
+			f := r.Findings[0]
+			if f.Code != FindingTokenRejected || !hasLimit(f.Limits, GapCauseUnverified) || r.Outcome != OutcomePartial {
+				t.Errorf("finding %+v outcome %s", f, r.Outcome)
+			}
+			for _, want := range []string{"simulated client secret expiry", "does not show that the actual credential expired",
+				"rejection reason is unknown"} {
+				if !strings.Contains(f.Summary, want) {
+					t.Errorf("summary %q lacks %q", f.Summary, want)
+				}
+			}
+			if strings.Contains(f.Summary, "reported that the client secret expired") {
+				t.Errorf("summary claims an actual expiry: %q", f.Summary)
+			}
+			next := action(t, r, ActionNextCheck)
+			if next.Code != ActionCode(CheckIdentityProvider) || !strings.Contains(next.Summary, "do not rotate") {
+				t.Errorf("next check %+v", next)
+			}
+		})
 	}
 }
 

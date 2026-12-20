@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
 // Formats of the evidence the dashboard's investigation collector and excerpt
 // sanitizer produce. They are parsed here, at the provider evidence boundary;
-// what the parsed evidence means is decided in pkg/investigation.
+// what the parsed evidence means is decided in pkg/investigation. The excerpt
+// writes a recognized credential expiry as logsignal.SecretExpiredDetail.
 const (
-	tokenExpiryDetail   = "detail=invalid_client: client secret expired"
 	targetConfigSummary = "Target container configuration"
 	pvcLookupSummary    = "Referenced persistent volume claim"
 	schedulingSummary   = "Pod scheduling"
@@ -121,7 +122,7 @@ func (lc *localCase) addRequests(n int, details string) {
 		if strings.HasPrefix(fields["route"], "/") {
 			d.Path = fields["route"]
 		}
-		if strings.Contains(line, tokenExpiryDetail) {
+		if strings.Contains(line, logsignal.SecretExpiredDetail) {
 			d.Expiry = investigation.ExpiryReported
 		}
 		lc.add(n, investigation.Observation{Code: investigation.CodeRequestFailed,

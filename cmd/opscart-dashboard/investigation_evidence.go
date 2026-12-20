@@ -157,7 +157,7 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=run_unknown", ContainerOutput: true})
 	}
 	identity := fmt.Sprintf("container=%s; run=%s; observed_restart_count=%d", target.Name, source, status.RestartCount)
-	if !srv.logsEnabled || srv.podLogReader == nil {
+	if !srv.permitsLocalLogReads() {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=log_reads_disabled", ContainerOutput: true})
 	}
 	opts := &corev1.PodLogOptions{Container: target.Name, Previous: source == "previous", Timestamps: true, TailLines: int64Pointer(investigationLogTailLines), LimitBytes: int64Pointer(investigationLogMaxBytes)}

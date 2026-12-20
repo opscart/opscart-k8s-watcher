@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
 // Java failures carry, at most, three fields into the provider excerpt: the
@@ -31,7 +33,7 @@ type javaDiagnostic struct{ status, symbol string }
 func (d javaDiagnostic) known() bool { return d.symbol != "" }
 
 func newJavaDiagnostic(status, symbol string) (javaDiagnostic, bool) {
-	if len(symbol) > 64 || !safeLogLabel(strings.ToLower(symbol)) {
+	if len(symbol) > 64 || !logsignal.SafeLabel(strings.ToLower(symbol)) {
 		return javaDiagnostic{}, false
 	}
 	return javaDiagnostic{status, symbol}, true
@@ -61,7 +63,7 @@ func messageDiagnostic(message string) (diag javaDiagnostic, operation string) {
 	}
 	operations := map[string]bool{}
 	for _, m := range failedOperation.FindAllStringSubmatch(message, -1) {
-		if len(m[2]) <= 48 && safeLogLabel(strings.ToLower(m[2])) {
+		if len(m[2]) <= 48 && logsignal.SafeLabel(strings.ToLower(m[2])) {
 			operation = strings.Replace(strings.ToLower(m[1]), "initialise", "initialize", 1) + "_" + m[2]
 			operations[operation] = true
 		}
