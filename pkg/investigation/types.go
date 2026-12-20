@@ -182,7 +182,8 @@ const (
 	SourceRunbook      Source = "runbook"
 	SourceDerived      Source = "derived"        // computed from cited observations
 	SourceClusterEvent Source = "cluster_event"  // event from a component other than the kubelet
-	SourceResource     Source = "resource_state" // another Kubernetes object in the snapshot
+	SourceResource     Source = "resource_state" // another Kubernetes object, from the snapshot or a read
+	SourceConfig       Source = "workload_configuration"
 )
 
 // Strength is how much an observation establishes, independent of its source.
@@ -208,6 +209,29 @@ const (
 	CodeExpirySimulated   Code = "expiry_simulated"
 	CodeDependencyDoc     Code = "dependency_documented"
 	CodeFailuresProximate Code = "failures_within_window"
+
+	// CodeRequestFailed is a request the application reported as failed with
+	// Status 400-599. Detail carries its operation, dependency, method, path
+	// and direction as the application labelled them.
+	CodeRequestFailed Code = "application_request_failed"
+	// CodeInitContainer: the pod specification runs Target.Container as an
+	// init container.
+	CodeInitContainer Code = "init_container"
+	// CodeClaimFound, CodeClaimNotFound and CodeClaimLookupFailed are the
+	// outcomes of reading the claim in Detail.Resource that the pod in Target
+	// references. A failed lookup carries its cause in Detail.Reason and
+	// leaves existence unknown; only not found establishes absence.
+	CodeClaimFound        Code = "volume_claim_found"
+	CodeClaimNotFound     Code = "volume_claim_not_found"
+	CodeClaimLookupFailed Code = "volume_claim_lookup_failed"
+	// CodePodUnscheduled is the pod's own scheduling condition; CodeSchedulingFailed
+	// is a FailedScheduling event.
+	CodePodUnscheduled   Code = "pod_unscheduled"
+	CodeSchedulingFailed Code = "scheduling_failed"
+	// CodeRouteDeclared: configuration declares Detail.Method and Detail.Path
+	// for Detail.Operation on Detail.Dependency. Target names the workload that
+	// owns the route configuration; without one, ownership is not established.
+	CodeRouteDeclared Code = "dependency_route_declared"
 )
 
 // Observation is one supported statement about the target. An unavailable
@@ -244,6 +268,11 @@ type Detail struct {
 	Host          string // network host the evidence names, without user or path
 	Path          string // HTTP path of a probe or request, without query
 	Resource      Ref    // Kubernetes object the evidence refers to
+	Operation     string // operation label the application reported
+	Dependency    string // dependency label the application reported
+	Method        string // HTTP method
+	Outbound      bool   // the application reported the request as outbound
+	Expiry        Expiry // what the application said about credential expiry
 }
 
 // Ref names a Kubernetes object in the target's namespace.
@@ -289,6 +318,8 @@ const (
 	GapExpired          GapCode = "evidence_expired"
 	GapConfigUnknown    GapCode = "configuration_unknown"
 	GapConflict         GapCode = "conflicting_evidence"
+	GapReadTimeout      GapCode = "read_timeout" // a non-log read got no answer
+	GapReadFailed       GapCode = "read_failed"  // a non-log read failed otherwise
 )
 
 // Gap is one limitation of the assessment.

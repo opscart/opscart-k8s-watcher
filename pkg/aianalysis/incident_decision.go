@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Assign the same evidence IDs shown in the dashboard before calling the model.
@@ -78,6 +79,22 @@ func (e *DecisionValidationError) Error() string {
 func (e *DecisionValidationError) Unwrap() error { return errInvalidStructuredResponse }
 func invalidDecision(field, reason string) error { return &DecisionValidationError{field, reason} }
 
+// reviewLocally applies the local diagnoses after the provider's shape, kind
+// and references are accepted. Later reviews take precedence: route, then
+// volume, then token. Evidence a local rule cannot accept rejects the
+// decision rather than leaving it unreviewed.
+func reviewLocally(req AnalysisRequest, d *incidentDecision) error {
+	lc, ok := newLocalCase(req, time.Now().UTC())
+	if !ok {
+		return nil
+	}
+	if reviewRouteDecision(lc, req, d) != nil || reviewVolumeDecision(lc, d) != nil ||
+		reviewTokenDecision(lc, d) != nil {
+		return invalidDecision("evidence", "local diagnosis rejected the request evidence")
+	}
+	return nil
+}
+
 type incidentDecision struct {
 	Finding        string     `json:"finding"`
 	FindingSources []int      `json:"finding_sources"`
@@ -105,9 +122,9 @@ func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse,
 	if _, err := decisionReferences("action_sources", d.ActionSources, total); err != nil {
 		return nil, err
 	}
-	reviewRouteDecision(req, &d)
-	reviewVolumeDecision(req, &d)
-	reviewTokenDecision(req, &d)
+	if err := reviewLocally(req, &d); err != nil {
+		return nil, err
+	}
 	for _, f := range []struct {
 		name, value string
 		max         int

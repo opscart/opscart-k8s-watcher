@@ -50,27 +50,16 @@ func foreign(part string) error   { return rejection{ErrForeignCluster, part} }
 // It does not judge whether a summary is true or a code is apt. It does not
 // modify r.
 func (r Result) Validate() error {
-	t := r.Target
-	switch {
-	case !validID(r.ID) || t.Cluster == "" || t.Namespace == "" || r.AssessedAt.IsZero():
-		return invalid("result identity incomplete")
-	case t.Run != (Run{}) || t.Recency != RecencyUnknown:
-		return invalid("result target names a run")
-	case !validEpisode(t.Episode, r.AssessedAt) || r.CapturedAt.After(r.AssessedAt):
-		return invalid("result episode or snapshot time")
-	case len(r.Evidence) > maxEvidence || len(r.Findings) > maxFindings ||
-		len(r.Recommendations) > maxActions || len(r.Gaps) > maxGaps:
+	if err := r.validHeader(); err != nil {
+		return err
+	}
+	if len(r.Findings) > maxFindings || len(r.Recommendations) > maxActions ||
+		len(r.Gaps) > maxGaps {
 		return invalid("result exceeds bounds")
 	}
-	evidence := make(map[string]Observation, len(r.Evidence))
-	for _, o := range r.Evidence {
-		if err := r.validObservation(o); err != nil {
-			return err
-		}
-		if _, dup := evidence[o.ID]; dup {
-			return invalid("duplicate evidence ID")
-		}
-		evidence[o.ID] = o
+	evidence, err := r.indexEvidence()
+	if err != nil {
+		return err
 	}
 	findings := make(map[string]Finding, len(r.Findings))
 	for _, f := range r.Findings {
@@ -92,6 +81,38 @@ func (r Result) Validate() error {
 		return invalid("result gap")
 	}
 	return r.validOutcome()
+}
+
+// validHeader checks the identity and evidence bounds shared by a Result and
+// the Case it was diagnosed from.
+func (r Result) validHeader() error {
+	t := r.Target
+	switch {
+	case !validID(r.ID) || t.Cluster == "" || t.Namespace == "" || r.AssessedAt.IsZero():
+		return invalid("result identity incomplete")
+	case t.Run != (Run{}) || t.Recency != RecencyUnknown:
+		return invalid("result target names a run")
+	case !validEpisode(t.Episode, r.AssessedAt) || r.CapturedAt.After(r.AssessedAt):
+		return invalid("result episode or snapshot time")
+	case len(r.Evidence) > maxEvidence:
+		return invalid("result exceeds bounds")
+	}
+	return nil
+}
+
+// indexEvidence validates each observation and indexes it by its unique ID.
+func (r Result) indexEvidence() (map[string]Observation, error) {
+	evidence := make(map[string]Observation, len(r.Evidence))
+	for _, o := range r.Evidence {
+		if err := r.validObservation(o); err != nil {
+			return nil, err
+		}
+		if _, dup := evidence[o.ID]; dup {
+			return nil, invalid("duplicate evidence ID")
+		}
+		evidence[o.ID] = o
+	}
+	return evidence, nil
 }
 
 func (r Result) validObservation(o Observation) error {
@@ -319,7 +340,7 @@ func validGaps(gaps []Gap, evidence map[string]Observation) bool {
 
 func (d Detail) valid() bool {
 	for _, v := range []string{d.Reason, d.Exception, d.File, d.Key, d.Host, d.Path,
-		d.Resource.Kind, d.Resource.Name} {
+		d.Resource.Kind, d.Resource.Name, d.Operation, d.Dependency, d.Method} {
 		if !validToken(v) {
 			return false
 		}
@@ -334,6 +355,8 @@ func (d Detail) valid() bool {
 	case !d.ExitCodeKnown && d.ExitCode != 0:
 		return false
 	case (d.Resource.Kind == "") != (d.Resource.Name == ""):
+		return false
+	case d.Expiry != ExpiryNone && d.Expiry != ExpiryReported && d.Expiry != ExpirySimulated:
 		return false
 	}
 	return true
@@ -398,7 +421,7 @@ func allValidIDs(ids []string) bool {
 func validSource(s Source) bool {
 	switch s {
 	case SourcePodStatus, SourceKubeletEvent, SourceContainerLog, SourceRunbook,
-		SourceDerived, SourceClusterEvent, SourceResource:
+		SourceDerived, SourceClusterEvent, SourceResource, SourceConfig:
 		return true
 	}
 	return false
