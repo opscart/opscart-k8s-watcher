@@ -10,6 +10,7 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -153,9 +154,10 @@ func TestRunAnalysisPassBuildsAllAnalyzersFromOneSnapshot(t *testing.T) {
 
 	cs := clusterstate.NewClusterState("cluster-a")
 	cs.Update(clusterstate.ClusterResources{
-		Nodes:      []*corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}}},
-		Pods:       []*corev1.Pod{deploymentPod("payments", "payments-api-abc12", "payments-api")},
-		Namespaces: []*corev1.Namespace{{ObjectMeta: metav1.ObjectMeta{Name: "payments"}}},
+		Nodes:       []*corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}}},
+		Pods:        []*corev1.Pod{deploymentPod("payments", "payments-api-abc12", "payments-api")},
+		ReplicaSets: []*appsv1.ReplicaSet{deploymentReplicaSet("payments", "payments-api")},
+		Namespaces:  []*corev1.Namespace{{ObjectMeta: metav1.ObjectMeta{Name: "payments"}}},
 	})
 	cs.SetAcquisitionState(clusterstate.AcquisitionHealthy)
 	snapshot := cs.Publish()

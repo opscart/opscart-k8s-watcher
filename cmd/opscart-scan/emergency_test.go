@@ -941,3 +941,42 @@ func TestFullPipeline_EightPodsNotSixteen(t *testing.T) {
 		}
 	}
 }
+
+// A verified standalone pod is its own incident in the CLI exactly as in
+// the dashboard (both write the same database), and is never grouped with
+// a sibling pod or with a Deployment sharing its name prefix.
+func TestStandalonePodIncidentIdentity(t *testing.T) {
+	standalone := func(name, reason string) enrichedIssue {
+		return enrichedIssue{EmergencyIssue: models.EmergencyIssue{Resource: "pod", Namespace: "lab", Name: name,
+			Reason: reason, Severity: "critical", PodScoped: true}}
+	}
+	a := standalone("trace-lab-1796224596", "CrashLoopBackOff")
+	if got := incidentFingerprint(a.EmergencyIssue); got != "lab/Pod/trace-lab-1796224596/crash_loop" {
+		t.Fatalf("standalone fingerprint = %q", got)
+	}
+	controlled := a.EmergencyIssue
+	controlled.PodScoped = false
+	if got := incidentFingerprint(controlled); got != store.WorkloadFingerprintForPod("lab", "trace-lab-1796224596", "crash_loop") {
+		t.Fatalf("controlled pod lost its legacy key: %q", got)
+	}
+
+	issues := []enrichedIssue{
+		a,
+		standalone("trace-lab-1796224597", "HighRestartCount"),
+		{EmergencyIssue: models.EmergencyIssue{Resource: "pod", Namespace: "lab", Name: "trace-lab-6c9d8f7b5-x2k4q", Reason: "HighRestartCount", Severity: "medium"}},
+	}
+	if got := suppressSecondaryRestartNoise(&store.NullStore{}, "lab", issues); len(got) != 3 {
+		t.Fatalf("standalone crash loop suppressed unrelated pods: %+v", got)
+	}
+	if findingMemoryIdentity(issues[0].EmergencyIssue) == findingMemoryIdentity(issues[1].EmergencyIssue) {
+		t.Fatal("standalone pods share operational memory")
+	}
+	stored := store.IncidentSummary{Fingerprint: incidentFingerprint(a.EmergencyIssue), Namespace: "lab", Resource: a.Name, IssueType: "crash_loop"}
+	if storedMemoryIdentity(stored) != findingMemoryIdentity(a.EmergencyIssue) {
+		t.Fatal("stored Pod-scope record does not match its finding")
+	}
+	legacy := store.IncidentSummary{Fingerprint: store.WorkloadFingerprintForPod("lab", a.Name, "crash_loop"), Namespace: "lab", Resource: a.Name, IssueType: "crash_loop"}
+	if storedMemoryIdentity(legacy) == findingMemoryIdentity(a.EmergencyIssue) {
+		t.Fatal("ambiguous legacy record treated as the standalone pod's history")
+	}
+}

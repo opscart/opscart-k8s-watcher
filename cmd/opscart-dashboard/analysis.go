@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -41,7 +42,13 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 	resources := snapshot.Resources()
 	scan := &clusterScan{generation: snapshot.Generation()}
 
-	scan.nodeHealth = buildNodeHealth(resources)
+	// One ownership index per pass, from this snapshot's own ReplicaSets and
+	// Jobs: every consumer below resolves workload identity against the same
+	// evidence, with no Kubernetes reads.
+	scan.owners = ownership.NewIndex(resources.ReplicaSets, resources.Jobs)
+	scan.podIdentities = scan.owners.ResolvePods(resources.Pods)
+
+	scan.nodeHealth = buildNodeHealth(resources, scan.owners)
 
 	report, nodeInfos := buildCostAnalysis(state.costAnalyzer, state.ctx, resources)
 	scan.report = report
@@ -79,7 +86,7 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 		eventStateKnown && eventState.Synced,
 		podState.ObservedAt, eventState.ObservedAt)
 
-	resourceAnalysis := buildResourceAnalysis(resources, namespace)
+	resourceAnalysis := buildResourceAnalysis(resources, namespace, scan.owners)
 	scan.AllWorkloads = resourceAnalysis.Workloads
 	scan.PodWorkloads = resourceAnalysis.PodWorkloads
 

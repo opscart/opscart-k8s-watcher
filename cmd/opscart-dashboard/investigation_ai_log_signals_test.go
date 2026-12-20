@@ -53,7 +53,8 @@ func TestInvestigationAIShowsInvestigateDeeperOnlyWhenEligible(t *testing.T) {
 	}
 	srv.aiRuntime.cache.put(warRoomAICacheEntry{
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
-		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
+		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
+		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: "openai", Model: "synthetic-model",
 		EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(), Response: *testWarRoomAIResponse(),
 		Evidence: capture.Request.Evidence,
@@ -103,7 +104,8 @@ func TestInvestigationAIPreviewDialogUsesAccurateContainerRoleWording(t *testing
 	}
 	srv.aiRuntime.cache.put(warRoomAICacheEntry{
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
-		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
+		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
+		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: "openai", Model: "synthetic-model",
 		EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(), Response: *testWarRoomAIResponse(),
 		Evidence: capture.Request.Evidence,
@@ -146,7 +148,8 @@ func TestInvestigationAIPreviewDialogStructuralFixes(t *testing.T) {
 	}
 	srv.aiRuntime.cache.put(warRoomAICacheEntry{
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
-		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
+		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
+		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: "openai", Model: "synthetic-model",
 		EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(), Response: *testWarRoomAIResponse(),
 		Evidence: capture.Request.Evidence,

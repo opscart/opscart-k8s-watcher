@@ -47,7 +47,7 @@ func liveFindings(scan *clusterScan) map[string]string {
 		return live
 	}
 	for _, is := range collectWarRoomIssues(scan, 0) {
-		live[store.WorkloadFingerprintForPod(is.Namespace, is.Resource, is.Type)] = is.Resource
+		live[scan.incidentFingerprint(is)] = is.Resource
 	}
 	for _, f := range scan.nodeHealth {
 		live[store.Fingerprint("cluster", "Node", f.NodeName, f.ConditionType)] = f.NodeName

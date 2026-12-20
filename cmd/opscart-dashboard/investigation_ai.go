@@ -367,6 +367,14 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 	// combined refined hash directly against a freshly recomputed
 	// base-only hash would make a refined result appear stale immediately
 	// on the very next page render.
+	if hasEntry && !entry.sameIncarnation(scan, capture) {
+		populateInvestigationAIFromEntry(&data, entry)
+		data.Status = "STALE"
+		data.StaleReason = "This result is stale because the pod was replaced after it was generated."
+		data.CanGenerate = true
+		data.Regenerate = true
+		return data
+	}
 	if hasEntry && entry.RuntimeKey == srv.aiRuntime.key() && entry.BaseEvidenceHash == capture.Hash {
 		populateInvestigationAIFromEntry(&data, entry)
 		data.Status = "GENERATED"

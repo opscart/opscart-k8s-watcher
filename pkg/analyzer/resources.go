@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -62,6 +62,15 @@ func (ra *ResourceAnalyzer) AnalyzeClusterResources(namespace string) (*models.C
 // nodes contributes total cluster capacity unfiltered by namespace, exactly
 // as getClusterCapacity always did.
 func AnalyzeResources(pods []corev1.Pod, nodes []corev1.Node, namespace string) *models.ClusterResourceAnalysis {
+	return AnalyzeResourcesWithOwners(pods, nodes, namespace, nil)
+}
+
+// AnalyzeResourcesWithOwners is AnalyzeResources with ReplicaSet and Job
+// evidence, so workload ownership follows verified controller chains
+// (ReplicaSet -> Deployment, Job -> CronJob). With nil owners a
+// ReplicaSet-controlled pod is attributed to its ReplicaSet, the strongest
+// verified controller, never to a Deployment guessed from the name.
+func AnalyzeResourcesWithOwners(pods []corev1.Pod, nodes []corev1.Node, namespace string, owners *ownership.Index) *models.ClusterResourceAnalysis {
 	analysis := &models.ClusterResourceAnalysis{
 		Timestamp: time.Now(),
 	}
@@ -74,13 +83,13 @@ func AnalyzeResources(pods []corev1.Pod, nodes []corev1.Node, namespace string) 
 
 	// Roll the pod list up to one entry per owning workload — no cluster
 	// fetch, just a different view of data already in hand.
-	analysis.Workloads = workloadsFromPods(scopedPods)
+	analysis.Workloads = workloadsFromPods(scopedPods, owners)
 	// Preserve the confirmed per-pod ownership too, so consumers that need
 	// to attribute a specific pod-scoped finding to its real workload
 	// (War Room identity, Overview health-grid aggregation) don't have to
 	// re-derive it from name patterns, which cannot distinguish a real
 	// StatefulSet replica from an unrelated pod sharing its naming pattern.
-	analysis.PodWorkloads = podWorkloadMap(scopedPods)
+	analysis.PodWorkloads = podWorkloadMap(scopedPods, owners)
 
 	// Analyze by namespace
 	namespaceMap := make(map[string]*models.NamespaceResourceUsage)
@@ -190,15 +199,16 @@ func clusterCapacityFromNodes(nodes []corev1.Node) models.ResourceCapacity {
 }
 
 // workloadsFromPods rolls a pod list up to one entry per owning
-// Deployment/StatefulSet/DaemonSet, deduplicating replicas. Pods with no
-// matching owner kind (bare pods, Jobs, CronJobs) are excluded — this
-// mirrors the Deployment/StatefulSet/DaemonSet scope callers expect.
-func workloadsFromPods(pods []corev1.Pod) []models.WorkloadRef {
+// Deployment/StatefulSet/DaemonSet, deduplicating replicas. Pods owned by
+// any other kind (bare pods, Jobs, CronJobs, ReplicaSets without a verified
+// Deployment) are excluded — this mirrors the Deployment/StatefulSet/
+// DaemonSet scope callers expect.
+func workloadsFromPods(pods []corev1.Pod, owners *ownership.Index) []models.WorkloadRef {
 	seen := map[models.WorkloadRef]bool{}
 	var out []models.WorkloadRef
 	for _, pod := range pods {
-		ref, ok := workloadRefForPod(pod)
-		if !ok || seen[ref] {
+		ref, ok := workloadRefForPod(pod, owners)
+		if !ok || seen[ref] || !rollupKind(ref.Kind) {
 			continue
 		}
 		seen[ref] = true
@@ -213,49 +223,21 @@ func workloadsFromPods(pods []corev1.Pod) []models.WorkloadRef {
 	return out
 }
 
-// workloadRefForPod resolves a pod's owning Deployment/StatefulSet/DaemonSet
-// from its OwnerReferences. The controlling reference (Controller == true)
-// is used when present — a pod can carry multiple OwnerReferences, and only
-// the controller is authoritative; falling back to the first matching Kind
-// regardless of Controller could pick a non-controlling reference. When no
-// reference is explicitly marked as controller (uncommon, but not
-// guaranteed by the API), the first recognized Kind is used as before.
-// ReplicaSet-owned pods (the common Deployment case) roll up to the
-// Deployment name by stripping the ReplicaSet's own hash suffix — the
-// ReplicaSet object itself is not fetched, avoiding a second API call.
-// StatefulSet/DaemonSet owner names are used verbatim; those controllers
-// name pods deterministically, no suffix to strip.
-func workloadRefForPod(pod corev1.Pod) (models.WorkloadRef, bool) {
-	for _, owner := range pod.OwnerReferences {
-		if owner.Controller != nil && *owner.Controller {
-			// The controller is authoritative — if it's a Kind we don't
-			// roll up (e.g. Job), the pod isn't attributed to a tracked
-			// workload at all; don't fall through to scan other,
-			// non-controlling references, which could misattribute via
-			// an unrelated or stale owner reference.
-			return workloadRefForOwner(pod.Namespace, owner)
-		}
-	}
-	// No reference explicitly marked as controller (uncommon, but not
-	// guaranteed by the API) — fall back to the first recognized Kind.
-	for _, owner := range pod.OwnerReferences {
-		if ref, ok := workloadRefForOwner(pod.Namespace, owner); ok {
-			return ref, true
-		}
-	}
-	return models.WorkloadRef{}, false
+func rollupKind(kind string) bool {
+	return kind == "Deployment" || kind == "StatefulSet" || kind == "DaemonSet"
 }
 
-func workloadRefForOwner(namespace string, owner metav1.OwnerReference) (models.WorkloadRef, bool) {
-	switch owner.Kind {
-	case "ReplicaSet":
-		return models.WorkloadRef{Name: stripHashSuffix(owner.Name), Kind: "Deployment", Namespace: namespace}, true
-	case "StatefulSet":
-		return models.WorkloadRef{Name: owner.Name, Kind: "StatefulSet", Namespace: namespace}, true
-	case "DaemonSet":
-		return models.WorkloadRef{Name: owner.Name, Kind: "DaemonSet", Namespace: namespace}, true
+// workloadRefForPod resolves a pod's owning workload with the shared
+// ownership resolution: only a Controller == true reference is
+// authoritative, ReplicaSet and Job links are followed only through objects
+// whose UIDs match, and nothing is derived from a name. Standalone pods and
+// pods with unknown ownership have no workload.
+func workloadRefForPod(pod corev1.Pod, owners *ownership.Index) (models.WorkloadRef, bool) {
+	id := owners.Resolve(&pod)
+	if !id.Verified() || id.Kind == ownership.KindPod {
+		return models.WorkloadRef{}, false
 	}
-	return models.WorkloadRef{}, false
+	return models.WorkloadRef{Name: id.Name, Kind: id.Kind, Namespace: pod.Namespace}, true
 }
 
 // podWorkloadKey is the PodWorkloads map key convention: "namespace/podName".
@@ -265,48 +247,14 @@ func podWorkloadKey(namespace, podName string) string {
 
 // podWorkloadMap builds the confirmed pod -> owning workload map from the
 // same pod list already collected for workloadsFromPods — no second fetch.
-func podWorkloadMap(pods []corev1.Pod) map[string]models.WorkloadRef {
+func podWorkloadMap(pods []corev1.Pod, owners *ownership.Index) map[string]models.WorkloadRef {
 	out := make(map[string]models.WorkloadRef, len(pods))
 	for _, pod := range pods {
-		if ref, ok := workloadRefForPod(pod); ok {
+		if ref, ok := workloadRefForPod(pod, owners); ok {
 			out[podWorkloadKey(pod.Namespace, pod.Name)] = ref
 		}
 	}
 	return out
-}
-
-// stripHashSuffix removes a trailing ReplicaSet hash segment, e.g.
-// "payments-api-7d8f9c6b5" -> "payments-api".
-func stripHashSuffix(name string) string {
-	idx := strings.LastIndex(name, "-")
-	if idx < 0 {
-		return name
-	}
-	suffix := name[idx+1:]
-	if !looksLikeHash(suffix) {
-		return name
-	}
-	return name[:idx]
-}
-
-// looksLikeHash reports whether s looks like a ReplicaSet hash suffix:
-// 5-10 lowercase alphanumeric characters containing at least one digit.
-func looksLikeHash(s string) bool {
-	if len(s) < 5 || len(s) > 10 {
-		return false
-	}
-	hasDigit := false
-	for _, r := range s {
-		switch {
-		case r >= '0' && r <= '9':
-			hasDigit = true
-		case r >= 'a' && r <= 'z':
-			// ok
-		default:
-			return false
-		}
-	}
-	return hasDigit
 }
 
 // getPodResourceRequests calculates total resource requests for a pod

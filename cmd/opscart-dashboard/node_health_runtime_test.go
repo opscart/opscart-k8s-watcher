@@ -5,10 +5,12 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/scanner"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func unhealthyNode(name string) *corev1.Node {
@@ -35,7 +37,7 @@ func scheduledOwnedPod(namespace, name, node, ownerKind, ownerName string) *core
 			Name:      name,
 			Namespace: namespace,
 			OwnerReferences: []metav1.OwnerReference{
-				{Kind: ownerKind, Name: ownerName, Controller: boolPtr(true)},
+				{Kind: ownerKind, Name: ownerName, UID: types.UID(namespace + "/" + ownerName), Controller: boolPtr(true)},
 			},
 		},
 		Spec: corev1.PodSpec{NodeName: node},
@@ -52,7 +54,7 @@ func TestBuildNodeHealthMatchesDirectScannerCall(t *testing.T) {
 		Pods:  []*corev1.Pod{scheduledOwnedPod("shop", "api-7d8f9c6b5-abc12", "node-a", "ReplicaSet", "api-7d8f9c6b5")},
 	}
 
-	got := buildNodeHealth(resources)
+	got := buildNodeHealth(resources, nil)
 	want := scanner.AnalyzeNodeHealth(
 		[]corev1.Node{*resources.Nodes[0]},
 		[]corev1.Pod{*resources.Pods[0]},
@@ -70,7 +72,7 @@ func TestBuildNodeHealthMatchesDirectScannerCall(t *testing.T) {
 func TestBuildNodeHealthHealthyNodesProduceNoFindings(t *testing.T) {
 	resources := clusterstate.ClusterResources{Nodes: []*corev1.Node{healthyNode("node-a")}}
 
-	got := buildNodeHealth(resources)
+	got := buildNodeHealth(resources, nil)
 
 	if len(got) != 0 {
 		t.Fatalf("got %+v, want no findings for an all-healthy snapshot", got)
@@ -82,8 +84,8 @@ func TestBuildNodeHealthHealthyNodesProduceNoFindings(t *testing.T) {
 // survives sourcing Jobs from ClusterSnapshot instead of a live List.
 func TestBuildNodeHealthCorrelatesJobAndCronJobOwnership(t *testing.T) {
 	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "batch", Name: "nightly-29123456",
-			OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly", Controller: boolPtr(true)}}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "batch", Name: "nightly-29123456", UID: "batch/nightly-29123456",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly", UID: "batch/nightly", Controller: boolPtr(true)}}},
 	}
 	resources := clusterstate.ClusterResources{
 		Nodes: []*corev1.Node{unhealthyNode("node-a")},
@@ -91,7 +93,7 @@ func TestBuildNodeHealthCorrelatesJobAndCronJobOwnership(t *testing.T) {
 		Jobs:  []*batchv1.Job{job},
 	}
 
-	got := buildNodeHealth(resources)
+	got := buildNodeHealth(resources, ownership.NewIndex(resources.ReplicaSets, resources.Jobs))
 
 	if len(got) != 1 || len(got[0].CorrelatedWorkloads) != 1 {
 		t.Fatalf("unexpected correlation: %+v", got)

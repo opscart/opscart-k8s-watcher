@@ -111,12 +111,16 @@ func (s *invLogScript) read(ctx context.Context, _ kubernetes.Interface, _, pod 
 	return []byte(invLogLines[pod+"/"+o.Container+"/"+run]), nil
 }
 
+// invOwnedPod is controlled by ReplicaSet rs; the reference's UID matches
+// investigationReplicaSet, so ownership resolves to its Deployment.
 func invOwnedPod(name, rs string, spec corev1.PodSpec, status corev1.PodStatus, age time.Duration) *corev1.Pod {
+	controller := true
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: invNS, Labels: map[string]string{"app": rs},
 			UID:               types.UID(name + "-uid"),
 			CreationTimestamp: metav1.NewTime(time.Now().Add(-age)),
-			OwnerReferences:   []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs}}},
+			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs,
+				UID: types.UID(invNS + "/" + rs), Controller: &controller}}},
 		Spec: spec, Status: status,
 	}
 }
@@ -234,6 +238,7 @@ func invClusterObjects() []runtime.Object {
 	incomplete := invOwnedPod(invIncomplete, "report-builder-6c8d7f9b5", corev1.PodSpec{Containers: []corev1.Container{{
 		Name: "builder", Image: "registry.example/report-builder:1.0"}}}, corev1.PodStatus{Phase: corev1.PodPending}, 2*time.Minute)
 	incomplete.Namespace = invIncompleteNS
+	incomplete.OwnerReferences[0].UID = types.UID(invIncompleteNS + "/report-builder-6c8d7f9b5")
 	objects = append(objects, incomplete, investigationReplicaSet(invIncompleteNS, "report-builder-6c8d7f9b5", "report-builder"))
 	return objects
 }
@@ -251,7 +256,8 @@ func invEventsByField(client *fake.Clientset) k8stesting.ReactionFunc {
 		list := obj.(*corev1.EventList)
 		var kept []corev1.Event
 		for _, e := range list.Items {
-			if selector == nil || selector.Matches(fields.Set{"involvedObject.name": e.InvolvedObject.Name, "involvedObject.kind": e.InvolvedObject.Kind}) {
+			if selector == nil || selector.Matches(fields.Set{"involvedObject.name": e.InvolvedObject.Name,
+				"involvedObject.kind": e.InvolvedObject.Kind, "involvedObject.uid": string(e.InvolvedObject.UID)}) {
 				kept = append(kept, e)
 			}
 		}

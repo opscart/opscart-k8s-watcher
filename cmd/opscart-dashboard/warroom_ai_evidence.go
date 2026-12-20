@@ -77,7 +77,7 @@ func collectWarRoomAISelections(scan *clusterScan, cluster string, db store.Stor
 		if !warRoomAISupports(issues[i]) {
 			continue
 		}
-		fingerprint := warRoomAIFingerprint(issues[i])
+		fingerprint := scan.incidentFingerprint(issues[i])
 		selector := warRoomAISelector(cluster, fingerprint, issues[i].Resource, issues[i].Container)
 		if seen[selector] {
 			continue
@@ -176,6 +176,9 @@ func warRoomAIEvidenceForIssue(scan *clusterScan, issue warRoomIssue) (warRoomAI
 	identityDetails := fmt.Sprintf("resource_kind=%s; resource_name=%s", issue.WorkloadKind, issue.WorkloadName)
 	if !issue.IsNode && !isNamespaceFinding(issue) {
 		identityDetails += "; focus_pod=" + issue.Resource
+		if disclosure := ownershipDisclosure(issue.Ownership, issue.OwnershipGap); disclosure != "" {
+			identityDetails += "; ownership=" + disclosure
+		}
 	}
 	if issue.Container != "" {
 		identityDetails += "; container=" + issue.Container
@@ -326,11 +329,20 @@ func warRoomAISupports(issue warRoomIssue) bool {
 	}
 }
 
-func warRoomAIFingerprint(issue warRoomIssue) string {
-	if issue.IsNode {
-		return store.Fingerprint("cluster", "Node", issue.Resource, issue.Type)
+// selectorFingerprint recovers the fingerprint a selector was computed from
+// when the issue is no longer in the current scan, so ownership cannot be
+// re-resolved: of the two keys a pod issue can have, only the one that
+// reproduces the selector exactly is accepted. ok is false for neither.
+func selectorFingerprint(cluster, selector string, issue warRoomIssue) (string, bool) {
+	for _, fp := range []string{
+		store.PodFingerprint(issue.Namespace, issue.Resource, issue.Type),
+		store.WorkloadFingerprintForPod(issue.Namespace, issue.Resource, issue.Type),
+	} {
+		if warRoomAISelector(cluster, fp, issue.Resource, issue.Container) == selector {
+			return fp, true
+		}
 	}
-	return store.WorkloadFingerprintForPod(issue.Namespace, issue.Resource, issue.Type)
+	return "", false
 }
 
 func warRoomAISelector(cluster, fingerprint, focusPod, container string) string {

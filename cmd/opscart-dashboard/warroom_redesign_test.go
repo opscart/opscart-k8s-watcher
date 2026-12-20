@@ -18,7 +18,8 @@ func TestWarRoomIncidentAgeUsesOperationalMemory(t *testing.T) {
 		Status: "CrashLoopBackOff", RestartCount: 9, AgeDays: 1897,
 	}}}}
 	db := &queryIncidentsStubStore{items: []store.IncidentSummary{{
-		Namespace: "apps", Resource: "api-abc123", IssueType: "crash_loop",
+		Fingerprint: store.WorkloadFingerprintForPod("apps", "api-abc123", "crash_loop"),
+		Namespace:   "apps", Resource: "api-abc123", IssueType: "crash_loop",
 		FirstSeen: time.Now().Add(-26 * 24 * time.Hour),
 	}}, total: 1}
 	body := renderWarRoomPageWithStore(scan, "prod", []string{"prod"}, nil, db)
@@ -46,12 +47,23 @@ func TestUtilizationStatusBoundaries(t *testing.T) {
 	}
 }
 
+// Identity comes from resolved ownership only. A pod with no resolved
+// ownership is named as the Pod even when a workload with a matching name
+// prefix exists (the name-pattern fallback this used to exercise).
 func TestWarRoomWorkloadIdentity(t *testing.T) {
 	scan := &clusterScan{AllWorkloads: []models.WorkloadRef{
 		{Name: "stream-processor", Kind: "Deployment", Namespace: "apps"},
 		{Name: "node-agent", Kind: "DaemonSet", Namespace: "ops"},
 		{Name: "prometheus", Kind: "StatefulSet", Namespace: "monitoring"},
+		{Name: "trace-lab", Kind: "Deployment", Namespace: "lab"},
 	}}
+	scan.podIdentities = controlledIdentities(map[string]models.WorkloadRef{
+		"apps/stream-processor-66c474d5fd-9zpwq": {Name: "stream-processor", Kind: "Deployment", Namespace: "apps"},
+		"ops/node-agent-8j6s5":                   {Name: "node-agent", Kind: "DaemonSet", Namespace: "ops"},
+		"monitoring/prometheus-0":                {Name: "prometheus", Kind: "StatefulSet", Namespace: "monitoring"},
+	})
+	scan.podIdentities["kube-system/storage-provisioner"] = standaloneIdentity("kube-system", "storage-provisioner")
+	scan.podIdentities["lab/trace-lab-1796224596"] = standaloneIdentity("lab", "trace-lab-1796224596")
 	tests := []struct {
 		name, pod, namespace, wantIdentity string
 	}{
@@ -59,6 +71,8 @@ func TestWarRoomWorkloadIdentity(t *testing.T) {
 		{"daemonset", "node-agent-8j6s5", "ops", "DaemonSet/node-agent"},
 		{"statefulset ordinal", "prometheus-0", "monitoring", "StatefulSet/prometheus-0"},
 		{"bare pod", "storage-provisioner", "kube-system", "Pod/storage-provisioner"},
+		{"standalone pod sharing a deployment prefix", "trace-lab-1796224596", "lab", "Pod/trace-lab-1796224596"},
+		{"unresolved pod is not guessed", "stream-processor-7d8f9c6b5-abcde", "apps", "Pod/stream-processor-7d8f9c6b5-abcde"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -322,6 +336,7 @@ func TestEnrichWarRoomIdentityUsesConfirmedOwnershipOverNamePattern(t *testing.T
 			"batch/worker-0": {Name: "worker-0", Kind: "Deployment", Namespace: "batch"},
 		},
 	}
+	scan.podIdentities = controlledIdentities(scan.PodWorkloads)
 	issue := warRoomIssue{Severity: "critical", Type: "crash_loop", Resource: "worker-0", Namespace: "batch"}
 	enrichWarRoomIdentity(&issue, scan)
 
@@ -342,6 +357,7 @@ func TestEnrichWarRoomIdentityStatefulSetStaysInstanceScopedWithConfirmedOwnersh
 			"monitoring/prometheus-0": {Name: "prometheus", Kind: "StatefulSet", Namespace: "monitoring"},
 		},
 	}
+	scan.podIdentities = controlledIdentities(scan.PodWorkloads)
 	issue := warRoomIssue{Severity: "critical", Type: "crash_loop", Resource: "prometheus-0", Namespace: "monitoring"}
 	enrichWarRoomIdentity(&issue, scan)
 

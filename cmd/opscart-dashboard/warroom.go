@@ -14,6 +14,7 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
@@ -43,26 +44,30 @@ func (srv *server) handleWarRoom(w http.ResponseWriter, r *http.Request) {
 // ── War Room helpers ──────────────────────────────────────────────────────────
 
 type warRoomIssue struct {
-	Severity           string    `json:"severity"`
-	Type               string    `json:"type"`
-	Namespace          string    `json:"namespace"`
-	Resource           string    `json:"resource"`
-	Message            string    `json:"message"`
-	ResourceAgeDays    int       `json:"age_days,omitempty"`
-	IncidentFirstSeen  time.Time `json:"-"`
-	KubectlCmd         string    `json:"kubectl_cmd,omitempty"`
-	RestartCount       int       `json:"restart_count,omitempty"`
-	Classification     string    `json:"classification,omitempty"`
-	Container          string    `json:"container,omitempty"`
-	WorkloadKind       string    `json:"workload_kind,omitempty"`
-	WorkloadName       string    `json:"workload_name,omitempty"`
-	Rank               int       `json:"rank,omitempty"`
-	IsNode             bool      `json:"is_node,omitempty"`
-	NodePool           string    `json:"node_pool,omitempty"`
-	ColocatedWorkloads int       `json:"colocated_workloads,omitempty"`
-	ColocatedPods      int       `json:"colocated_pods,omitempty"`
-	HasPlacement       bool      `json:"has_placement,omitempty"`
-	ConditionStatus    string    `json:"condition_status,omitempty"`
+	Severity          string    `json:"severity"`
+	Type              string    `json:"type"`
+	Namespace         string    `json:"namespace"`
+	Resource          string    `json:"resource"`
+	Message           string    `json:"message"`
+	ResourceAgeDays   int       `json:"age_days,omitempty"`
+	IncidentFirstSeen time.Time `json:"-"`
+	KubectlCmd        string    `json:"kubectl_cmd,omitempty"`
+	RestartCount      int       `json:"restart_count,omitempty"`
+	Classification    string    `json:"classification,omitempty"`
+	Container         string    `json:"container,omitempty"`
+	WorkloadKind      string    `json:"workload_kind,omitempty"`
+	WorkloadName      string    `json:"workload_name,omitempty"`
+	// Ownership and OwnershipGap record how WorkloadKind/WorkloadName were
+	// established (applyPodIdentity). Internal: not part of the JSON API.
+	Ownership          ownership.Evidence `json:"-"`
+	OwnershipGap       ownership.Gap      `json:"-"`
+	Rank               int                `json:"rank,omitempty"`
+	IsNode             bool               `json:"is_node,omitempty"`
+	NodePool           string             `json:"node_pool,omitempty"`
+	ColocatedWorkloads int                `json:"colocated_workloads,omitempty"`
+	ColocatedPods      int                `json:"colocated_pods,omitempty"`
+	HasPlacement       bool               `json:"has_placement,omitempty"`
+	ConditionStatus    string             `json:"condition_status,omitempty"`
 	// AIHref links to this issue's AI Analysis tab on the Investigation page.
 	// Supported issues retain this link when AI is disabled so the page can
 	// explain setup; it is never part of the War Room JSON API.
@@ -400,7 +405,7 @@ func renderWarRoomPageWithAI(scan *clusterScan, activeCtx string, clusterList []
 	for i := range allIssues {
 		enrichWarRoomIdentity(&allIssues[i], scan)
 	}
-	enrichWarRoomIncidentFirstSeen(allIssues, db, activeCtx)
+	enrichWarRoomIncidentFirstSeen(allIssues, scan, db, activeCtx)
 	// Supported issues remain discoverable when AI is disabled; their links
 	// lead to a read-only setup page with no generation controls.
 	enrichWarRoomAIHrefs(allIssues, scan, activeCtx, db)
@@ -497,7 +502,11 @@ func warRoomAIIssueKey(issue warRoomIssue) string {
 	return fmt.Sprintf("%t\x00%s\x00%s\x00%s\x00%s", issue.IsNode, issue.Namespace, issue.Resource, store.CanonicalIssueType(issue.Type), issue.Container)
 }
 
-func enrichWarRoomIncidentFirstSeen(issues []warRoomIssue, db store.Store, cluster string) {
+// enrichWarRoomIncidentFirstSeen matches each issue to its active record by
+// fingerprint, the identity the writer used. Matching by resource name
+// alone could attach a legacy record that grouped several pods by a name
+// prefix (and last named this pod) to the pod's own Pod-scope incident.
+func enrichWarRoomIncidentFirstSeen(issues []warRoomIssue, scan *clusterScan, db store.Store, cluster string) {
 	if db == nil {
 		return
 	}
@@ -505,13 +514,12 @@ func enrichWarRoomIncidentFirstSeen(issues []warRoomIssue, db store.Store, clust
 	if err != nil {
 		return
 	}
-	type key struct{ namespace, resource, issueType string }
-	firstSeen := make(map[key]time.Time, len(incidents))
+	firstSeen := make(map[string]time.Time, len(incidents))
 	for _, incident := range incidents {
-		firstSeen[key{incident.Namespace, incident.Resource, incident.IssueType}] = incident.FirstSeen
+		firstSeen[incident.Fingerprint] = incident.FirstSeen
 	}
 	for i := range issues {
-		issues[i].IncidentFirstSeen = firstSeen[key{issues[i].Namespace, issues[i].Resource, issues[i].Type}]
+		issues[i].IncidentFirstSeen = firstSeen[scan.incidentFingerprint(issues[i])]
 	}
 }
 
@@ -596,64 +604,7 @@ func enrichWarRoomIdentity(issue *warRoomIssue, scan *clusterScan) {
 		issue.WorkloadKind, issue.WorkloadName = "Namespace", issue.Namespace
 		return
 	}
-	issue.WorkloadKind, issue.WorkloadName = "Pod", issue.Resource
-
-	// Confirmed ownership first (scan.PodWorkloads — real OwnerReferences
-	// captured during pod enumeration), never a name-pattern guess. A
-	// Deployment pod literally named like a StatefulSet's replica (e.g.
-	// "worker-0" in a namespace that also has a StatefulSet "worker")
-	// cannot be misattributed this way, unlike the prefix-matching
-	// fallback below.
-	if scan != nil && scan.PodWorkloads != nil {
-		if ref, ok := scan.PodWorkloads[issue.Namespace+"/"+issue.Resource]; ok {
-			if ref.Kind == "StatefulSet" {
-				// War Room stays instance-scoped for StatefulSets (design
-				// contract: prometheus-0 and prometheus-1 keep separate
-				// histories) — only the Kind is confirmed here, the pod's
-				// own identity is kept as WorkloadName.
-				issue.WorkloadKind, issue.WorkloadName = "StatefulSet", issue.Resource
-			} else {
-				issue.WorkloadKind, issue.WorkloadName = ref.Kind, ref.Name
-			}
-			return
-		}
-	}
-
-	// Fallback: no confirmed mapping (e.g. scan.PodWorkloads unset in a
-	// synthetic test fixture, or a namespace-filtered scan that didn't
-	// enumerate this pod). Name-pattern heuristic, same as before this
-	// fix — can theoretically misattribute on a naming collision, which
-	// is exactly why the confirmed path above is preferred whenever
-	// available.
-	owner := store.OwnerNameFromPod(issue.Resource)
-	if scan == nil {
-		if owner != issue.Resource {
-			issue.WorkloadKind, issue.WorkloadName = "Deployment", owner
-		}
-		return
-	}
-	for _, workload := range scan.AllWorkloads {
-		if workload.Namespace != issue.Namespace {
-			continue
-		}
-		if workload.Name == owner {
-			issue.WorkloadKind, issue.WorkloadName = workload.Kind, owner
-			return
-		}
-		if strings.HasPrefix(issue.Resource, workload.Name+"-") {
-			switch workload.Kind {
-			case "StatefulSet":
-				// OwnerNameFromPod deliberately retains StatefulSet ordinals.
-				issue.WorkloadKind, issue.WorkloadName = workload.Kind, owner
-			case "DaemonSet":
-				issue.WorkloadKind, issue.WorkloadName = workload.Kind, workload.Name
-			}
-			return
-		}
-	}
-	if owner != issue.Resource {
-		issue.WorkloadKind, issue.WorkloadName = "Deployment", owner
-	}
+	applyPodIdentity(issue, scan)
 }
 
 func filterWarRoomIssues(issues []warRoomIssue, query, severity, issueType string) []warRoomIssue {
@@ -826,12 +777,8 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 	} else if isNamespaceFinding(issue) {
 		identity = "Namespace/" + issue.Namespace
 	} else if issue.WorkloadKind == "" {
-		owner := store.OwnerNameFromPod(issue.Resource)
-		if owner != issue.Resource {
-			identity = "Deployment/" + owner
-		} else {
-			identity = "Pod/" + issue.Resource
-		}
+		// Unenriched issue: no ownership was resolved, so claim none.
+		identity = "Pod/" + issue.Resource
 	}
 
 	var sb strings.Builder

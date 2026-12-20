@@ -99,12 +99,13 @@ func readinessInput(p *readinessProjection, req readinessRequest) (investigation
 	if !p.eventsAvailable {
 		return none, report, errReadinessNoEvents
 	}
-	workload, ok := probeWorkload(req.namespace, req.pod, req.fingerprint)
+	key := req.namespace + "/" + req.pod
+	pod, retained := p.pods[key]
+	workload, ok := probeWorkload(req.namespace, req.pod, req.fingerprint, pod.podScoped)
 	if !ok {
 		return none, report, errReadinessIdentity
 	}
-	key := req.namespace + "/" + req.pod
-	pod, ok := p.pods[key]
+	ok = retained
 	switch {
 	case !ok && p.podsDropped > 0:
 		return none, report, errReadinessTruncated
@@ -147,15 +148,20 @@ func readinessInput(p *readinessProjection, req readinessRequest) (investigation
 }
 
 // probeWorkload returns the canonical probe-failure fingerprint when the
-// stored fingerprint is the one incident persistence derives for this pod.
-// The derivation is the store's own, so write and read stay symmetric.
-func probeWorkload(namespace, pod, fingerprint string) (string, bool) {
+// stored fingerprint is the one incident persistence derives for this pod
+// (store.IncidentFingerprint, from the pod's own owner references), so
+// write and read stay symmetric and a Pod-scoped pod's record is never
+// matched to another pod's legacy workload key, or the reverse.
+func probeWorkload(namespace, pod, fingerprint string, podScoped bool) (string, bool) {
 	cut := strings.LastIndex(fingerprint, "/")
 	if namespace == "" || pod == "" || cut < 0 ||
 		store.CanonicalIssueType(fingerprint[cut+1:]) != store.IssueProbeFailure {
 		return "", false
 	}
 	want := store.WorkloadFingerprintForPod(namespace, pod, store.IssueProbeFailure)
+	if podScoped {
+		want = store.PodFingerprint(namespace, pod, store.IssueProbeFailure)
+	}
 	return want, fingerprint[:cut]+"/"+store.IssueProbeFailure == want
 }
 

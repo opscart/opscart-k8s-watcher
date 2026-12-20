@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -75,7 +76,8 @@ func (p *readinessProjection) selectPods(pods []*corev1.Pod, byUID map[string][]
 		pod := item.pod
 		key := pod.Namespace + "/" + pod.Name
 		containers, truncated := readinessContainers(pod)
-		rp := readinessPod{uid: string(pod.UID), containers: containers, containersTruncated: truncated}
+		rp := readinessPod{uid: string(pod.UID), containers: containers, containersTruncated: truncated,
+			podScoped: ownership.Resolve(pod, nil).PodScoped()}
 		for _, ev := range byUID[rp.uid] {
 			if ev.key == key {
 				rp.add(ev)

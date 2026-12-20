@@ -49,6 +49,7 @@ type readinessProjection struct {
 
 type readinessPod struct {
 	uid                 string
+	podScoped           bool                 // its own incident subject (ownership.Identity.PodScoped)
 	containers          []readinessContainer // spec order
 	containersTruncated bool
 	probes              []readinessProbe // newest first

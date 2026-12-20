@@ -163,9 +163,20 @@ func resolveAILogSignalsTargetWithFallback(scan *clusterScan, cluster string, db
 		Resource:  entry.ResolvedPodName,
 		Type:      entry.ResolvedIssueType,
 	}
+	// The selector names the issue's own container, which is empty for
+	// pod-level findings and the resolved container for container findings.
+	fingerprint, ok := selectorFingerprint(cluster, selector, fallbackIssue)
+	if !ok {
+		withContainer := fallbackIssue
+		withContainer.Container = entry.ResolvedContainerName
+		fingerprint, ok = selectorFingerprint(cluster, selector, withContainer)
+	}
+	if !ok {
+		return warRoomAISelection{}, "", aiLogSignalsSourceCachedContext, errAILogSignalsContextExpired
+	}
 	fallbackSelection := warRoomAISelection{
 		Selector:    selector,
-		Fingerprint: warRoomAIFingerprint(fallbackIssue),
+		Fingerprint: fingerprint,
 		Identity:    entry.IssueIdentity,
 		Issue:       fallbackIssue,
 	}

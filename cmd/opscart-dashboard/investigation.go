@@ -14,11 +14,15 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -119,8 +123,13 @@ type investigationPageData struct {
 	LogsUnavailableReason string
 	WorkloadLabel         string
 	TrackingLabel         string
-	PodAge                string
-	DescribeCommand       string
+	// LegacyIdentity names the name-grouped workload record this Pod-scoped
+	// pod's legacy key reaches: it may hold the pod's findings from before
+	// ownership was verified, or belong to another workload. It is
+	// disclosed, never shown as this pod's history.
+	LegacyIdentity  string
+	PodAge          string
+	DescribeCommand string
 
 	// Status
 	Phase         string
@@ -402,51 +411,71 @@ type replicaSetOwnerKey struct {
 	name      string
 }
 
-type ownerResolution struct {
-	kind string
-	name string
-}
-
-// ownerResolver caches successful ReplicaSet lookups for one Investigation
-// request. A resolver is never stored on server or shared across requests.
+// ownerResolver resolves owners for one Investigation request with the
+// shared ownership resolution (pkg/ownership), so this page names the same
+// workload as War Room and the incident writer. Parent objects come from
+// the latest pass's snapshot index first. A ReplicaSet missing there (for
+// example a rollout newer than the pass) is read live once per request,
+// the page's existing read, and cached; Jobs are never read live. A
+// resolver is never stored on server or shared across requests.
 type ownerResolver struct {
-	clientset   kubernetes.Interface
-	replicaSets map[replicaSetOwnerKey]ownerResolution
+	clientset kubernetes.Interface
+	snapshot  *ownership.Index
+	// replicaSets caches live reads: a nil value is a confirmed NotFound.
+	replicaSets map[replicaSetOwnerKey]*appsv1.ReplicaSet
 }
 
-func newOwnerResolver(clientset kubernetes.Interface) *ownerResolver {
-	return &ownerResolver{clientset: clientset, replicaSets: make(map[replicaSetOwnerKey]ownerResolution)}
+func newOwnerResolver(clientset kubernetes.Interface, snapshot *ownership.Index) *ownerResolver {
+	return &ownerResolver{clientset: clientset, snapshot: snapshot, replicaSets: make(map[replicaSetOwnerKey]*appsv1.ReplicaSet)}
 }
 
-// resolve walks Pod → ReplicaSet → Deployment (or returns the direct owner).
+// ReplicaSet implements ownership.Parents.
+func (r *ownerResolver) ReplicaSet(namespace, name string) (*appsv1.ReplicaSet, bool) {
+	if rs, _ := r.snapshot.ReplicaSet(namespace, name); rs != nil {
+		return rs, true
+	}
+	key := replicaSetOwnerKey{namespace: namespace, name: name}
+	if rs, ok := r.replicaSets[key]; ok {
+		return rs, true
+	}
+	if r.clientset == nil {
+		return nil, false
+	}
+	rs, err := r.clientset.AppsV1().ReplicaSets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		r.replicaSets[key] = rs
+		return rs, true
+	case apierrors.IsNotFound(err):
+		r.replicaSets[key] = nil
+		return nil, true
+	}
+	return nil, false // read failed: evidence unavailable, not absent
+}
+
+// Job implements ownership.Parents from the snapshot only.
+func (r *ownerResolver) Job(namespace, name string) (*batchv1.Job, bool) {
+	return r.snapshot.Job(namespace, name)
+}
+
+// identify returns pod's workload identity.
+func (r *ownerResolver) identify(pod *corev1.Pod) ownership.Identity {
+	return ownership.Resolve(pod, r)
+}
+
+// resolve returns the verified owning workload's kind and name, or empty
+// strings for a standalone pod or unknown ownership. A partial chain names
+// its strongest verified controller (e.g. the ReplicaSet).
 func (r *ownerResolver) resolve(pod *corev1.Pod) (kind, name string) {
-	if len(pod.OwnerReferences) == 0 {
+	id := r.identify(pod)
+	if !id.Verified() || id.Kind == ownership.KindPod {
 		return "", ""
 	}
-	ref := pod.OwnerReferences[0]
-	kind, name = ref.Kind, ref.Name
-
-	// If owned by a ReplicaSet, walk up to the Deployment
-	if ref.Kind == "ReplicaSet" {
-		key := replicaSetOwnerKey{namespace: pod.Namespace, name: ref.Name}
-		if cached, ok := r.replicaSets[key]; ok {
-			return cached.kind, cached.name
-		}
-		rs, err := r.clientset.AppsV1().ReplicaSets(pod.Namespace).Get(
-			context.TODO(), ref.Name, metav1.GetOptions{})
-		if err == nil && len(rs.OwnerReferences) > 0 {
-			parent := rs.OwnerReferences[0]
-			kind, name = parent.Kind, parent.Name
-		}
-		if err == nil {
-			r.replicaSets[key] = ownerResolution{kind: kind, name: name}
-		}
-	}
-	return kind, name
+	return id.Kind, id.Name
 }
 
 func resolveOwner(clientset kubernetes.Interface, pod *corev1.Pod) (kind, name string) {
-	return newOwnerResolver(clientset).resolve(pod)
+	return newOwnerResolver(clientset, nil).resolve(pod)
 }
 
 // podEvents returns the last n events for a specific pod, newest first.
@@ -455,15 +484,26 @@ func resolveOwner(clientset kubernetes.Interface, pod *corev1.Pod) (kind, name s
 // read" are different facts.
 // listPodEvents is the page's one event read for the pod. The page lists the
 // newest few (recentPodEvents) and derives failure evidence from all of them.
-func listPodEvents(ctx context.Context, clientset kubernetes.Interface, namespace, podName string) ([]corev1.Event, error) {
-	evList, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: fmt.Sprintf("involvedObject.name=%s,involvedObject.kind=Pod", podName),
-	})
+// Events outlive their pod, so a pod recreated under the same name would
+// otherwise be shown its predecessor's events: an event naming another pod
+// UID is excluded, as investigationEvents does for AI evidence.
+func listPodEvents(ctx context.Context, clientset kubernetes.Interface, namespace, podName, podUID string) ([]corev1.Event, error) {
+	selector := fields.Set{"involvedObject.kind": "Pod", "involvedObject.name": podName}
+	if podUID != "" {
+		selector["involvedObject.uid"] = podUID
+	}
+	evList, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{FieldSelector: selector.AsSelector().String()})
 	if err != nil {
 		log.Printf("investigation: listing events for %s/%s: %v", namespace, podName, err)
 		return nil, err
 	}
-	return evList.Items, nil
+	events := evList.Items[:0:0]
+	for _, ev := range evList.Items {
+		if podUID == "" || ev.InvolvedObject.UID == "" || string(ev.InvolvedObject.UID) == podUID {
+			events = append(events, ev)
+		}
+	}
+	return events, nil
 }
 
 func recentPodEvents(all []corev1.Event, n int, now time.Time) []investigationEvent {
@@ -992,8 +1032,6 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		PodName:                    podName,
 		Namespace:                  namespace,
 		IssueType:                  issueType,
-		WorkloadLabel:              "Workload/" + store.OwnerNameFromPod(podName),
-		TrackingLabel:              "Workload scoped",
 		BackURL:                    backURL,
 		ScannedAtMs:                time.Now().UnixMilli(),
 	}
@@ -1038,6 +1076,10 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		data.ContainerName = podName[idx+1:]
 		podName = podName[:idx]
 	}
+	// Until live data says otherwise, the workload is the last pass's
+	// resolved ownership — never derived from the pod name.
+	scanOwnership, _ := scan.podIdentity(namespace, podName)
+	data.WorkloadLabel, data.TrackingLabel = investigationIdentityLabels(scanOwnership, podName)
 	// Live cluster data — fresh client, not scan cache. The local recorder is
 	// unique to this HTML request, so concurrent API traffic cannot enter it.
 	// Every live read shares one bounded context derived from the request.
@@ -1079,8 +1121,15 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 			fmt.Sprintf("kubectl get pods -n %s", namespace),
 			fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace),
 		}
-		// The pod is gone, but its retained incident history is not.
-		srv.loadTimeline(&data, ctx, store.WorkloadFingerprintForPod(namespace, podName, issueType))
+		// The pod is gone, but its retained incident history is not. The
+		// scan may still hold its last resolved ownership.
+		id, observed := scan.podIdentity(namespace, podName)
+		fp := srv.historyFingerprint(ctx, namespace, podName, issueType, id, observed)
+		data.LegacyIdentity = srv.legacyIdentity(ctx, namespace, podName, issueType, fp)
+		if !observed {
+			data.WorkloadLabel, data.TrackingLabel = retainedIdentityLabels(podName, fp)
+		}
+		srv.loadTimeline(&data, ctx, fp)
 		data.RecordedSeverity = lastRecordedSeverity(data.Timeline)
 		renderInvestigation(w, data)
 		return
@@ -1150,21 +1199,12 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.EvidencePreviewEndpoint = evidencePreviewEndpoint(ctx)
 
 	// Owner, events, related resources, hints
-	ownerResolver := newOwnerResolver(clientset)
+	ownerResolver := newOwnerResolver(clientset, scan.ownershipIndex())
+	podOwnership := ownerResolver.identify(pod)
 	data.OwnerKind, data.OwnerName = ownerResolver.resolve(pod)
-	if data.OwnerKind != "" {
-		data.WorkloadLabel = data.OwnerKind + "/" + data.OwnerName
-		if data.OwnerKind == "StatefulSet" {
-			data.TrackingLabel = "StatefulSet instance scoped"
-		} else {
-			data.TrackingLabel = data.OwnerKind + " scoped"
-		}
-	} else {
-		data.WorkloadLabel = "Pod/" + podName
-		data.TrackingLabel = "Pod scoped"
-	}
+	data.WorkloadLabel, data.TrackingLabel = investigationIdentityLabels(podOwnership, podName)
 	data.DescribeCommand = fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace)
-	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName)
+	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName, string(pod.UID))
 	data.Events = recentPodEvents(rawEvents, 10, time.Now())
 	if eventsErr != nil {
 		data.EventsUnavailable = true
@@ -1206,10 +1246,11 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	// from real OwnerReferences and is correct for display/blast radius, but
 	// diverges from stored fingerprints for StatefulSets (owner "prometheus"
 	// vs stored instance "prometheus-0"), so it must not be used here.
-	fp := store.WorkloadFingerprintForPod(namespace, podName, issueType)
+	fp := srv.historyFingerprint(ctx, namespace, podName, issueType, podOwnership, true)
 	if rec, err := srv.db.GetIncidentHistory(ctx, fp); err == nil && rec != nil {
 		data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 	}
+	data.LegacyIdentity = srv.legacyIdentity(ctx, namespace, podName, issueType, fp)
 	srv.loadTimeline(&data, ctx, fp)
 	data.RecordedSeverity = lastRecordedSeverity(data.Timeline)
 	// ── END NEW

@@ -11,28 +11,35 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
 
+// Fixtures carry what the API server always sets on a controller
+// reference: Controller: true and the referenced object's UID. Ownership
+// resolution accepts nothing less (pkg/ownership).
 func investigationReplicaSet(namespace, name, deployment string) *appsv1.ReplicaSet {
+	controller := true
 	return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
 		Namespace: namespace,
 		Name:      name,
+		UID:       types.UID(namespace + "/" + name),
 		OwnerReferences: []metav1.OwnerReference{{
-			Kind: "Deployment", Name: deployment,
+			Kind: "Deployment", Name: deployment, UID: types.UID(namespace + "/" + deployment), Controller: &controller,
 		}},
 	}}
 }
 
 func investigationOwnedPod(namespace, name, ownerKind, ownerName string) *corev1.Pod {
+	controller := true
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace,
 			Name:      name,
 			OwnerReferences: []metav1.OwnerReference{{
-				Kind: ownerKind, Name: ownerName,
+				Kind: ownerKind, Name: ownerName, UID: types.UID(namespace + "/" + ownerName), Controller: &controller,
 			}},
 		},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
@@ -151,7 +158,7 @@ func TestOwnerCacheIsolatesIdenticalReplicaSetNamesByNamespace(t *testing.T) {
 		investigationReplicaSet("one", "api-abc123", "api-one"),
 		investigationReplicaSet("two", "api-abc123", "api-two"),
 	)
-	resolver := newOwnerResolver(client)
+	resolver := newOwnerResolver(client, nil)
 	kindOne, nameOne := resolver.resolve(investigationOwnedPod("one", "api-1", "ReplicaSet", "api-abc123"))
 	kindTwo, nameTwo := resolver.resolve(investigationOwnedPod("two", "api-1", "ReplicaSet", "api-abc123"))
 	if kindOne != "Deployment" || nameOne != "api-one" || kindTwo != "Deployment" || nameTwo != "api-two" {
@@ -164,7 +171,7 @@ func TestOwnerCacheIsolatesIdenticalReplicaSetNamesByNamespace(t *testing.T) {
 
 func TestOwnerCacheDirectOwnersDoNotFetchReplicaSets(t *testing.T) {
 	client := fake.NewSimpleClientset()
-	resolver := newOwnerResolver(client)
+	resolver := newOwnerResolver(client, nil)
 	for _, tc := range []struct{ kind, name string }{{"StatefulSet", "database"}, {"DaemonSet", "agent"}} {
 		kind, name := resolver.resolve(investigationOwnedPod("app", tc.name+"-0", tc.kind, tc.name))
 		if kind != tc.kind || name != tc.name {
@@ -194,7 +201,7 @@ func TestOwnerCacheDoesNotCacheFailedReplicaSetLookups(t *testing.T) {
 	client.PrependReactor("get", "replicasets", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errors.New("temporary lookup failure")
 	})
-	resolver := newOwnerResolver(client)
+	resolver := newOwnerResolver(client, nil)
 	pod := investigationOwnedPod("app", "api-1", "ReplicaSet", "api-abc123")
 	for i := 0; i < 2; i++ {
 		kind, name := resolver.resolve(pod)

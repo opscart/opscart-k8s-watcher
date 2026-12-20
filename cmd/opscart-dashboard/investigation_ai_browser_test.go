@@ -16,6 +16,9 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -194,13 +197,14 @@ func investigationAIBrowserFixture(t *testing.T, provider string) []*invAIServer
 	return configs
 }
 
-// invPublishAIEvidence adds what a scan publishes for AI evidence: the owning
-// workloads and the pod and event index. change "replaced" publishes the
-// checkout pod under a new UID; "event" adds an event reason to it.
+// invPublishAIEvidence adds what a scan publishes for AI evidence: the pods'
+// ownership, resolved from the fixture's ReplicaSets as a pass resolves it,
+// and the pod and event index. change "replaced" publishes the checkout pod
+// under a new UID; "event" adds an event reason to it.
 func invPublishAIEvidence(scan *clusterScan, change string) {
 	var pods []*corev1.Pod
 	var events []*corev1.Event
-	workloads := map[string]models.WorkloadRef{}
+	var replicaSets []*appsv1.ReplicaSet
 	for _, obj := range invClusterObjects() {
 		switch o := obj.(type) {
 		case *corev1.Pod:
@@ -208,14 +212,22 @@ func invPublishAIEvidence(scan *clusterScan, change string) {
 				o.UID = types.UID(invCheckout + "-replacement-uid")
 			}
 			pods = append(pods, o)
-			name := o.Name[:strings.LastIndex(o.Name[:strings.LastIndex(o.Name, "-")], "-")]
-			workloads[o.Namespace+"/"+o.Name] = models.WorkloadRef{Kind: "Deployment", Name: name, Namespace: o.Namespace}
+		case *appsv1.ReplicaSet:
+			replicaSets = append(replicaSets, o)
 		case *corev1.Event:
 			events = append(events, o)
 		}
 	}
 	if change == "event" {
 		events = append(events, invEvent(invCheckout, "app", "Warning", "Unhealthy", "Liveness probe failed: HTTP probe failed with statuscode: 500", 2, 10*time.Second))
+	}
+	scan.owners = ownership.NewIndex(replicaSets, []*batchv1.Job{})
+	scan.podIdentities = scan.owners.ResolvePods(pods)
+	workloads := map[string]models.WorkloadRef{}
+	for key, id := range scan.podIdentities {
+		if id.Evidence == ownership.Controlled {
+			workloads[key] = models.WorkloadRef{Kind: id.Kind, Name: id.Name, Namespace: id.Namespace}
+		}
 	}
 	scan.PodWorkloads = workloads
 	scan.aiPodEvidence = buildWarRoomAIPodEvidenceIndex(pods, events, true, true, time.Now())

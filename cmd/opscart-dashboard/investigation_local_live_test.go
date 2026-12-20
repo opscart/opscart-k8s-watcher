@@ -24,6 +24,7 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
 	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 )
 
 // TestLiveLocalInvestigation runs the production local log pipeline against
@@ -83,9 +84,11 @@ func TestLiveLocalInvestigation(t *testing.T) {
 	t.Logf("target: context=%s (local minikube verified) namespace=%s workload=%s/%s pods=%d examined=%d",
 		settings.context, settings.namespace, subject.WorkloadKind, subject.WorkloadName, len(pods), min(len(pods), liveMaxPods))
 
+	identities := newOwnerResolver(client, nil)
 	var rules []string
 	for i, pod := range pods[:min(len(pods), liveMaxPods)] {
 		t.Logf("pod %d: %s phase=%s", i+1, pod.Name, pod.Status.Phase)
+		checkLiveIdentity(t, identities.identify(pod), subject)
 		reportEvents(t, ctx, client, pod)
 		reads, collection := liveReads(t, ctx, srv, client, pod)
 		d, err := diagnoseLocalLogs(subject, pod, reads, time.Now().UTC())
@@ -109,6 +112,22 @@ func TestLiveLocalInvestigation(t *testing.T) {
 		t.Fatalf("non-read-only requests were refused: %s", strings.Join(v, ", "))
 	}
 	checkExpectation(t, settings.expect, rules)
+}
+
+// checkLiveIdentity requires the dashboard's own ownership resolution to
+// name the pod as the workload it was resolved from: a standalone Pod by
+// its exact name, a Deployment pod by its Deployment.
+func checkLiveIdentity(t *testing.T, id ownership.Identity, subject investigation.Target) {
+	t.Helper()
+	workload, tracking := investigationIdentityLabels(id, subject.WorkloadName)
+	t.Logf("  identity: %s/%s evidence=%s gap=%q workload=%s tracking=%q", id.Kind, id.Name, id.Evidence, id.Gap, workload, tracking)
+	if id.Kind != subject.WorkloadKind || id.Evidence == ownership.Unknown || id.Evidence == ownership.Partial ||
+		(subject.WorkloadKind == ownership.KindPod) != id.Standalone() {
+		t.Fatalf("resolved identity %s/%s (%s) does not match %s/%s", id.Kind, id.Name, id.Evidence, subject.WorkloadKind, subject.WorkloadName)
+	}
+	if subject.WorkloadKind != ownership.KindPod && (id.Name != subject.WorkloadName || id.UID != subject.WorkloadUID) {
+		t.Fatalf("resolved %s/%s uid=%s, want %s uid=%s", id.Kind, id.Name, id.UID, subject.WorkloadName, subject.WorkloadUID)
+	}
 }
 
 func parseLiveSettings(getenv func(string) string) (liveSettings, error) {

@@ -140,6 +140,14 @@ func newWarRoomAICache(capacity int, ttl time.Duration, now func() time.Time) *w
 	}
 }
 
+// sameIncarnation reports whether entry was generated for the pod the
+// current capture names. Selectors are keyed by pod name, so a pod recreated
+// under the same name shares one, and its stable evidence can be identical;
+// the pod UID is what tells the incarnations apart.
+func (entry warRoomAICacheEntry) sameIncarnation(scan *clusterScan, capture warRoomAICapture) bool {
+	return entry.resolvedPodUID == previewPodUID(scan, capture)
+}
+
 func (cache *warRoomAICache) get(cluster, selector, evidenceHash, runtimeKey string) (warRoomAICacheEntry, bool, bool) {
 	entry, ok := cache.latest(cluster, selector)
 	if !ok {

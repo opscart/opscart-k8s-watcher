@@ -423,7 +423,8 @@ func TestInvestigationAIRendersProviderTextEscaped(t *testing.T) {
 	response.LikelyCauses[0].Title = `<img src=x onerror=alert(1)>`
 	srv.aiRuntime.cache.put(warRoomAICacheEntry{
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
-		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
+		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
+		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: "openai", Model: "synthetic-model",
 		EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(), Response: *response,
 		Evidence: capture.Request.Evidence,
@@ -681,7 +682,8 @@ func TestInvestigationAIRendersCompleteGenerationEvidence(t *testing.T) {
 	response := testWarRoomAIResponse()
 	srv.aiRuntime.cache.put(warRoomAICacheEntry{
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
-		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
+		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
+		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: "openai", Model: "synthetic-model",
 		EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(),
 		Response: *response, Evidence: capture.Request.Evidence,
@@ -767,7 +769,8 @@ func TestInvestigationAICacheVersionBumpInvalidatesOldResults(t *testing.T) {
 	}
 	srv.aiRuntime.cache.put(warRoomAICacheEntry{
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
-		RuntimeKey: oldRuntimeKey, IssueIdentity: selection.Identity,
+		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
+		RuntimeKey:     oldRuntimeKey, IssueIdentity: selection.Identity,
 		Provider: "openai", Model: "synthetic-model",
 		EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(),
 		Response: *testWarRoomAIResponse(), Evidence: capture.Request.Evidence,

@@ -200,15 +200,18 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 		digest := sha256.Sum256(encoded)
 		capture.Hash = hex.EncodeToString(digest[:])
 	}
-	if entry, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && srv.permitsCachedAI(entry) && !regenerate && (current || !srv.incidentEvidenceEnabled) {
-		status := "stale"
-		message := "New evidence is available; regenerate to analyze it."
-		if current {
-			status = "cached"
-			message = "The current analysis is already available."
+	if entry, found, current := srv.aiRuntime.cache.get(cluster, selector, capture.Hash, srv.aiRuntime.key()); found && srv.permitsCachedAI(entry) && !regenerate {
+		// A result for a replaced pod of the same name is never current.
+		if current = current && entry.sameIncarnation(scan, capture); current || !srv.incidentEvidenceEnabled {
+			status := "stale"
+			message := "New evidence is available; regenerate to analyze it."
+			if current {
+				status = "cached"
+				message = "The current analysis is already available."
+			}
+			writeWarRoomAIJSON(w, http.StatusOK, warRoomAIAPIResponse{Status: status, Message: message})
+			return
 		}
-		writeWarRoomAIJSON(w, http.StatusOK, warRoomAIAPIResponse{Status: status, Message: message})
-		return
 	}
 	if snapshot != nil {
 		current, err := aianalysis.PreviewRequest(srv.aiProvider, capture.Request)

@@ -412,6 +412,10 @@ func TestBuildWorkloadHealthGrid(t *testing.T) {
 				},
 			},
 		}
+		scan.podIdentities = controlledIdentities(map[string]models.WorkloadRef{
+			"payments/payments-api-abc123": {Name: "payments-api", Kind: "Deployment", Namespace: "payments"},
+			"checkout/checkout-api-xyz789": {Name: "checkout-api", Kind: "Deployment", Namespace: "checkout"},
+		})
 
 		got := buildWorkloadHealthGrid(scan)
 		byName := map[string]string{}
@@ -438,6 +442,8 @@ func TestBuildWorkloadHealthGrid(t *testing.T) {
 		}
 	})
 
+	// Without ownership evidence the pod is its own cell: no workload name is
+	// derived from the pod name (this used to report "orphan-svc").
 	t.Run("issue with no matching AllWorkloads entry still surfaces", func(t *testing.T) {
 		scan := &clusterScan{
 			wasteAudit: &analyzer.WasteAudit{
@@ -447,8 +453,8 @@ func TestBuildWorkloadHealthGrid(t *testing.T) {
 			},
 		}
 		got := buildWorkloadHealthGrid(scan)
-		if len(got) != 1 || got[0].Name != "orphan-svc" || got[0].Severity != "critical" {
-			t.Fatalf("expected single orphan-svc/critical cell, got %+v", got)
+		if len(got) != 1 || got[0].Name != "orphan-svc-abc123" || got[0].Severity != "critical" {
+			t.Fatalf("expected single orphan-svc-abc123/critical cell, got %+v", got)
 		}
 	})
 
@@ -473,6 +479,7 @@ func TestBuildWorkloadHealthGrid(t *testing.T) {
 				},
 			},
 		}
+		scan.podIdentities = controlledIdentities(scan.PodWorkloads)
 		got := buildWorkloadHealthGrid(scan)
 		if len(got) != 1 {
 			t.Fatalf("expected exactly one cell (the StatefulSet, not a separate replica cell), got %d: %+v", len(got), got)

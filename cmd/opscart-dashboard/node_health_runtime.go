@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/scanner"
 )
 
@@ -24,11 +25,11 @@ import (
 // buildNodeHealth runs the same detection+correlation algorithm
 // FindNodeHealthConditions uses (scanner.AnalyzeNodeHealth), sourced from
 // one ClusterSnapshot generation's Nodes/Pods/Jobs instead of direct
-// Kubernetes calls. Jobs supply Job -> CronJob owner resolution purely from
-// each Job's own OwnerReferences — no separate CronJob read is needed.
-func buildNodeHealth(resources clusterstate.ClusterResources) []models.NodeConditionFinding {
+// Kubernetes calls. owners (the pass's ownership index, built from the same
+// snapshot's ReplicaSets and Jobs) resolves correlated workloads through
+// verified controller chains — no separate CronJob or Deployment read.
+func buildNodeHealth(resources clusterstate.ClusterResources, owners *ownership.Index) []models.NodeConditionFinding {
 	nodes := snapshotResourceCopy(resources.Nodes)
 	pods := snapshotResourceCopy(resources.Pods)
-	jobs := snapshotResourceCopy(resources.Jobs)
-	return scanner.AnalyzeNodeHealth(nodes, pods, jobs)
+	return scanner.AnalyzeNodeHealth(nodes, pods, owners)
 }
