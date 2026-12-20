@@ -179,18 +179,22 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 }
 
 func investigationGap(summary string, err error) aianalysis.EvidenceItem {
-	reason := "read_failed"
+	return aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: summary, Details: "source_unavailable=" + unavailableReason(err)}
+}
+
+// unavailableReason names why a Kubernetes read failed.
+func unavailableReason(err error) string {
 	switch {
 	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
-		reason = "access_denied"
+		return "access_denied"
 	case apierrors.IsNotFound(err):
-		reason = "not_found"
+		return "not_found"
 	case errors.Is(err, context.DeadlineExceeded), apierrors.IsTimeout(err):
-		reason = "timed_out"
+		return "timed_out"
 	case errors.Is(err, context.Canceled):
-		reason = "canceled"
+		return "canceled"
 	}
-	return aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: summary, Details: "source_unavailable=" + reason}
+	return "read_failed"
 }
 
 // blockingInitContainer returns the first init container that has not completed

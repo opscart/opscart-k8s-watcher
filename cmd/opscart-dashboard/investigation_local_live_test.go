@@ -131,9 +131,25 @@ func checkLiveIdentity(t *testing.T, id ownership.Identity, subject investigatio
 }
 
 func parseLiveSettings(getenv func(string) string) (liveSettings, error) {
+	s, err := parseLiveTarget(getenv)
+	if err != nil {
+		return s, err
+	}
+	s.expect = getenv("OPSCART_TEST_EXPECT_RULE")
+	switch {
+	case getenv("OPSCART_TEST_ALLOW_LOGS") != "true":
+		return s, errors.New("set OPSCART_TEST_ALLOW_LOGS=true to permit bounded container log reads")
+	case s.expect != "" && !slices.Contains([]string{"token", "route", "volume", "none"}, s.expect):
+		return s, errors.New("OPSCART_TEST_EXPECT_RULE must be token, route, volume or none")
+	}
+	return s, nil
+}
+
+// parseLiveTarget reads the explicit context, namespace and workload that
+// every live harness requires, and refuses a provider key.
+func parseLiveTarget(getenv func(string) string) (liveSettings, error) {
 	s := liveSettings{context: getenv("OPSCART_TEST_CONTEXT"), namespace: getenv("OPSCART_TEST_NAMESPACE"),
-		kind: getenv("OPSCART_TEST_WORKLOAD_KIND"), workload: getenv("OPSCART_TEST_WORKLOAD"),
-		expect: getenv("OPSCART_TEST_EXPECT_RULE")}
+		kind: getenv("OPSCART_TEST_WORKLOAD_KIND"), workload: getenv("OPSCART_TEST_WORKLOAD")}
 	if kind, name, ok := strings.Cut(s.workload, "/"); ok {
 		if s.kind != "" && !strings.EqualFold(s.kind, kind) {
 			return s, fmt.Errorf("OPSCART_TEST_WORKLOAD names kind %q but OPSCART_TEST_WORKLOAD_KIND is %q", kind, s.kind)
@@ -153,12 +169,8 @@ func parseLiveSettings(getenv func(string) string) (liveSettings, error) {
 		return s, errors.New("set OPSCART_TEST_CONTEXT: the current context is never used")
 	case s.namespace == "" || s.workload == "":
 		return s, errors.New("set OPSCART_TEST_NAMESPACE and OPSCART_TEST_WORKLOAD")
-	case getenv("OPSCART_TEST_ALLOW_LOGS") != "true":
-		return s, errors.New("set OPSCART_TEST_ALLOW_LOGS=true to permit bounded container log reads")
 	case getenv("OPSCART_AI_API_KEY") != "":
 		return s, errors.New("unset OPSCART_AI_API_KEY: this harness uses no AI provider")
-	case s.expect != "" && !slices.Contains([]string{"token", "route", "volume", "none"}, s.expect):
-		return s, errors.New("OPSCART_TEST_EXPECT_RULE must be token, route, volume or none")
 	}
 	return s, nil
 }
@@ -571,10 +583,13 @@ func checkExpectation(t *testing.T, expect string, rules []string) {
 }
 
 // readOnlyGuard refuses any request that is not a GET, and any request for
-// Secrets or ConfigMaps, before it leaves the process.
+// Secrets or ConfigMaps, before it leaves the process. With noLogs it also
+// refuses container log reads; logs counts the log requests it saw.
 type readOnlyGuard struct {
 	mu       sync.Mutex
+	noLogs   bool
 	requests int
+	logs     int
 	refused  []string
 }
 
@@ -583,7 +598,12 @@ func (g *readOnlyGuard) wrap(rt http.RoundTripper) http.RoundTripper {
 		g.mu.Lock()
 		g.requests++
 		path := strings.ToLower(req.URL.Path)
-		bad := req.Method != http.MethodGet || strings.Contains(path, "/secrets") || strings.Contains(path, "/configmaps")
+		log := strings.HasSuffix(path, "/log")
+		if log {
+			g.logs++
+		}
+		bad := req.Method != http.MethodGet || strings.Contains(path, "/secrets") || strings.Contains(path, "/configmaps") ||
+			(g.noLogs && log)
 		if bad {
 			g.refused = append(g.refused, req.Method+" "+logsignal.Route(req.URL.Path))
 		}
@@ -599,6 +619,12 @@ func (g *readOnlyGuard) count() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.requests
+}
+
+func (g *readOnlyGuard) logRequests() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.logs
 }
 
 func (g *readOnlyGuard) violations() []string {

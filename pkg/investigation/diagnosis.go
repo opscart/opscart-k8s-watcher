@@ -57,6 +57,7 @@ type Recommendation struct {
 	Findings []string // finding IDs in the same Result
 	Support  []string // observation IDs in the same Result
 	Limits   []Gap
+	Command  Command // optional; zero when none is proposed
 }
 
 // Outcome is the diagnostic certainty of a result. It is independent of

@@ -220,7 +220,8 @@ const (
 	// CodeClaimFound, CodeClaimNotFound and CodeClaimLookupFailed are the
 	// outcomes of reading the claim in Detail.Resource that the pod in Target
 	// references. A failed lookup carries its cause in Detail.Reason and
-	// leaves existence unknown; only not found establishes absence.
+	// leaves existence unknown; only not found establishes absence. A found
+	// claim's Detail.Reason is its phase when the lookup reported one.
 	CodeClaimFound        Code = "volume_claim_found"
 	CodeClaimNotFound     Code = "volume_claim_not_found"
 	CodeClaimLookupFailed Code = "volume_claim_lookup_failed"
@@ -273,6 +274,11 @@ type Detail struct {
 	Method        string // HTTP method
 	Outbound      bool   // the application reported the request as outbound
 	Expiry        Expiry // what the application said about credential expiry
+	Image         string // container image reference the evidence names
+	Signal        int    // signal Kubernetes reported for a termination
+	Count         int    // occurrences or nodes the evidence reports; zero is unknown
+	Probe         ProbeDetail
+	Resources     ResourceDetail
 }
 
 // Ref names a Kubernetes object in the target's namespace.

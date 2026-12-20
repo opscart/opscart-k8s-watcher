@@ -163,6 +163,8 @@ func (r Result) validRecommendation(a Recommendation, evidence map[string]Observ
 		return invalid("recommendation fields")
 	case !validGaps(a.Limits, evidence):
 		return invalid("recommendation limit")
+	case !a.Command.valid(a.Target):
+		return invalid("recommendation command")
 	}
 	if err := r.within(a.Target); err != nil {
 		return err
@@ -339,8 +341,10 @@ func validGaps(gaps []Gap, evidence map[string]Observation) bool {
 }
 
 func (d Detail) valid() bool {
+	p, q := d.Probe, d.Resources
 	for _, v := range []string{d.Reason, d.Exception, d.File, d.Key, d.Host, d.Path,
-		d.Resource.Kind, d.Resource.Name, d.Operation, d.Dependency, d.Method} {
+		d.Resource.Kind, d.Resource.Name, d.Operation, d.Dependency, d.Method, d.Image,
+		p.Kind, p.Handler, p.Port, q.CPURequest, q.CPULimit, q.MemoryRequest, q.MemoryLimit} {
 		if !validToken(v) {
 			return false
 		}
@@ -351,6 +355,9 @@ func (d Detail) valid() bool {
 	case d.Path != "" && (d.Path[0] != '/' || strings.ContainsAny(d.Path, "?#")):
 		return false // a query string may carry credentials
 	case d.Line < 0 || (d.Line > 0 && d.File == ""):
+		return false
+	case d.Signal < 0 || d.Count < 0 || p.InitialDelay < 0 || p.Period < 0 || p.Timeout < 0 ||
+		p.Threshold < 0:
 		return false
 	case !d.ExitCodeKnown && d.ExitCode != 0:
 		return false
