@@ -120,8 +120,13 @@ func (d *diagnosis) unschedulable(p *podView, volumed bool) {
 		var parts []string
 		for _, b := range blockers {
 			parts = append(parts, blockerPhrase(b, d.c.Target.Namespace))
-			if b.Detail.Reason == BlockerOther {
+			switch b.Detail.Reason {
+			case BlockerOther:
 				limits = append(limits, gap(GapUnsupported, b))
+			case BlockerClaimNotFound:
+				// As for DiagnoseVolume: the intended claim and its owner
+				// are not in the evidence.
+				limits = append(limits, gap(GapConfigUnknown, b))
 			}
 		}
 		summary += "; the latest FailedScheduling event" + atPhrase(event.EvidenceAt) + " reports " + strings.Join(parts, ", ") + "."

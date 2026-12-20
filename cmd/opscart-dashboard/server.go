@@ -135,6 +135,8 @@ type server struct {
 	// should target. An alias missing here has no known context (Nodes page
 	// kubectl command, nodes_kubectl.go).
 	kubectlContexts map[string]string
+	// localAnalyses bounds explicit local log analyses per cluster.
+	localAnalyses analysisSlots
 }
 
 func newServer(clusterList []string, db store.Store, retentionDays int, dbPersistent bool) *server {
@@ -353,6 +355,7 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/node-optimization/evidence", srv.handleNodeOptimizationEvidencePage)
 	mux.HandleFunc("/investigate", srv.handleInvestigationPage)
 	mux.HandleFunc("/api/investigation/logs", srv.handleInvestigationLogs)
+	mux.HandleFunc(localAnalysisPath, srv.handleLocalLogAnalysis)
 	mux.HandleFunc("/incidents", srv.handleIncidentsPage)
 	mux.HandleFunc("/incidents/export.csv", srv.handleIncidentsExport)
 	mux.HandleFunc("/security", srv.handleSecurityPage)

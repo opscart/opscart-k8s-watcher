@@ -331,16 +331,6 @@ func liveRuns(status corev1.ContainerStatus) (runs []liveRun, note string) {
 	return runs, note
 }
 
-// runIdentity is what must not change between the status a read was planned
-// from and the status after it, for the read to be attributed to its run.
-func runIdentity(status corev1.ContainerStatus) string {
-	last := ""
-	if t := status.LastTerminationState.Terminated; t != nil {
-		last = t.ContainerID
-	}
-	return fmt.Sprintf("%d|%s|%s", status.RestartCount, status.ContainerID, last)
-}
-
 type liveCollection struct {
 	reads, unavailable, unattributed, omitted int
 	notes                                     []string

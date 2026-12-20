@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,13 +47,7 @@ const maxKubernetesObservations = 64
 // diagnoseKubernetesPod builds the Case for subject from ev and diagnoses it
 // with every Kubernetes family.
 func diagnoseKubernetesPod(subject investigation.Target, ev kubernetesEvidence, now time.Time) (kubernetesDiagnosis, error) {
-	b := caseBuilder{subject: subject, ev: ev, now: now,
-		c: investigation.Case{ID: "local-kubernetes", Target: subject, CapturedAt: ev.collectedAt, AssessedAt: now}}
-	b.status()
-	b.spec()
-	b.claims()
-	b.nodeConditions()
-	b.events()
+	b := newCaseBuilder("local-kubernetes", subject, ev, now, maxKubernetesObservations)
 	d := kubernetesDiagnosis{Case: b.c, Omitted: b.omitted}
 	r, matched, err := investigation.DiagnoseKubernetes(b.c)
 	if err != nil {
@@ -62,6 +57,18 @@ func diagnoseKubernetesPod(subject investigation.Target, ev kubernetesEvidence, 
 	return d, nil
 }
 
+// newCaseBuilder derives the Kubernetes observations of ev, at most limit.
+func newCaseBuilder(id string, subject investigation.Target, ev kubernetesEvidence, now time.Time, limit int) *caseBuilder {
+	b := &caseBuilder{subject: subject, ev: ev, now: now, limit: limit,
+		c: investigation.Case{ID: id, Target: subject, CapturedAt: ev.collectedAt, AssessedAt: now}}
+	b.status()
+	b.spec()
+	b.claims()
+	b.nodeConditions()
+	b.events()
+	return b
+}
+
 type caseBuilder struct {
 	subject investigation.Target
 	ev      kubernetesEvidence
@@ -69,11 +76,12 @@ type caseBuilder struct {
 	c       investigation.Case
 	counts  map[string]int
 	omitted int
+	limit   int // observation bound; zero is maxKubernetesObservations
 }
 
 // add numbers an observation by its source, collected now.
 func (b *caseBuilder) add(prefix, source string, o investigation.Observation) {
-	if len(b.c.Evidence) == maxKubernetesObservations {
+	if limit := cmp.Or(b.limit, maxKubernetesObservations); len(b.c.Evidence) >= limit {
 		b.omitted++
 		return
 	}

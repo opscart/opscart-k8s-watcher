@@ -27,6 +27,9 @@ type localLogRead struct {
 	data        []byte
 	truncated   bool // the read stopped at its byte limit
 	collectedAt time.Time
+	// outcome is what the read yielded for the unified local investigation
+	// (diagnoseCombined); diagnoseLocalLogs reads data only.
+	outcome investigation.ReadOutcome
 }
 
 // localLogDiagnosis is the Case built from the reads, what each read yielded,

@@ -145,6 +145,9 @@ type investigationPageData struct {
 	// FailureEvidence is the most specific failure the read pod and its events
 	// support for the focus container; nil for classifications without one.
 	FailureEvidence *failureEvidence
+	// LocalDiagnosis is the Kubernetes-only local investigation of the same
+	// pod and events; nil when no live pod was read. It reads no log.
+	LocalDiagnosis *localDiagnosisView
 
 	// Namespace-scoped findings (unprotected_namespace, idle_namespace) — no pod involved
 	NamespaceScoped              bool
@@ -1211,6 +1214,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		data.PartialUnavailable = append(data.PartialUnavailable, "Kubernetes events ("+liveFailureLabel(eventsErr)+")")
 	}
 	data.FailureEvidence = buildFailureEvidence(issueType, pod, data.ContainerName, rawEvents, eventsErr == nil, time.Now())
+	data.LocalDiagnosis = srv.pageLocalDiagnosis(ctx, pod, podOwnership, rawEvents, eventsErr, time.Now().UTC())
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
 	data.Hints = investigationHints(issueType, probeTarget, data.Restarts, pod, namespace)
 

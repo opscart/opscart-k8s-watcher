@@ -66,10 +66,12 @@ const (
 	tierHistorical             // an earlier execution, or no longer current
 )
 
+// lead orders a finding first within its tier.
 type draftFinding struct {
 	Finding
 	family Family
 	tier   tier
+	lead   bool
 }
 
 // draftAction cites findings by their index in diagnosis.findings until IDs
@@ -90,8 +92,22 @@ type diagnosis struct {
 }
 
 func diagnoseFamilies(c Case, selected ...Family) (Result, bool, error) {
-	if err := c.validate(); err != nil {
+	d, err := runFamilies(c, selected...)
+	if err != nil || d.empty() {
 		return Result{}, false, err
+	}
+	r, _, err := d.assemble()
+	if err != nil {
+		return Result{}, false, err
+	}
+	return r, true, nil
+}
+
+// runFamilies validates c and applies the selected families, in family
+// order, to a new diagnosis.
+func runFamilies(c Case, selected ...Family) (*diagnosis, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
 	}
 	d := &diagnosis{c: c, view: newKubeView(c)}
 	rules := map[Family]func(*diagnosis) error{
@@ -103,18 +119,16 @@ func diagnoseFamilies(c Case, selected ...Family) (Result, bool, error) {
 		if slices.Contains(selected, f) {
 			d.family = f
 			if err := rules[f](d); err != nil {
-				return Result{}, false, err
+				return nil, err
 			}
 		}
 	}
-	if len(d.findings) == 0 && len(d.actions) == 0 {
-		return Result{}, false, nil
-	}
-	if len(d.view.replaced) > 0 {
-		d.gap(gap(GapReplacedPod, d.view.replaced...))
-	}
-	return d.assemble()
+	d.family = ""
+	return d, nil
 }
+
+// empty reports a diagnosis with nothing to conclude.
+func (d *diagnosis) empty() bool { return len(d.findings) == 0 && len(d.actions) == 0 }
 
 // find records a finding of the running family and returns its index.
 func (d *diagnosis) find(t tier, f Finding) int {
@@ -139,13 +153,30 @@ func (d *diagnosis) gap(g Gap) {
 // assemble orders findings by tier, assigns IDs F1, F2, ... in that order,
 // keeps the most important within the Result bounds, and orders
 // recommendations next check, remediation, verification by the first finding
-// each cites. Identical recommendations merge.
-func (d *diagnosis) assemble() (Result, bool, error) {
+// each cites. Identical recommendations merge. Evidence about a replaced pod
+// is recorded as a gap. It returns the ID assigned to each kept draft
+// finding, by its index in d.findings.
+func (d *diagnosis) assemble() (Result, map[int]string, error) {
+	if len(d.view.replaced) > 0 {
+		d.gap(gap(GapReplacedPod, d.view.replaced...))
+	}
 	order := make([]int, len(d.findings))
 	for i := range order {
 		order[i] = i
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return int(d.findings[a].tier - d.findings[b].tier) })
+	slices.SortStableFunc(order, func(a, b int) int {
+		x, y := d.findings[a], d.findings[b]
+		if x.tier != y.tier {
+			return int(x.tier - y.tier)
+		}
+		switch {
+		case x.lead && !y.lead:
+			return -1
+		case y.lead && !x.lead:
+			return 1
+		}
+		return 0
+	})
 	if len(order) > maxFindings {
 		order = order[:maxFindings]
 		d.gap(Gap{Code: GapBounded})
@@ -194,7 +225,8 @@ func (d *diagnosis) assemble() (Result, bool, error) {
 	for _, a := range actions[:min(len(actions), maxActions)] {
 		recs = append(recs, a.Recommendation)
 	}
-	return d.c.conclude(outcomeOf(findings, recs, d.gaps), findings, recs, d.gaps)
+	r, _, err := d.c.conclude(outcomeOf(findings, recs, d.gaps), findings, recs, d.gaps)
+	return r, id, err
 }
 
 func sameAction(a, b Recommendation) bool {
