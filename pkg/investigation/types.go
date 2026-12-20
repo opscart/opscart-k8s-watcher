@@ -1,6 +1,8 @@
 // Package investigation assesses collected evidence for one incident target and
-// proposes at most one next check. It is pure: it reads no cluster, log or
-// provider and executes nothing.
+// proposes at most one next check. It also defines Result, the
+// provider-independent record of one investigation's evidence, findings,
+// recommendations and gaps. It is pure: it reads no cluster, log or provider
+// and executes nothing.
 //
 // The planner adds only fixed codes, times, counts and durations. It echoes
 // identifiers that trusted adapters assign: the Scope, the Pod snapshot and
@@ -43,16 +45,34 @@ type Run struct {
 	RestartsKnown bool
 }
 
+// Recency says which run of a container a statement describes. Kubernetes
+// reports the current run and at most the last terminated one.
+type Recency string
+
+const (
+	RecencyUnknown  Recency = ""
+	RecencyCurrent  Recency = "current_run"
+	RecencyPrevious Recency = "previous_run"
+)
+
 // Target binds an observation or check to one incident subject. Empty or zero
 // fields are unknown. Every field is copied from adapter-assigned input.
+// Workload is the incident fingerprint; WorkloadKind, WorkloadName,
+// WorkloadUID and PodName are Kubernetes metadata. The readiness planner sets
+// none of these four or Recency.
 type Target struct {
-	Cluster   string
-	Namespace string
-	Workload  string // workload fingerprint
-	Episode   Episode
-	PodUID    string
-	Container string
-	Run       Run
+	Cluster      string
+	Namespace    string
+	Workload     string // workload fingerprint
+	WorkloadKind string
+	WorkloadName string
+	WorkloadUID  string
+	Episode      Episode
+	PodUID       string
+	PodName      string
+	Container    string
+	Run          Run
+	Recency      Recency
 }
 
 // Scope is the incident the assessment is for.
@@ -160,7 +180,9 @@ const (
 	SourceKubeletEvent Source = "kubelet_event"
 	SourceContainerLog Source = "container_log"
 	SourceRunbook      Source = "runbook"
-	SourceDerived      Source = "derived" // computed from cited observations
+	SourceDerived      Source = "derived"        // computed from cited observations
+	SourceClusterEvent Source = "cluster_event"  // event from a component other than the kubelet
+	SourceResource     Source = "resource_state" // another Kubernetes object in the snapshot
 )
 
 // Strength is how much an observation establishes, independent of its source.
@@ -188,8 +210,12 @@ const (
 	CodeFailuresProximate Code = "failures_within_window"
 )
 
-// Observation is one supported statement about the target.
+// Observation is one supported statement about the target. An unavailable
+// fact is never an observation: it is a Gap. ID is the observation's reference
+// inside a Result and is empty in planner assessments. Support cites the
+// collected evidence items it was derived from.
 type Observation struct {
+	ID          string
 	Code        Code
 	Source      Source
 	Strength    Strength
@@ -199,6 +225,31 @@ type Observation struct {
 	Support     []string      // evidence IDs
 	Status      int           // HTTP status, when the code carries one
 	Interval    time.Duration // proximity only
+	Detail      Detail
+}
+
+// Detail holds the structured values an observation states. Empty or zero
+// fields are unknown. Each string is one bounded token without whitespace or
+// control characters, which keeps log lines and object dumps out; it does not
+// prove that a value carries no sensitive data, and a Detail is not reviewed
+// for disclosure to an AI provider.
+type Detail struct {
+	Reason        string // Kubernetes reason or a reported error code
+	ExitCode      int
+	ExitCodeKnown bool
+	Exception     string // exception or error type the application reported
+	File          string // source file the application reported
+	Line          int    // source line in File
+	Key           string // configuration key the evidence names
+	Host          string // network host the evidence names, without user or path
+	Path          string // HTTP path of a probe or request, without query
+	Resource      Ref    // Kubernetes object the evidence refers to
+}
+
+// Ref names a Kubernetes object in the target's namespace.
+type Ref struct {
+	Kind string
+	Name string
 }
 
 // GapCode names missing, excluded or untrustworthy evidence.
@@ -233,6 +284,11 @@ const (
 	GapLogTimeout       GapCode = "log_read_timeout" // no answer; not staleness
 	GapNoProbe          GapCode = "no_current_probe_failure"
 	GapCauseUnverified  GapCode = "cause_not_verified"
+	GapLogUnavailable   GapCode = "log_unavailable" // answered, but no log is retained
+	GapAccessDenied     GapCode = "access_denied"   // a non-log read was refused
+	GapExpired          GapCode = "evidence_expired"
+	GapConfigUnknown    GapCode = "configuration_unknown"
+	GapConflict         GapCode = "conflicting_evidence"
 )
 
 // Gap is one limitation of the assessment.
@@ -269,6 +325,9 @@ const (
 	StopBudget     StopReason = "budget_exhausted"
 	StopCanceled   StopReason = "canceled"
 	StopDeadline   StopReason = "deadline_exceeded"
+	// StopComplete ends an investigation whose selected steps all ran. The
+	// readiness planner never returns it.
+	StopComplete StopReason = "complete"
 )
 
 // Assessment is the result of one pass. Next is nil unless Stop is StopProposed.
