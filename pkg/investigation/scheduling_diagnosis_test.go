@@ -70,8 +70,9 @@ func TestDiagnoseSchedulingClaims(t *testing.T) {
 		b := f.blocker(BlockerClaimNotFound, "", 0)
 		b.Detail.Resource = Ref{Kind: "PersistentVolumeClaim", Name: "lab-data"}
 		r := mustMatch(t, DiagnoseScheduling, f.newCase(f.unscheduled(), f.failedScheduling(30), b))
-		if a := recommendationFor(t, r, ActionVerifyClaimExists); !strings.Contains(a.Summary, "lab-data") {
-			t.Errorf("check %q", a.Summary)
+		if a := recommendationFor(t, r, ActionVerifyClaimExists); !strings.Contains(a.Summary, "lab-data") ||
+			a.Command != (Command{Verb: VerbDescribe, Kind: "pvc", Name: "lab-data", Namespace: a.Target.Namespace}) {
+			t.Errorf("check %q %+v", a.Summary, a.Command)
 		}
 	})
 }

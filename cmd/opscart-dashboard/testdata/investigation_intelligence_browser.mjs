@@ -207,11 +207,30 @@ try {
     check(`${name}: Kubernetes diagnosis renders without a log read`, before.present && before.analyzed === 'false' &&
       before.coverage === 'Kubernetes evidence only' && (await reads(cluster)) === r0, JSON.stringify([before.coverage, r0]));
     check(`${name}: no internal identifiers or percentages`, !internal.test(before.text) && noPercent(before.text), before.text.slice(0, 300));
+    if (name === 'java404') {
+      const probe = await js(`return [...document.querySelectorAll('.inv-note, .inv-muted, p')].map(e => e.textContent).join(' ');`);
+      check('java-downstream-404: a container with no restart is not said to have restarted',
+        /The event records the failed probe\./.test(probe) && !/why the container last restarted/.test(probe), probe.slice(0, 300));
+    }
     if (name === 'pvc') {
       check('missing-pvc-lab: scheduling finding, supported, no log action or log command',
         before.headline === 'Pod cannot be scheduled' && before.outcome === 'Supported finding' && !before.run &&
         before.unavailable === 'Kubernetes reports no container run with logs yet, so there is nothing to analyze.' && !/kubectl logs|log of|restart the/.test(before.text) &&
         /opscart-lab-absent-data/.test(before.text), JSON.stringify(before).slice(0, 600));
+      const page = await js(`const t = e => e.textContent.replace(/\\s+/g, ' ').trim();
+        return { cmd: [...document.querySelectorAll('#opscart-intelligence code')].map(t),
+          events: [...document.querySelectorAll('.inv-event-head')].map(t),
+          tiles: [...document.querySelectorAll('.inv-tiles .inv-tile')].map(t),
+          run: t(document.getElementById('inv-log-current') || document.body), prevHidden: document.getElementById('inv-log-previous')?.hidden,
+          load: document.getElementById('inv-log-load')?.disabled };`);
+      check('missing-pvc-lab: the claim check names the claim and the context, read-only',
+        page.cmd.includes("kubectl describe pvc 'opscart-lab-absent-data' -n 'opscart-ai-lab' --context 'opscart'"), JSON.stringify(page.cmd));
+      check('missing-pvc-lab: the scheduler event shows its series count and time, never 0× or unknown',
+        page.events.length === 1 && /^WarningFailedScheduling14× · \d+ (second|minute|hour|day)s? ago$/.test(page.events[0]), JSON.stringify(page.events));
+      check('missing-pvc-lab: a standalone pod has no empty Blast radius card',
+        page.tiles.length > 0 && page.tiles.every(x => x !== '') && page.tiles[0].startsWith('Namespace'), JSON.stringify(page.tiles));
+      check('missing-pvc-lab: a never-started container offers one disabled choice and no read',
+        page.run === 'No container run available' && page.prevHidden === true && page.load === true, JSON.stringify(page));
       await shot('04-missing-pvc');
       continue;
     }

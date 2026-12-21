@@ -10,7 +10,7 @@
     <ul class="inv-events">
       {{range .Events}}
       <li class="inv-event" data-type="{{.Type}}">
-        <div class="inv-event-head"><span class="inv-evt-kind">{{if eq .Type "Warning"}}Warning{{else}}{{.Type}}{{end}}</span><b>{{.Reason}}</b><span class="inv-muted">{{count .Count}}× · {{.Age}} ago</span></div>
+        <div class="inv-event-head"><span class="inv-evt-kind">{{if eq .Type "Warning"}}Warning{{else}}{{.Type}}{{end}}</span><b>{{.Reason}}</b>{{if or .Count .Age}}<span class="inv-muted">{{if .Count}}{{count .Count}}×{{end}}{{if and .Count .Age}} · {{end}}{{with .Age}}{{.}} ago{{end}}</span>{{end}}</div>
         <p>{{.Message}}</p>
       </li>
       {{end}}
@@ -71,8 +71,8 @@
 <details class="oc-panel inv-fold" open>
   <summary><h2>Blast radius</h2>{{if .OwnerName}}<span class="inv-muted">{{.OwnerKind}}/{{.OwnerName}}</span>{{end}}</summary>
   <div class="inv-tiles">
-    <div class="inv-tile"><span>{{.OwnerKind}}</span><b>{{.OwnerName}}</b></div>
-    <div class="inv-tile"><span>Namespace</span><b>{{.Namespace}}</b></div>
+    {{if .OwnerName}}<div class="inv-tile"><span>{{.OwnerKind}}</span><b>{{.OwnerName}}</b></div>{{end}}
+    {{with .Namespace}}<div class="inv-tile"><span>Namespace</span><b>{{.}}</b></div>{{end}}
     {{if .BlastTotal}}<div class="inv-tile"{{if eq .BlastHealthy 0}} data-tone="bad"{{end}}><span>Replica Health</span><b>{{.BlastHealthy}}/{{.BlastTotal}} healthy{{if eq .BlastHealthy 0}} <small>(100% failure)</small>{{end}}</b></div>{{end}}
     {{if .BlastNsTotal}}<div class="inv-tile"{{if lt .BlastNsHealthy .BlastNsTotal}} data-tone="warn"{{else}} data-tone="good"{{end}}><span>Other pods in namespace</span><b>{{.BlastNsHealthy}}/{{.BlastNsTotal}} healthy</b></div>{{end}}
     {{if .CustomerImpact}}<div class="inv-tile" data-tone="{{if eq .CustomerImpact "possible-external"}}bad{{else if eq .CustomerImpact "internal"}}good{{end}}"><span>Customer Impact</span>

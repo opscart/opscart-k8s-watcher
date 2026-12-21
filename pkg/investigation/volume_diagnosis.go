@@ -47,6 +47,7 @@ func DiagnoseVolume(c Case) (Result, bool, error) {
 	}
 
 	ns, pod := c.Target.Namespace, lookup.Target.PodName
+	check := claimCommand(lookup.Target, claim)
 	verify := Recommendation{Kind: ActionVerification, Code: ActionConfirmPodScheduled,
 		Target: lookup.Target, Findings: []string{"F1"},
 		Summary: "The pod references the intended claim in namespace " + ns +
@@ -59,7 +60,7 @@ func DiagnoseVolume(c Case) (Result, bool, error) {
 				" is unscheduled, and its lookup of claim " + claim + " returned not found."}
 		next := Recommendation{Kind: ActionNextCheck, Code: ActionCompareClaimName,
 			Target: lookup.Target, Findings: []string{f.ID}, Support: ids(absent),
-			Limits: []Gap{gap(GapConfigUnknown)},
+			Limits: []Gap{gap(GapConfigUnknown)}, Command: check,
 			Summary: "Compare the pod's claimName " + claim + " with the intended release manifest;" +
 				" if it matches, check how the release provisions or references that claim."}
 		return c.conclude(OutcomeSupported, []Finding{f}, []Recommendation{next, verify}, nil)
@@ -70,10 +71,20 @@ func DiagnoseVolume(c Case) (Result, bool, error) {
 		Summary: "Pod " + pod + " in namespace " + ns + " is unscheduled, and the existence of claim " +
 			claim + " is unknown because its lookup was " + lookupOutcome(lookup) + "."}
 	next := Recommendation{Kind: ActionNextCheck, Code: ActionVerifyClaimExists,
-		Target: lookup.Target, Findings: []string{f.ID}, Support: ids(lookup),
+		Target: lookup.Target, Findings: []string{f.ID}, Support: ids(lookup), Command: check,
 		Summary: "Ask an operator with existing read access to verify whether claim " + claim +
 			" exists in namespace " + ns + "."}
 	return c.conclude(OutcomePartial, []Finding{f}, []Recommendation{next, verify}, nil)
+}
+
+// claimCommand is the read-only check of one claim a pod references: it
+// shows whether the claim exists, with its phase and events, under the
+// operator's own access. A name that is not an object name proposes none.
+func claimCommand(t Target, claim string) Command {
+	if !objectName(claim) {
+		return Command{}
+	}
+	return Command{Verb: VerbDescribe, Kind: "pvc", Name: claim, Namespace: t.Namespace}
 }
 
 // Lookup failure causes, as the dashboard's evidence collector names them.

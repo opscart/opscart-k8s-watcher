@@ -152,9 +152,9 @@ type investigationLogRead struct {
 	data                   []byte
 }
 
-// readInvestigationLogs validates a log request and performs the single bounded
-// read shared by the log preview and the failure-block preview: the same cluster,
-// pod, container and current/previous selection, access setting and read limits.
+// readInvestigationLogs validates a log viewer request and performs its
+// single bounded read: the cluster, pod, container and run selection, access
+// setting and read limits, and that the read served the selected execution.
 // On failure it has already written the error response.
 func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request) (investigationLogRead, bool) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -234,6 +234,7 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 		return investigationLogRead{}, false
 	}
 	previous = previous || moved
+	before := runIdentity(*status)
 
 	options := &corev1.PodLogOptions{
 		Container:  containerName,
@@ -248,7 +249,12 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 			writeInvestigationLogError(w, http.StatusGatewayTimeout, "log request timed out")
 			return investigationLogRead{}, false
 		}
-		if unavailable, attributed := kubeletLogUnavailable(err, runID); unavailable {
+		unavailable, attributed := kubeletLogUnavailable(err, runID)
+		if unavailable && !attributed && !sameRun(requestCtx, clientset.CoreV1().Pods(namespace), pod, containerName, before) {
+			writeInvestigationLogRunChanged(w) // the error is about another execution
+			return investigationLogRead{}, false
+		}
+		if unavailable {
 			// The kubelet's own error, never shown as a log line. Its text
 			// names a runtime container ID, so it is not echoed.
 			message := "Kubernetes could not return this run's log"
@@ -260,6 +266,15 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 		}
 		log.Printf("investigation logs: reading %s/%s container %s: %v", namespace, podName, containerName, err)
 		writeInvestigationLogError(w, http.StatusBadGateway, "logs could not be read: "+strings.ToLower(liveFailureLabel(err)))
+		return investigationLogRead{}, false
+	}
+	// The kubelet serves a read by name, current or previous, from the
+	// status it holds at read time. A restart or a pod replacement between
+	// the status read and the log read would serve another execution under
+	// the requested name, so the log is returned only if a fresh read of
+	// the pod still shows the same pod and run, as the local analysis checks.
+	if !sameRun(requestCtx, clientset.CoreV1().Pods(namespace), pod, containerName, before) {
+		writeInvestigationLogRunChanged(w)
 		return investigationLogRead{}, false
 	}
 
@@ -305,6 +320,15 @@ func writeInvestigationLogUnavailable(w http.ResponseWriter, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusConflict)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message, "reason": "log_unavailable"})
+}
+
+// writeInvestigationLogRunChanged answers a read whose run changed while its
+// log was read: the log is discarded, not returned under the requested run.
+func writeInvestigationLogRunChanged(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(map[string]string{"reason": "run_changed",
+		"error": "the container restarted or the pod was replaced while its log was read, so nothing was loaded; refresh the investigation to choose a run"})
 }
 
 // handleInvestigationLogs returns a bounded live preview for one container

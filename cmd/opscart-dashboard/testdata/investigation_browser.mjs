@@ -415,9 +415,11 @@ try {
   check('a high finding is labelled High', s === 'Severity: High', s);
   const unread = logRequests();
   s = await js(`return { load: document.getElementById('inv-log-load').disabled, note: document.getElementById('inv-log-previous-note').textContent,
-    jump: !!document.querySelector('[data-log-jump]') };`);
+    jump: !!document.querySelector('[data-log-jump]'), source: document.getElementById('inv-log-source').disabled,
+    runs: [...document.querySelectorAll('#inv-log-source option')].filter(o => !o.hidden).map(o => o.textContent) };`);
   check('a container that never started offers no run to read, no log jump, and makes no read', s.load && !s.jump && logRequests() === unread &&
     s.note === 'Kubernetes reports no run of sync with a log yet, so there is nothing to read.', JSON.stringify(s));
+  check('a container with no run says so in one disabled choice', s.source && s.runs.join('|') === 'No container run available', JSON.stringify(s.runs));
   await shot('07-imagepullbackoff');
 
   await open(inv(pods.fraud, 'crash_loop'));

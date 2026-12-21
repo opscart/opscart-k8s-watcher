@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -535,6 +536,53 @@ func TestInvestigationRecentEventsStates(t *testing.T) {
 		if !strings.Contains(withEvent, want) {
 			t.Errorf("event list missing %q", want)
 		}
+	}
+}
+
+// TestBlastRadiusStandalonePod renders a pod no controller owns: there is
+// no owner to show, so no empty owner card is left for the other cards to
+// flow around.
+func TestBlastRadiusStandalonePod(t *testing.T) {
+	body := renderInvestigationBody(t, investigationPageData{Namespace: "opscart-ai-lab", PodName: "missing-pvc-lab",
+		BlastNamespacePods: []blastNamespacePod{{WorkloadName: "trace-lab", Healthy: 0, Total: 1}}, BlastNsTotal: 1})
+	section := body[strings.Index(body, "<h2>Blast radius</h2>"):]
+	section = section[:strings.Index(section, "</details>")]
+	if strings.Count(section, `class="inv-tile"`) != 2 || strings.Contains(section, "<span></span><b></b>") ||
+		!strings.Contains(section, "<span>Namespace</span><b>opscart-ai-lab</b>") {
+		t.Fatalf("standalone pod tiles:\n%s", section)
+	}
+}
+
+// TestRecentEventsReadReportedOccurrence covers events recorded through
+// events.k8s.io, as the scheduler records FailedScheduling: the time is in
+// eventTime or the series and the deprecated count is unset. Nothing the
+// event does not report is shown as 0× or "unknown ago".
+func TestRecentEventsReadReportedOccurrence(t *testing.T) {
+	now := time.Date(2026, time.December, 21, 12, 0, 0, 0, time.UTC)
+	scheduler := corev1.Event{Type: "Warning", Reason: "FailedScheduling", Message: "persistentvolumeclaim \"data\" not found",
+		EventTime: metav1.NewMicroTime(now.Add(-2 * time.Minute))}
+	series := corev1.Event{Type: "Warning", Reason: "FailedScheduling", EventTime: metav1.NewMicroTime(now.Add(-time.Hour)),
+		Series: &corev1.EventSeries{Count: 7, LastObservedTime: metav1.NewMicroTime(now.Add(-30 * time.Second))}}
+	legacy := corev1.Event{Type: "Normal", Reason: "Pulled", Count: 3, LastTimestamp: metav1.NewTime(now.Add(-5 * time.Minute))}
+	undated := corev1.Event{Type: "Normal", Reason: "Scheduled"}
+	got := recentPodEvents([]corev1.Event{undated, legacy, scheduler, series}, 10, now)
+	want := []investigationEvent{
+		{Type: "Warning", Reason: "FailedScheduling", Age: "30 seconds", Count: 7},
+		{Type: "Warning", Reason: "FailedScheduling", Message: scheduler.Message, Age: "2 minutes"},
+		{Type: "Normal", Reason: "Pulled", Age: "5 minutes", Count: 3},
+		{Type: "Normal", Reason: "Scheduled"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("events:\n got %+v\nwant %+v", got, want)
+	}
+	page := renderInvestigationBody(t, investigationPageData{Namespace: "default", PodName: "pod", Events: got})
+	for _, want := range []string{"7× · 30 seconds ago", ">2 minutes ago<", "3× · 5 minutes ago"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("event list missing %q", want)
+		}
+	}
+	if strings.Contains(page, "0×") || strings.Contains(page, "unknown ago") || strings.Contains(page, "× · <") {
+		t.Errorf("unreported metadata shown:\n%s", page)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
@@ -149,10 +150,16 @@ func combinedScenarios() []combinedScenario {
 		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "opscart-lab-absent-data"}}}}
 	pvc.Status.Phase = corev1.PodPending
 	pvc.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable"}}
+	// The scheduler records through events.k8s.io: the core Event it reads
+	// as has no count or timestamps, only eventTime and a series.
+	sched := podEventFor(pvc, "ev-sched", "Warning", "FailedScheduling", "default-scheduler", "",
+		`0/1 nodes are available: persistentvolumeclaim "opscart-lab-absent-data" not found. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`,
+		0, 30*time.Second)
+	sched.EventTime = metav1.NewMicroTime(sched.FirstTimestamp.Time)
+	sched.Series = &corev1.EventSeries{Count: 14, LastObservedTime: metav1.NewMicroTime(sched.LastTimestamp.Time)}
+	sched.FirstTimestamp, sched.LastTimestamp = metav1.Time{}, metav1.Time{}
 	out = append(out, combinedScenario{name: "missing-pvc-lab", subject: standalone("opscart", pvc), pod: pvc,
-		events: []corev1.Event{podEventFor(pvc, "ev-sched", "Warning", "FailedScheduling", "default-scheduler", "",
-			`0/1 nodes are available: persistentvolumeclaim "opscart-lab-absent-data" not found. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.`,
-			14, 30*time.Second)},
+		events:    []corev1.Event{sched},
 		primary:   investigation.FindingUnschedulable,
 		forbidden: []investigation.ActionCode{investigation.ActionInspectRunLogs, investigation.ActionConfirmStableRun},
 		noText:    []string{"kubectl logs", "log of", "restart the"}})

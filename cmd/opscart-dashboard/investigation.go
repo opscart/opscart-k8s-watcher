@@ -32,8 +32,8 @@ type investigationEvent struct {
 	Type    string // Normal / Warning
 	Reason  string
 	Message string
-	Age     string
-	Count   int32
+	Age     string // "" when the event reports no occurrence time
+	Count   int32  // 0 when the event reports no occurrence count
 }
 
 // investigationSidebarFields is the sidebar/navigation state shared by the
@@ -507,28 +507,34 @@ func listPodEvents(ctx context.Context, clientset kubernetes.Interface, namespac
 	return events, nil
 }
 
+// recentPodEvents lists the newest events by the occurrence each reports,
+// read as the evidence blocks read it (eventOccurrence). Scheduler events
+// recorded through events.k8s.io carry their time and repeats in eventTime
+// and series, leaving the deprecated count and timestamps unset; metadata an
+// event does not report is left empty rather than shown as 0 or unknown.
 func recentPodEvents(all []corev1.Event, n int, now time.Time) []investigationEvent {
 	events := append([]corev1.Event(nil), all...)
-	sort.Slice(events, func(i, j int) bool {
-		return events[i].LastTimestamp.After(events[j].LastTimestamp.Time)
+	sort.SliceStable(events, func(i, j int) bool {
+		a, _ := eventOccurrence(&events[i])
+		b, _ := eventOccurrence(&events[j])
+		return a.After(b)
 	})
 	if len(events) > n {
 		events = events[:n]
 	}
 
 	var out []investigationEvent
-	for _, e := range events {
-		age := "unknown"
-		if !e.LastTimestamp.IsZero() {
-			age = elapsedWords(now.Sub(e.LastTimestamp.Time))
+	for i := range events {
+		e := &events[i]
+		age := ""
+		if at, known := eventOccurrence(e); known {
+			age = elapsedWords(now.Sub(at))
 		}
-		out = append(out, investigationEvent{
-			Type:    e.Type,
-			Reason:  e.Reason,
-			Message: e.Message,
-			Age:     age,
-			Count:   e.Count,
-		})
+		count := e.Count
+		if e.Series != nil && e.Series.Count > 0 {
+			count = e.Series.Count
+		}
+		out = append(out, investigationEvent{Type: e.Type, Reason: e.Reason, Message: e.Message, Age: age, Count: count})
 	}
 	return out
 }

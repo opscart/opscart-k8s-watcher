@@ -274,6 +274,70 @@ func TestTraceLabRunSelection(t *testing.T) {
 	}
 }
 
+// TestViewerReadIsBoundToItsExecution changes the pod while the log viewer
+// reads it, between the status read the run was selected from and the
+// kubelet's log read: the kubelet then serves another execution under the
+// requested name, and the viewer must not return it as the requested run.
+func TestViewerReadIsBoundToItsExecution(t *testing.T) {
+	latest := executionToken(traceLabUID, traceLatestRun)
+	replace := func(h *traceLabHarness) {
+		replaced := traceLabPod(time.Now().UTC(), traceRunning)
+		replaced.UID = "uid-trace-replacement"
+		_ = h.client.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), traceLabNS, traceLabName)
+		if err := h.client.Tracker().Add(replaced); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name            string
+		from            traceLabState
+		run, execution  string
+		during          func(*traceLabHarness)
+		wantLog, refuse string
+	}{
+		{name: "unchanged during the read", from: traceWaiting, run: "previous", execution: latest,
+			wantLog: "RuntimeError: synthetic trace failure"},
+		{name: "previous run, two restarts during the read", from: traceWaiting, run: "previous", execution: latest,
+			during: func(h *traceLabHarness) { h.moveTo(t, traceRestarted) }, refuse: "INFO starting trace"},
+		{name: "current run, restart during the read", from: traceTerminated, run: "current", execution: latest,
+			during: func(h *traceLabHarness) { h.moveTo(t, traceRunning) }, refuse: "INFO starting trace"},
+		{name: "unbound current read, restart during the read", from: traceTerminated, run: "current",
+			during: func(h *traceLabHarness) { h.moveTo(t, traceRunning) }, refuse: "INFO starting trace"},
+		{name: "current run, runtime error for the run after it", from: traceTerminated, run: "current", execution: latest,
+			during: func(h *traceLabHarness) { h.moveTo(t, traceRestarted) }, refuse: "unable to retrieve"},
+		{name: "pod replaced during the read", from: traceWaiting, run: "previous", execution: latest,
+			during: replace, refuse: "RuntimeError"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTraceLabHarness(t, tc.from, map[string]string{"opscart": "opscart"})
+			read := h.srv.podLogReader
+			h.srv.podLogReader = func(ctx context.Context, c kubernetes.Interface, ns, name string, o *corev1.PodLogOptions) ([]byte, error) {
+				if tc.during != nil {
+					tc.during(h)
+				}
+				return read(ctx, c, ns, name, o)
+			}
+			w := h.viewer(tc.run, tc.execution)
+			a := decodeViewer(t, w)
+			if tc.wantLog != "" {
+				if w.Code != http.StatusOK || !strings.Contains(a.Logs, tc.wantLog) {
+					t.Fatalf("%d %s", w.Code, w.Body.String())
+				}
+				return
+			}
+			if h.reads != 1 {
+				t.Fatalf("the read was not made during the change: reads=%d", h.reads)
+			}
+			if w.Code != http.StatusConflict || a.Reason != "run_changed" || a.Logs != "" ||
+				!strings.Contains(a.Error, "nothing was loaded") || strings.Contains(w.Body.String(), tc.refuse) ||
+				strings.Contains(w.Body.String(), "docker://") || strings.Contains(w.Body.String(), "uid-trace") {
+				t.Fatalf("another execution's log was returned or disclosed: %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
 // TestPreferredRun is the run the Evidence page offers first, for each
 // state a container is reported in.
 func TestPreferredRun(t *testing.T) {

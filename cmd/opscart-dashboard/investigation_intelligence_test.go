@@ -112,7 +112,8 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 		"missing-pvc-lab": {
 			before: state{headline: "Pod cannot be scheduled", outcome: "Supported finding", coverage: "Kubernetes evidence only",
 				want: []string{"FailedScheduling", "PersistentVolumeClaim opscart-lab-absent-data",
-					"Kubernetes reports no container run with logs yet, so there is nothing to analyze.", "OpsCart did not read the related configuration"},
+					"Kubernetes reports no container run with logs yet, so there is nothing to analyze.", "OpsCart did not read the related configuration",
+					"kubectl describe pvc 'opscart-lab-absent-data' -n 'opscart-ai-lab' --context 'opscart'"},
 				forbid: []string{"Analyze", "kubectl logs", "Recommended fix", "volume_claim"}},
 		},
 		"checkout-api": {

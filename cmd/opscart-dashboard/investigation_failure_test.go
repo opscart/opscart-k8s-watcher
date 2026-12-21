@@ -104,6 +104,17 @@ func TestProbeFailureEvidence(t *testing.T) {
 		}
 	})
 
+	t.Run("a container with no restart or ended run is not said to have restarted", func(t *testing.T) {
+		ready := livenessPod()
+		ready.Status.ContainerStatuses[0] = corev1.ContainerStatus{Name: "app", Ready: false,
+			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(evidenceNow.Add(-time.Hour))}}}
+		events := []corev1.Event{kubeletPodEvent(ready, "e1", "Unhealthy", "spec.containers{app}", liveness404, recent)}
+		ev := buildFailureEvidence(store.IssueProbeFailure, ready, "app", events, true, evidenceNow)
+		if note := strings.Join(ev.Notes, " "); note != "The event records the failed probe." {
+			t.Errorf("zero restarts: note = %q", note)
+		}
+	})
+
 	t.Run("failure threshold agrees in number", func(t *testing.T) {
 		for threshold, want := range map[int32]string{1: "1 consecutive failure", 2: "2 consecutive failures", 10: "10 consecutive failures", 0: ""} {
 			p := livenessPod()

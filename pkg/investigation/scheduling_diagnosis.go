@@ -232,8 +232,11 @@ func (d *diagnosis) blockerChecks(p *podView, blockers []Observation, i int) {
 			continue
 		}
 		byCode[code] = &Recommendation{Kind: ActionNextCheck, Code: code, Target: p.target, Support: []string{b.ID}, Summary: summary}
-		if code == ActionCheckClaimBinding {
+		switch code {
+		case ActionCheckClaimBinding:
 			byCode[code].Command = Command{Verb: VerbDescribe, Kind: "pvc", Namespace: p.target.Namespace}
+		case ActionVerifyClaimExists:
+			byCode[code].Command = claimCommand(p.target, b.Detail.Resource.Name)
 		}
 		order = append(order, code)
 	}

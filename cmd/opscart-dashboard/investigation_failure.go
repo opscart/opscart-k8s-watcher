@@ -164,9 +164,21 @@ func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, 
 		if status := httpStatus(output); status != 0 {
 			out.Headline = fmt.Sprintf("%s probe returned HTTP %d", kind, status)
 		}
-		out.Notes = []string{"The event records the failed probe. It does not by itself establish why the container last restarted."}
+		note := "The event records the failed probe."
+		if hasRestartEvidence(containerStatusNamed(pod.Status.ContainerStatuses, focus)) {
+			note += " It does not by itself establish why the container last restarted."
+		}
+		out.Notes = []string{note}
 	}
 	return out
+}
+
+// hasRestartEvidence reports that Kubernetes records a restart or an ended
+// run of the container, so there is a restart the probe could be mistaken
+// to explain.
+func hasRestartEvidence(status *corev1.ContainerStatus) bool {
+	return status != nil && (status.RestartCount > 0 || status.State.Terminated != nil ||
+		status.LastTerminationState.Terminated != nil)
 }
 
 // probeEventRows describe one probe event. The response is an HTTP status

@@ -28,6 +28,9 @@ func TestDiagnoseVolumeMissingClaim(t *testing.T) {
 					hasAction(r, ActionRemediation) {
 					t.Errorf("recommendations %+v", r.Recommendations)
 				}
+				if want := (Command{Verb: VerbDescribe, Kind: "pvc", Name: "app-data", Namespace: s.namespace}); next.Command != want {
+					t.Errorf("claim check command %+v", next.Command)
+				}
 				assertNoStorageChange(t, r)
 			})
 		}
@@ -57,8 +60,9 @@ func TestDiagnoseVolumeInaccessibleClaim(t *testing.T) {
 				if len(f.Limits) != 1 || f.Limits[0].Code != want.gap || f.Limits[0].Support[0] != "o2" {
 					t.Errorf("limits %+v", f.Limits)
 				}
-				if next := action(t, r, ActionNextCheck); next.Code != ActionVerifyClaimExists {
-					t.Errorf("next check %s", next.Code)
+				if next := action(t, r, ActionNextCheck); next.Code != ActionVerifyClaimExists ||
+					next.Command != (Command{Verb: VerbDescribe, Kind: "pvc", Name: "scratch", Namespace: s.namespace}) {
+					t.Errorf("next check %s %+v", next.Code, next.Command)
 				}
 				assertNoStorageChange(t, r)
 			})
