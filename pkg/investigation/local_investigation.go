@@ -113,7 +113,7 @@ type Local struct {
 
 // localRules interpret application log observations; Kubernetes families
 // run first.
-var localRules = []func(Case) (Result, bool, error){DiagnoseRoute, DiagnoseToken}
+var localRules = []func(Case) (Result, bool, error){DiagnoseRoute, DiagnoseToken, DiagnoseApplicationFailure}
 
 // DiagnoseLocal applies every Kubernetes family and the application log
 // rules to in.Case and combines their findings by structured evidence:

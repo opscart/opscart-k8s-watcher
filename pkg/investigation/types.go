@@ -279,6 +279,7 @@ type Detail struct {
 	Count         int    // occurrences or nodes the evidence reports; zero is unknown
 	Probe         ProbeDetail
 	Resources     ResourceDetail
+	Failure       FailureDetail // structure of an application-reported failure
 }
 
 // Ref names a Kubernetes object in the target's namespace.

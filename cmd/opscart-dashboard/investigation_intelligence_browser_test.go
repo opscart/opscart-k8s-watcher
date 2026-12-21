@@ -32,7 +32,8 @@ import (
 )
 
 // The OpsCart Intelligence browser fixture serves the seven acceptance
-// workloads of combinedScenarios on two clusters, with their logs, under
+// workloads of combinedScenarios, the enterprise Java startup failure and a
+// worker crashing with an unfamiliar exception, on two clusters, with their logs, under
 // several dashboard configurations. Every Kubernetes action, log read and
 // provider call is counted so the browser checks can assert them. All names
 // and log lines are synthetic.
@@ -58,7 +59,9 @@ const intelHostileLog = "ERROR operation=load_catalog direction=outbound depende
 func intelPods() []intelPod {
 	shift := time.Since(kubeNow).Truncate(time.Second)
 	var out []intelPod
-	for _, s := range combinedScenarios() {
+	scenarios := append(combinedScenarios(), relayScenario("com.microsoft.azure.servicebus.primitives.MessagingEntityNotFoundException",
+		"The messaging entity "+relayEntity+" could not be found."), unseenWorkerScenario())
+	for _, s := range scenarios {
 		p := intelPod{cluster: s.subject.Cluster, pod: s.pod.DeepCopy(), events: s.events, logs: map[string][]byte{}, issue: "crash_loop"}
 		if s.name == traceLabName {
 			// The live trace-lab report: observed between two runs, its older

@@ -124,8 +124,8 @@ func combinedScenarios() []combinedScenario {
 		limits:    []investigation.GapCode{investigation.GapCauseUnverified},
 		noText:    []string{"rotate it only", "Container app ("}})
 
-	// 5: a Python process exits 1 thousands of times; its traceback is not
-	// interpreted by any local classifier.
+	// 5: a Python process exits 1 thousands of times; its traceback is read
+	// by structure and related to the exit as possible, never as its cause.
 	trace := fixturePod("opscart-ai-lab", "trace-lab-1796224596", "uid-trace", nil,
 		corev1.Container{Name: "trace", Image: "python:3.12-slim"})
 	trace.Status.ContainerStatuses = []corev1.ContainerStatus{waitingStatus("trace", "CrashLoopBackOff", 4712,
@@ -133,14 +133,15 @@ func combinedScenarios() []combinedScenario {
 	out = append(out, combinedScenario{name: "trace-lab-1796224596", subject: standalone("opscart", trace), pod: trace,
 		events: []corev1.Event{podEventFor(trace, "ev-backoff", "Warning", "BackOff", "kubelet",
 			"spec.containers{trace}", "Back-off restarting failed container trace", 22000, time.Minute)},
-		read:     fixtureRead("trace", "trace-4711", investigation.RecencyPrevious, pythonTrace...),
-		primary:  investigation.FindingExitNonZero,
-		findings: []investigation.FindingCode{investigation.FindingRestartBackoff},
-		next:     []investigation.ActionCode{investigation.ActionInspectRunLogs},
+		read:    fixtureRead("trace", "trace-4711", investigation.RecencyPrevious, pythonTrace...),
+		primary: investigation.FindingExitNonZero, relation: investigation.RelationPossible,
+		findings: []investigation.FindingCode{investigation.FindingRestartBackoff, investigation.FindingApplicationFailure,
+			investigation.FindingSameRun},
+		next: []investigation.ActionCode{investigation.ActionCheckExitRelation, investigation.ActionReviewReportedFailure},
 		forbidden: []investigation.ActionCode{investigation.ActionVerifyProbeEndpoint, investigation.ActionReviewMemoryUsage,
-			investigation.ActionVerifyConfigReference, investigation.ActionCheckProbeHealth},
-		limits: []investigation.GapCode{investigation.GapUnsupported, investigation.GapCauseUnverified},
-		noText: []string{"probe", "memory", "Secret", "ConfigMap", "TypeError", "NoneType"}})
+			investigation.ActionVerifyConfigReference, investigation.ActionCheckProbeHealth, investigation.ActionInspectRunLogs},
+		limits: []investigation.GapCode{investigation.GapCauseUnverified},
+		noText: []string{"probe", "memory", "Secret", "ConfigMap", "NoneType", "compute(", "value + 1", "caused the exit"}})
 
 	// 6: a pending pod whose claim the scheduler reports missing; nothing
 	// has run, so there is no log to read.

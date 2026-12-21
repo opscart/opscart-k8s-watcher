@@ -76,35 +76,83 @@ func (l *localDiagnosis) sameRun(ki, ai int, kr, lo Observation) {
 	if cv != nil {
 		noun = cv.lowerNoun()
 	}
-	request, failed := requestPhrase(lo)
 	mechanism, check := mechanismPhrase(k.Code)
 	f := Finding{Code: FindingSameRun, Basis: BasisInferred, Strength: strength, Target: k.Target,
-		Support: ids(support...), Limits: []Gap{gap(GapCauseUnverified)},
-		Summary: "The application's failed " + request + failed + " and " + mechanism + " were both observed in the " +
-			runPhrase(lo) + " of " + noun + "; the evidence does not establish that one caused the other."}
-	si := l.find(tierSupporting, f)
-	l.findings[si].lead = true // the caveat on the findings it relates comes first among supporting ones
+		Support: ids(support...), Limits: []Gap{gap(GapCauseUnverified)}}
 	a := Recommendation{Kind: ActionNextCheck, Code: check, Target: k.Target, Support: ids(support...),
 		Limits: []Gap{gap(GapCauseUnverified)}}
-	switch check {
-	case ActionCode(CheckReadinessDep):
-		a.Summary = "Check whether the readiness endpoint" + readinessPath(l, k) + " of " + noun +
-			" reports the outcome of the " + request + ", which failed" + failed +
-			", for example in the application's readiness logic or documentation; until that is shown, treat the two failures as separate."
+	if lo.Code == CodeApplicationFailure {
+		f.Summary, a.Summary = reportedRelation(lo, mechanism, check, noun, readinessPath(l, k))
+	} else {
+		f.Summary, a.Summary = requestRelation(lo, mechanism, check, noun, readinessPath(l, k))
+	}
+	si := l.find(tierSupporting, f)
+	l.findings[si].lead = true // the caveat on the findings it relates comes first among supporting ones
+	if check == ActionCode(CheckReadinessDep) {
 		l.drop(func(x draftAction) bool {
 			return x.Code == ActionCheckProbeHealth && slices.Contains(x.findings, ki)
 		})
-	case ActionCheckExitRelation:
-		a.Summary = "Check whether the application in " + noun + " exits when its " + request + " fails" + failed +
-			", for example in its error handling or the log lines immediately before the exit;" +
-			" the exit and the logged failure are not shown to be related."
-	default:
-		a.Summary = "Check whether the application's failed " + request + failed + " and " + mechanism + " in " + noun +
-			" share a cause before acting on either as the explanation of the other."
 	}
 	l.act(a, ki, ai, si)
 	l.relations = append(l.relations, draftRelation{k: ki, a: ai, statement: si, kind: RelationPossible,
 		gap: GapCauseUnverified})
+}
+
+// requestRelation words a possible relationship between a failed request
+// and a Kubernetes mechanism, and the check that would establish it.
+func requestRelation(lo Observation, mechanism string, check ActionCode, noun, path string) (finding, action string) {
+	request, failed := requestPhrase(lo)
+	finding = "The application's failed " + request + failed + " and " + mechanism + " were both observed in the " +
+		runPhrase(lo) + " of " + noun + "; the evidence does not establish that one caused the other."
+	switch check {
+	case ActionCode(CheckReadinessDep):
+		action = "Check whether the readiness endpoint" + path + " of " + noun +
+			" reports the outcome of the " + request + ", which failed" + failed +
+			", for example in the application's readiness logic or documentation; until that is shown, treat the two failures as separate."
+	case ActionCheckExitRelation:
+		action = "Check whether the application in " + noun + " exits when its " + request + " fails" + failed +
+			", for example in its error handling or the log lines immediately before the exit;" +
+			" the exit and the logged failure are not shown to be related."
+	default:
+		action = "Check whether the application's failed " + request + failed + " and " + mechanism + " in " + noun +
+			" share a cause before acting on either as the explanation of the other."
+	}
+	return finding, action
+}
+
+// reportedRelation words a possible relationship between a failure the
+// application reported and a Kubernetes mechanism, as "startup failure
+// (OrderQueueNotFoundException)".
+func reportedRelation(lo Observation, mechanism string, check ActionCode, noun, path string) (finding, action string) {
+	report := "failure"
+	switch f := lo.Detail.Failure; {
+	case f.Phase == PhaseStartup:
+		report = "startup failure"
+	case f.Kind == KindPanic:
+		report = "panic"
+	case f.Kind == KindFatal:
+		report = "fatal error"
+	case f.Uncaught:
+		report = "unhandled exception"
+	}
+	if lo.Detail.Exception != "" {
+		report += " (" + simpleType(lo.Detail.Exception) + ")"
+	}
+	finding = "The application's reported " + report + " and " + mechanism + " were both observed in the " +
+		runPhrase(lo) + " of " + noun + "; the evidence does not establish that one caused the other."
+	switch check {
+	case ActionCode(CheckReadinessDep):
+		action = "Check whether the readiness endpoint" + path + " of " + noun + " fails because of the reported " + report +
+			", for example in the application's readiness logic or documentation; until that is shown, treat the two failures as separate."
+	case ActionCheckExitRelation:
+		action = "Check whether the application in " + noun + " exits after it reports the " + report +
+			", for example in its error handling or the log lines immediately before the exit;" +
+			" the exit and the logged failure are not shown to be related."
+	default:
+		action = "Check whether the application's reported " + report + " and " + mechanism + " in " + noun +
+			" share a cause before acting on either as the explanation of the other."
+	}
+	return finding, action
 }
 
 // requestPhrase names an application request by its structured values

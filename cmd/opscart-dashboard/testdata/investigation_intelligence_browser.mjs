@@ -1,6 +1,6 @@
 // Browser acceptance checks for OpsCart Intelligence on the Evidence page.
 // Run through TestIntelligenceBrowser against its synthetic fixture: the
-// seven acceptance workloads on two clusters, under several dashboard
+// acceptance workloads on two clusters, under several dashboard
 // configurations. Uses only Node built-ins and Chrome's DevTools protocol.
 // With OPSCART_SCREENSHOTS=<dir> it also writes review screenshots. Exits
 // non-zero when any check fails.
@@ -25,6 +25,7 @@ const check = (name, ok, detail = '') => {
 const info = text => console.log('INFO ' + text);
 
 const LAB = 'opscart-ai-lab';
+const SPRING_BEFORE = 'Container relay killed without an OOM report', UNSEEN_BEFORE = 'Container sync exits with code 1';
 const page = (cluster, ns, pod, type) => `/investigate?cluster=${cluster}&ns=${ns}&pod=${pod}&type=${type}`;
 const work = {
   javaIdentity: page('opscart', LAB, 'java-identity-7c9d8-abcde', 'probe_failure'),
@@ -34,6 +35,8 @@ const work = {
   trace: page('opscart', LAB, 'trace-lab-1796224596', 'crash_loop'),
   pvc: page('opscart', LAB, 'missing-pvc-lab', 'pod_startup_blocked'),
   checkout: page('minikube', 'payments', 'checkout-api-6d8f9c7b5-x2x9q', 'crash_loop'),
+  spring: page('opscart', 'payments', 'relay-7f9c6d8b5-qx2lp', 'crash_loop'),
+  unseen: page('opscart', 'payments', 'ledger-sync-5b7d9c4f6-m3k8t', 'crash_loop'),
 };
 const traceTwin = page('minikube', LAB, 'trace-lab-1796224596', 'crash_loop');
 const hostile = page('opscart', LAB, 'hostile-lab', 'crash_loop');
@@ -159,7 +162,7 @@ try {
   await send('Network.setExtraHTTPHeaders', { headers: { Authorization: auth } });
   await viewport(1440, 1000);
 
-  // ── The seven acceptance workloads, before and after local analysis ──
+  // ── The acceptance workloads, before and after local analysis ──
   const expected = {
     javaIdentity: {
       before: 'Running but failing readiness (HTTP 503)', run: 'Analyze current logs locally', target: 'app · current run',
@@ -185,9 +188,25 @@ try {
     },
     trace: {
       before: 'Container trace exits with code 1', run: 'Analyze logs locally', target: '',
-      after: s => s.coverage === 'Kubernetes + current run logs' && /5 lines examined, no signal recognized · no log finding$/.test(s.note) && s.outcome === 'Partial diagnosis' &&
-        /recognized no failure it can interpret\. That is not evidence of a healthy application\./.test(s.notice) &&
-        !/TypeError|NoneType|Traceback|probe|memory|Secret|ConfigMap/.test(s.text),
+      after: s => s.coverage === 'Kubernetes + current run logs' && /5 lines examined, 1 signal recognized · 1 log finding$/.test(s.note) && s.outcome === 'Partial diagnosis' &&
+        s.supporting.includes('Unhandled TypeError') && s.refs.includes('TypeError at check.py:3') && s.relations[0]?.kind === 'possible' &&
+        /TypeError at check\.py line 3/.test(s.text) && /None value was used where a value was required/.test(s.text) &&
+        !/NoneType|can only concatenate|required_value|TEST-SENTINEL|password|Traceback|probe|memory|Secret|ConfigMap|caused the exit/.test(s.text),
+    },
+    spring: {
+      before: SPRING_BEFORE, run: 'Analyze previous logs locally', target: 'relay · previous run',
+      after: s => /^Previous run of container relay · 200 lines examined, 2 signals recognized · 1 log finding$/.test(s.note) &&
+        s.supporting.includes('Application startup failed: MessagingEntityNotFoundException') && s.relations.every(r => r.kind === 'possible') &&
+        /messaging entity could not be found/.test(s.text) && /example\.servicebus\.windows\.net\/orders\/subscriptions\/order-consumer/.test(s.text) &&
+        !/deleted|was verified|caused the exit|probe killed|ran out of memory|memory exhaustion was|BeanCreationNotAllowed|executor|error-channel|Recommended fix/.test(s.text) &&
+        /memory exhaustion is not established/.test(s.summary),
+    },
+    unseen: {
+      before: UNSEEN_BEFORE, run: 'Analyze previous logs locally', target: 'sync · previous run',
+      after: s => /200 lines|12 lines examined, 1 signal recognized · 1 log finding$/.test(s.note) &&
+        s.supporting.includes('Unhandled LedgerCursorRewoundError') && /while resuming LedgerCursor/.test(s.text) &&
+        /LedgerCursorRewoundError at cursor\.js line 141/.test(s.text) && /ELEDGER_CURSOR_REWOUND/.test(s.text) &&
+        !/rewound past retention|cursor \$\{id\}|Recommended fix/.test(s.text),
     },
     checkout: {
       before: /^Container nginx exits with code 0/, run: 'Analyze previous logs locally', target: 'nginx · previous run',
@@ -255,6 +274,13 @@ try {
     if (name === 'trace') await shot('03-trace-lab-after');
     if (name === 'init401') await shot('05-init-failure');
     if (name === 'checkout') await shot('06-checkout-api');
+    if (name === 'spring') await shot('16-spring-messaging-after');
+    if (name === 'unseen') await shot('17-unseen-exception-after');
+    if (['trace', 'spring', 'unseen'].includes(name)) {
+      check(`${name}: the application finding is shown without expanding anything`,
+        after.supporting.some(x => /^(Unhandled|Application startup failed)/.test(x)) && !after.moreTitles.some(x => /^(Unhandled|Application startup failed)/.test(x)),
+        JSON.stringify([after.supporting, after.more]));
+    }
   }
   check('no provider call during any workload analysis', (await providerCalls()) === 0);
   info('Kubernetes requests per page load: ' + JSON.stringify(Object.fromEntries(Object.entries(findings).map(([k, v]) => [k, v.pageActions]))));
@@ -477,12 +503,12 @@ try {
   v = await viewer();
   check('trace-lab: after the transition to waiting, the selected run is still the one read', v.lines === 5 && !v.error &&
     /This is the run selected as current: it has since ended, and Kubernetes now reports it as the previous run\.$/.test(v.count), JSON.stringify(v));
-  check('trace-lab: the viewer showed the traceback, and the panel never did', await js(`return document.getElementById('inv-log-output').textContent.includes('RuntimeError');`) &&
-    !/RuntimeError|db_password/.test((await panel()).text));
+  check('trace-lab: the viewer showed the traceback, and the panel never repeated it', await js(`return document.getElementById('inv-log-output').textContent.includes('can only concatenate');`) &&
+    !/can only concatenate|NoneType|required_value|TEST-SENTINEL|password/.test((await panel()).text));
   await js(`const t = document.getElementById('inv-intel-target'); t.selectedIndex = 1; t.dispatchEvent(new Event('change', { bubbles: true }));`);
   s = await analyze();
   check('trace-lab: the selected run is analyzed as the previous run it became', s.analyzed === 'true' && s.coverage === 'Kubernetes + previous run logs' &&
-    /^Previous run of container trace · 5 lines examined/.test(s.note) && !/OPSCART-SYNTHETIC-CREDENTIAL|db_password/.test(s.text), JSON.stringify([s.coverage, s.note]));
+    /^Previous run of container trace · 5 lines examined/.test(s.note) && !/TEST-SENTINEL|password/.test(s.text), JSON.stringify([s.coverage, s.note]));
   await shot('14-trace-lab-after-transition');
   await open(page('opscart', LAB, 'trace-lab-1796224596', 'probe_failure'), 'local');
   s = await js(`const n = document.querySelector('[data-stale-finding]'); return { text: n?.textContent.replace(/\\s+/g, ' ').trim() || '',

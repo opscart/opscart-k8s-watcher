@@ -119,6 +119,11 @@ func (ix intelIndex) title(f investigation.Finding) string {
 		return "Outbound route differs from the declared route"
 	case investigation.FindingSameRun:
 		return "Failures in the same run"
+	case investigation.FindingApplicationFailure:
+		if o, ok := ix.cited(f, investigation.CodeApplicationFailure); ok {
+			return failureTitle(o.Detail)
+		}
+		return "Application reported a failure"
 	case investigation.FindingUnschedulable:
 		return "Pod cannot be scheduled"
 	case investigation.FindingVolumeMount:
@@ -149,6 +154,42 @@ func (ix intelIndex) title(f investigation.Finding) string {
 		return who + " could not be created"
 	}
 	return "Diagnostic finding"
+}
+
+// failureTitle names an application-reported failure by its structure and
+// exception type; it says what the application reported, not what caused
+// the incident.
+func failureTitle(d investigation.Detail) string {
+	name := simpleTypeName(d.Exception)
+	with := func(title string) string {
+		if name == "" {
+			return title
+		}
+		return title + ": " + name
+	}
+	switch f := d.Failure; {
+	case f.Disposition == investigation.DispositionSimulated:
+		return with("Simulated failure reported")
+	case f.Phase == investigation.PhaseStartup:
+		return with("Application startup failed")
+	case f.Kind == investigation.KindPanic:
+		return "Application panicked"
+	case f.Kind == investigation.KindFatal:
+		return "Fatal runtime error reported"
+	case f.Uncaught && name != "":
+		return "Unhandled " + name
+	case name != "":
+		return "Application reported " + name
+	}
+	return "Application reported an error"
+}
+
+// simpleTypeName drops a type's package or namespace.
+func simpleTypeName(t string) string {
+	if i := strings.LastIndexAny(t, ".+"); i >= 0 && i < len(t)-1 {
+		return t[i+1:]
+	}
+	return t
 }
 
 // relation presents one engine relation by its kind. A possible relation
@@ -246,6 +287,14 @@ func evidenceRef(o investigation.Observation) intelRef {
 			r.Label = fmt.Sprintf("%s HTTP %d", d.Operation, o.Status)
 		default:
 			r.Label = fmt.Sprintf("Request HTTP %d", o.Status)
+		}
+	case investigation.CodeApplicationFailure:
+		r.Label = "Reported failure"
+		if d.Exception != "" {
+			r.Label = simpleTypeName(d.Exception)
+		}
+		if d.File != "" && d.Line > 0 {
+			r.Label += fmt.Sprintf(" at %s:%d", d.File, d.Line)
 		}
 	case investigation.CodeExpirySimulated:
 		r.Label = "Simulated expiry"
@@ -381,6 +430,7 @@ var gapTexts = map[investigation.GapCode]string{
 	investigation.GapExpired:            "Some evidence has expired.",
 	investigation.GapConflict:           "Some collected evidence conflicts.",
 	investigation.GapHistoryMissing:     "Incident history is not available.",
+	investigation.GapMultipleFailures:   "The application reported more than one failure, and the log does not show whether one caused another.",
 }
 
 // logGaps restate a log notice the panel already shows.

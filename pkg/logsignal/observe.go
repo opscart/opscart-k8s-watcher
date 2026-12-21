@@ -37,27 +37,39 @@ type Reading struct {
 	Undated int // observations whose line had no usable kubelet time
 }
 
-// Observe converts the failures one read reports into application request
-// observations in line order: each token acquisition rejected with HTTP 401
-// that Token accepts, and each other failed request a structured record
-// reports (see RequestRecord). An observation states only what its record
-// states: the HTTP status, and the operation, dependency, method, sanitized
-// route, direction and credential expiry when the record names them. It
-// cites the read. Its time is the kubelet line time when the line has one at
-// or before CollectedAt, and unknown otherwise. Unknown formats, exception
-// traces and free text yield nothing: there is no exception dictionary here.
+// Observe converts the failures one read reports into observations in line
+// order. A request observation is each token acquisition rejected with HTTP
+// 401 that Token accepts, and each other failed request a structured record
+// reports (see RequestRecord): it states only what its record states, the
+// HTTP status, and the operation, dependency, method, sanitized route,
+// direction and credential expiry when the record names them. An
+// application failure observation (investigation.CodeApplicationFailure) is
+// each distinct exception, traceback, panic or failure-stating error record
+// the read's structure reveals (see extractFailures), whether or not its
+// type has been seen before; request records are never also read as
+// failures. Each observation cites the read. Its time is the kubelet line
+// time of its first line when that is at or before CollectedAt, and unknown
+// otherwise.
 func Observe(data []byte, r Read) Reading {
 	var out Reading
+	var lines []logLine
+	type request struct {
+		o    investigation.Observation
+		line int // index in lines
+	}
+	var requests []request
 	for len(data) > 0 {
 		line, rest, complete := bytes.Cut(data, []byte("\n"))
 		data = rest
 		if !complete && r.Truncated {
 			out.Omitted++ // cut by the read's byte limit
+			lines = append(lines, logLine{cut: true})
 			break
 		}
 		out.Lines++
 		if len(line)+1 > MaxLine {
 			out.Omitted++
+			lines = append(lines, logLine{cut: true})
 			continue
 		}
 		line = bytes.TrimSuffix(line, []byte("\r"))
@@ -69,6 +81,7 @@ func Observe(data []byte, r Read) Reading {
 		if v == Omitted {
 			out.Omitted++
 		}
+		lines = append(lines, logLine{text: string(msg), at: at, dated: dated, claimed: v != Unrelated})
 		if v != Signal {
 			continue
 		}
@@ -81,12 +94,29 @@ func Observe(data []byte, r Read) Reading {
 		} else {
 			out.Undated++
 		}
-		if len(out.Observations) == MaxObservations {
-			copy(out.Observations, out.Observations[1:])
-			out.Observations = out.Observations[:MaxObservations-1]
-			out.Omitted++
+		requests = append(requests, request{o, len(lines) - 1})
+	}
+	failures, omitted := extractFailures(lines)
+	out.Recognized += len(failures) + omitted
+	out.Omitted += omitted
+	if keep := MaxObservations - len(failures); len(requests) > keep {
+		out.Omitted += len(requests) - keep
+		requests = requests[len(requests)-keep:]
+	}
+	// Merge both kinds in line order.
+	for i, f := range failures {
+		o := failureObservation(f, r, i+1)
+		if o.EvidenceAt.IsZero() {
+			out.Undated++
+		}
+		for len(requests) > 0 && requests[0].line < f.first {
+			out.Observations = append(out.Observations, requests[0].o)
+			requests = requests[1:]
 		}
 		out.Observations = append(out.Observations, o)
+	}
+	for _, req := range requests {
+		out.Observations = append(out.Observations, req.o)
 	}
 	return out
 }

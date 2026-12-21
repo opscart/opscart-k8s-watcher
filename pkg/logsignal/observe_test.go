@@ -153,19 +153,20 @@ func TestObserveProbeAndOutbound404(t *testing.T) {
 	}
 }
 
-// Exception traces, free text and unknown formats yield nothing: there is no
-// exception dictionary, so an unrecognized failure is no diagnosis.
+// Free text and unknown formats yield nothing: a word such as error, failed
+// or exception, or a severity marker alone, is no failure. Exception traces
+// are read by structure (failure_test.go).
 func TestObserveUnknownFormats(t *testing.T) {
 	got := observe(read("app", investigation.RecencyPrevious),
-		"Traceback (most recent call last):",
-		`  File "/app/main.py", line 12, in handler`,
-		`    total = prefix + value`,
-		`TypeError: can only concatenate str (not "NoneType") to str`,
-		"java.lang.IllegalStateException: boom",
-		"\tat com.example.Service.run(Service.java:42)",
-		"panic: runtime error: invalid memory address",
+		"the error budget is fine; nothing failed",
+		"ERROR",
+		"INFO Adding a subscriber to the error-channel",
+		"exception handling enabled for ExampleErrorSink",
+		"WARN Timed out waiting for executor to terminate",
+		"ERROR Application run failed",
 		"<<<binary \x00\x01\x02>>>",
 		"status=abc operation=acquire_token",
+		"fatal",
 	)
 	if len(got.Observations) != 0 || got.Lines != 9 {
 		t.Fatalf("observations %+v lines %d", got.Observations, got.Lines)

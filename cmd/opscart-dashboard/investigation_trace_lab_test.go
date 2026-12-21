@@ -220,7 +220,7 @@ func TestTraceLabRunSelection(t *testing.T) {
 	}
 
 	// The latest run, as the page listed it.
-	if a := decodeViewer(t, h.viewer("current", latest)); a.Source != "current" || a.Moved || !strings.Contains(a.Logs, "RuntimeError") {
+	if a := decodeViewer(t, h.viewer("current", latest)); a.Source != "current" || a.Moved || !strings.Contains(a.Logs, "TypeError") {
 		t.Fatalf("latest run: %+v", a)
 	}
 	if v := decodeView(t, h.analyze(store.IssueCrashLoop, "current", traceLatestRun, "")); !v.Logs.Analyzed ||
@@ -230,7 +230,7 @@ func TestTraceLabRunSelection(t *testing.T) {
 
 	// It ends and the container waits: the same execution, now the previous run.
 	h.moveTo(t, traceWaiting)
-	if a := decodeViewer(t, h.viewer("current", latest)); a.Source != "previous" || !a.Moved || !strings.Contains(a.Logs, "RuntimeError") {
+	if a := decodeViewer(t, h.viewer("current", latest)); a.Source != "previous" || !a.Moved || !strings.Contains(a.Logs, "TypeError") {
 		t.Fatalf("waiting, selected run: %+v", a)
 	}
 	if w := h.viewer("current", ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "waiting to restart") {
@@ -243,7 +243,7 @@ func TestTraceLabRunSelection(t *testing.T) {
 
 	// A new run starts: the latest failed run is still the previous run.
 	h.moveTo(t, traceRunning)
-	if a := decodeViewer(t, h.viewer("current", latest)); a.Source != "previous" || !strings.Contains(a.Logs, "RuntimeError") {
+	if a := decodeViewer(t, h.viewer("current", latest)); a.Source != "previous" || !strings.Contains(a.Logs, "TypeError") {
 		t.Fatalf("running, selected run: %+v", a)
 	}
 
@@ -296,7 +296,7 @@ func TestViewerReadIsBoundToItsExecution(t *testing.T) {
 		wantLog, refuse string
 	}{
 		{name: "unchanged during the read", from: traceWaiting, run: "previous", execution: latest,
-			wantLog: "RuntimeError: synthetic trace failure"},
+			wantLog: `TypeError: can only concatenate str (not "NoneType") to str`},
 		{name: "previous run, two restarts during the read", from: traceWaiting, run: "previous", execution: latest,
 			during: func(h *traceLabHarness) { h.moveTo(t, traceRestarted) }, refuse: "INFO starting trace"},
 		{name: "current run, restart during the read", from: traceTerminated, run: "current", execution: latest,
@@ -306,7 +306,7 @@ func TestViewerReadIsBoundToItsExecution(t *testing.T) {
 		{name: "current run, runtime error for the run after it", from: traceTerminated, run: "current", execution: latest,
 			during: func(h *traceLabHarness) { h.moveTo(t, traceRestarted) }, refuse: "unable to retrieve"},
 		{name: "pod replaced during the read", from: traceWaiting, run: "previous", execution: latest,
-			during: replace, refuse: "RuntimeError"},
+			during: replace, refuse: "TypeError"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -447,7 +447,7 @@ func TestTraceLabCredentialNeverLeaves(t *testing.T) {
 		t.Fatal("no incident store")
 	}
 	for i, out := range outputs {
-		if strings.Contains(out, traceCredential) || strings.Contains(out, "db_password") {
+		if strings.Contains(out, traceCredential) || strings.Contains(out, "password=") {
 			t.Fatalf("output %d carries the planted credential", i)
 		}
 	}
@@ -531,7 +531,7 @@ func TestTraceLabCredentialNeverReachesAI(t *testing.T) {
 				t.Fatal(err)
 			}
 			evidence, _ := json.Marshal(items)
-			if mode == aianalysis.LogTransmissionExcerpts && !strings.Contains(string(evidence), "RuntimeError: synthetic trace failure") {
+			if mode == aianalysis.LogTransmissionExcerpts && !strings.Contains(string(evidence), `TypeError: can only concatenate str`) {
 				t.Fatalf("no excerpt was shared, so nothing was checked: %s", evidence)
 			}
 			outputs := []string{string(evidence)}
@@ -547,7 +547,8 @@ func TestTraceLabCredentialNeverReachesAI(t *testing.T) {
 				t.Fatal("the run's log was never read, so nothing was checked")
 			}
 			for i, out := range outputs {
-				if strings.Contains(out, traceCredential) || strings.Contains(out, "db_password") {
+				// An excerpt keeps the failing expression, with the value redacted.
+				if strings.Contains(out, traceCredential) || strings.Count(out, "password=") != strings.Count(out, "password=[REDACTED]") {
 					t.Fatalf("AI output %d carries the planted credential", i)
 				}
 			}

@@ -26,7 +26,7 @@ const (
 	traceLabUID  = "uid-trace-live"
 	// traceCredential is planted in the traceback's source line, as the lab
 	// plants a credential-shaped assignment in a code comment.
-	traceCredential = "OPSCART-SYNTHETIC-CREDENTIAL-7Q2X9"
+	traceCredential = "TEST-SENTINEL"
 )
 
 var (
@@ -36,13 +36,15 @@ var (
 	traceAfterRun  = "docker://c0ffee000002" + strings.Repeat("0", 52)
 )
 
-// traceLabTraceback is the latest run's whole log, five stamped lines.
+// traceLabTraceback is the latest run's whole log, five stamped lines: the
+// lab's check.py traceback as Python 3.11 and later print it, with the
+// caret line under the failing expression.
 func traceLabTraceback() []byte {
 	return []byte(stamped(`Traceback (most recent call last):`,
-		`  File "/app/trace.py", line 9, in <module>`,
-		`    run()  # db_password = "`+traceCredential+`"`,
-		`  File "/app/trace.py", line 6, in run`,
-		`RuntimeError: synthetic trace failure`))
+		`  File "/tmp/check.py", line 3, in <module>`,
+		`    result = prefix + required_value  # password=`+traceCredential,
+		`             ~~~~~~~^~~~~~~~~~~~~~~~`,
+		`TypeError: can only concatenate str (not "NoneType") to str`))
 }
 
 // traceLabState names the moments the pod is observed in.

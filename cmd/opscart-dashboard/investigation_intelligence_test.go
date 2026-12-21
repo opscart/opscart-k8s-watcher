@@ -104,10 +104,9 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 				want: []string{"Exit code 1", "Container trace in CrashLoopBackOff", "--previous"}},
 			after: state{headline: "Container trace exits with code 1", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + previous run logs", action: "Analyze again",
-				want: []string{"6 lines examined, no signal recognized · no log finding",
-					"Logs were examined, but OpsCart recognized no failure it can interpret. That is not evidence of a healthy application.",
-					"Previous container log"},
-				forbid: []string{"TypeError", "NoneType", "Recommended fix"}},
+				want: []string{"6 lines examined, 1 signal recognized · 1 log finding", "Unhandled TypeError",
+					"TypeError at main.py line 8", "TypeError at main.py:8", "Possible relationship", "Previous container log"},
+				forbid: []string{"NoneType", "Recommended fix", "Logs were examined, but"}},
 		},
 		"missing-pvc-lab": {
 			before: state{headline: "Pod cannot be scheduled", outcome: "Supported finding", coverage: "Kubernetes evidence only",
