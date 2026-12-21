@@ -880,7 +880,8 @@ func crashLoopPod(name, namespace string) *corev1.Pod {
 
 // runningNotReadyPod builds a pod caught mid-Running with a high restart
 // count and a not-ready container — the alternate state the same
-// probe-killed pod flickers into on the next scan.
+// probe-killed pod flickers into on the next scan. Its container defines the
+// liveness probe that kills it.
 func runningNotReadyPod(name, namespace string) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -888,6 +889,7 @@ func runningNotReadyPod(name, namespace string) *corev1.Pod {
 			Namespace:         namespace,
 			CreationTimestamp: metav1.Time{Time: time.Now().Add(-48 * time.Hour)},
 		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", LivenessProbe: &corev1.Probe{}}}},
 		Status: corev1.PodStatus{
 			Phase: corev1.PodRunning,
 			ContainerStatuses: []corev1.ContainerStatus{

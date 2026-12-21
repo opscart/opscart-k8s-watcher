@@ -11,6 +11,8 @@
   var container = $('inv-log-container');
   var source = $('inv-log-source');
   var previous = $('inv-log-previous');
+  var currentRun = $('inv-log-current');
+  var refresh = $('inv-log-refresh');
   var load = $('inv-log-load');
   var output = $('inv-log-output');
   var error = $('inv-log-error');
@@ -44,11 +46,12 @@
     status.hidden = !text;
   }
 
-  function showError(state, text) {
+  function showError(state, text, stale) {
     setStatus(state, '');
     error.dataset.state = state;
     error.textContent = text;
     error.hidden = false;
+    if (refresh) refresh.hidden = !stale;
   }
 
   function clearLogs() {
@@ -59,6 +62,7 @@
     output.hidden = true;
     error.textContent = '';
     error.hidden = true;
+    if (refresh) refresh.hidden = true;
     count.textContent = '';
     search.value = '';
     search.disabled = true;
@@ -66,18 +70,47 @@
     marks = [];
     current = -1;
     showMatches();
-    load.disabled = false;
     load.textContent = 'Load logs';
-    setStatus('idle', 'Choose a container and run, then load logs. Nothing is read until you do.');
+    var none = !runOf(source.value);
+    load.disabled = none;
+    setStatus('idle', none ? '' : 'Choose a container and run, then load logs. Nothing is read until you do.');
   }
 
-  function syncSource() {
-    var selected = container.options[container.selectedIndex];
-    previous.disabled = selected.dataset.previous !== 'true';
-    if (previous.disabled && source.value === 'previous') source.value = 'current';
-    note.hidden = !previous.disabled;
-    note.textContent = previous.disabled ? 'Previous run unavailable: Kubernetes reports 0 restarts for ' +
-      selected.value + ', so there is no previous run to read.' : '';
+  // The runs Kubernetes reported for each container when the page loaded,
+  // each bound to its execution (investigation_runs.go).
+  function selectedContainer() { return container.options[container.selectedIndex]; }
+  function runOf(run) {
+    var d = selectedContainer().dataset;
+    var execution = run === 'previous' ? d.previousExecution : d.currentExecution;
+    return execution ? { execution: execution, label: run === 'previous' ? d.previousLabel : d.currentLabel } : null;
+  }
+
+  // syncSource offers only the runs the selected container has, labelled
+  // with when they ran, and selects the default run when the selection is
+  // not one of them (or the container changed).
+  function syncSource(reset) {
+    var selected = selectedContainer();
+    var cur = runOf('current'), prev = runOf('previous');
+    var none = !cur && !prev;
+    currentRun.disabled = !cur;
+    previous.disabled = !prev;
+    // A container with no run offers one disabled choice that says so,
+    // rather than two runs that are each "not available".
+    previous.hidden = none;
+    currentRun.textContent = none ? 'No container run available' : cur ? cur.label : 'Current run · not available';
+    previous.textContent = prev ? prev.label : 'Previous run · not available';
+    source.disabled = none;
+    if (reset || !runOf(source.value)) source.value = selected.dataset.default || (cur || none ? 'current' : 'previous');
+    var text = '';
+    if (!cur && !prev) {
+      text = 'Kubernetes reports no run of ' + selected.value + ' with a log yet, so there is nothing to read.';
+    } else if (!cur) {
+      text = selected.value + ' is waiting to restart, so it has no current run. Its latest run is the previous run.';
+    } else if (!prev && Number(selected.dataset.restarts) > 0) {
+      text = 'Previous run unavailable: Kubernetes reports no earlier run of ' + selected.value + ' to read.';
+    }
+    note.textContent = text;
+    note.hidden = !text;
   }
 
   function levelOf(text) {
@@ -168,10 +201,11 @@
     return parts.join(' · ') + '.';
   }
 
-  function show(raw, name, run) {
+  function show(raw, name, run, moved) {
     loaded = { raw: raw, lines: parse(raw), container: name, run: run };
     var bytes = new Blob([raw]).size;
-    count.textContent = describe(loaded.lines.length, bytes, name, run);
+    count.textContent = describe(loaded.lines.length, bytes, name, run) + (moved ?
+      ' This is the run selected as current: it has since ended, and Kubernetes now reports it as the previous run.' : '');
     if (!loaded.lines.length) {
       setStatus('empty', 'Kubernetes returned no log output for the ' + run + ' run of ' + name + '.');
       return;
@@ -192,7 +226,11 @@
     if (/permission denied/i.test(message) || response.status === 403) {
       return ['denied', 'Log access denied. ' + message + ' OpsCart’s Kubernetes identity may not read logs for this pod.'];
     }
-    if (response.status === 404 || response.status === 409) return ['unavailable', 'Logs unavailable. ' + message];
+    if (payload && payload.reason === 'log_unavailable') {
+      return ['unavailable', 'Log unavailable. ' + message + ' Nothing was loaded: Kubernetes keeps the logs of only a limited number of ended runs, so an older run’s log may already be removed.', true];
+    }
+    if (response.status === 409) return ['unavailable', 'Logs unavailable. ' + message, true];
+    if (response.status === 404) return ['unavailable', 'Logs unavailable. ' + message];
     return ['failed', 'Logs could not be loaded. ' + message];
   }
 
@@ -203,6 +241,8 @@
     inflight = controller;
     var name = container.value;
     var run = source.value;
+    var selectedRun = runOf(run);
+    if (!selectedRun) return;
     load.disabled = true;
     load.textContent = 'Loading…';
     setStatus('loading', 'Loading the ' + run + ' run of ' + name + '…');
@@ -212,7 +252,8 @@
       pod: panel.dataset.pod,
       type: panel.dataset.issueType,
       container: name,
-      previous: String(run === 'previous')
+      previous: String(run === 'previous'),
+      execution: selectedRun.execution
     });
     var response, payload = null;
     try {
@@ -233,13 +274,17 @@
     if (token !== request) return;
     inflight = null;
     load.disabled = false;
-    if (!response.ok || !payload || payload.container !== name || payload.source !== run) {
+    // The read must be of the selected execution: under its own name, or as
+    // the previous run once the selected current run has ended.
+    var matches = payload && payload.container === name && payload.execution === selectedRun.execution &&
+      (payload.source === run || (payload.moved && run === 'current' && payload.source === 'previous'));
+    if (!response.ok || !matches) {
       var f = response.ok ? ['failed', 'Logs could not be loaded. The response did not match the selection.'] : failure(response, payload);
-      showError(f[0], f[1]);
+      showError(f[0], f[1], f[2]);
       load.textContent = 'Load logs';
       return;
     }
-    show(payload.logs || '', name, run);
+    show(payload.logs || '', name, payload.source, payload.moved);
     load.textContent = 'Refresh logs';
   }
 
@@ -255,9 +300,10 @@
     expand.setAttribute('aria-label', on ? 'Restore log viewer' : 'Expand log viewer');
   }
 
-  syncSource();
+  syncSource(false);
+  clearLogs();
   load.addEventListener('click', fetchLogs);
-  container.addEventListener('change', function () { syncSource(); clearLogs(); });
+  container.addEventListener('change', function () { syncSource(true); clearLogs(); });
   source.addEventListener('change', clearLogs);
   search.addEventListener('input', function () { if (loaded) render(); });
   search.addEventListener('keydown', function (event) {
@@ -293,7 +339,7 @@
   document.querySelectorAll('[data-log-jump]').forEach(function (link) {
     link.addEventListener('click', function (event) {
       event.preventDefault();
-      if (link.dataset.logJump === 'previous' && !previous.disabled) source.value = 'previous';
+      if (runOf(link.dataset.logJump)) source.value = link.dataset.logJump;
       panel.scrollIntoView({ block: 'start' });
       fetchLogs();
     });

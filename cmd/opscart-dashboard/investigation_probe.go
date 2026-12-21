@@ -30,13 +30,13 @@ func probeInvestigationHints(pod *corev1.Pod, target string) []investigationHint
 		Confidence: "high",
 		Title:      "Check the probe failure event",
 		Reason:     "The kubelet event identifies the probe and its observed failure. Compare it with the handler configured on the affected container.",
-		Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
+		Command:    fmt.Sprintf("kubectl describe pod %s -n %s", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 	}
 	for _, status := range pod.Status.ContainerStatuses {
 		if status.Name != target {
 			continue
 		}
-		logs := fmt.Sprintf("kubectl logs %s -n %s -c %s", pod.Name, pod.Namespace, target)
+		logs := fmt.Sprintf("kubectl logs %s -n %s -c %s", shellQuote(pod.Name), shellQuote(pod.Namespace), shellQuote(target))
 		if !status.Ready && status.State.Running != nil {
 			return []investigationHint{{
 				Confidence: "high",

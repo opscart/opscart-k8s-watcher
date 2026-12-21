@@ -174,7 +174,7 @@ func TestLocalAnalysisRejectsStaleOrMismatchedTargets(t *testing.T) {
 		{"other workload", waitingNew, analysisForm(waitingNew, "Deployment/trace", "trace", "previous", "containerd://trace-1-11"), http.StatusConflict},
 		{"unknown container", waitingNew, analysisForm(waitingNew, "Pod/trace-1", "sidecar", "previous", "containerd://trace-1-11"), http.StatusNotFound},
 		{"run restarted since the page", waitingNew, analysisForm(waitingNew, "Pod/trace-1", "trace", "previous", "containerd://trace-1-10"), http.StatusConflict},
-		{"current run while backing off", waitingNew, analysisForm(waitingNew, "Pod/trace-1", "trace", "current", "containerd://trace-1-11"), http.StatusConflict},
+		{"current run while backing off", waitingNew, analysisForm(waitingNew, "Pod/trace-1", "trace", "current", "containerd://trace-1-12"), http.StatusConflict},
 		{"no previous run", running, analysisForm(running, "Pod/web-1", "app", "previous", "containerd://app-now"), http.StatusConflict},
 		{"never started", pending, analysisForm(pending, "Pod/pvc-1", "app", "current", "containerd://none"), http.StatusConflict},
 	}

@@ -121,8 +121,14 @@ type investigationPageData struct {
 	// viewer: "disabled" (log preview is off) or "inactive" (the finding is
 	// not in the latest scan). Empty when logs are available.
 	LogsUnavailableReason string
-	WorkloadLabel         string
-	TrackingLabel         string
+	// FindingActive reports that the latest scan lists this finding for the
+	// pod; StaleFinding describes a live page whose finding is not listed.
+	FindingActive bool
+	StaleFinding  *staleFinding
+	// CommandNote explains a command context placeholder, once per page.
+	CommandNote   string
+	WorkloadLabel string
+	TrackingLabel string
 	// LegacyIdentity names the name-grouped workload record this Pod-scoped
 	// pod's legacy key reaches: it may hold the pod's findings from before
 	// ownership was verified, or belong to another workload. It is
@@ -282,13 +288,13 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Evaluate a default-deny NetworkPolicy",
 			Reason:     "Review existing NetworkPolicy selectors and intended ingress and egress controls before considering a default-deny policy.",
-			Command:    fmt.Sprintf("kubectl get networkpolicies -n %s", namespace),
+			Command:    fmt.Sprintf("kubectl get networkpolicies -n %s", shellQuote(namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
 			Title:      "Review pods and intended network access",
 			Reason:     "Confirm the pod count and whether any of them handle sensitive data or traffic.",
-			Command:    fmt.Sprintf("kubectl get pods -n %s", namespace),
+			Command:    fmt.Sprintf("kubectl get pods -n %s", shellQuote(namespace)),
 		})
 
 	case "idle_namespace":
@@ -296,7 +302,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "medium",
 			Title:      "Confirm this namespace is genuinely unused",
 			Reason:     "Idle namespaces consuming resources may be forgotten test environments or decommissioned projects.",
-			Command:    fmt.Sprintf("kubectl get all -n %s", namespace),
+			Command:    fmt.Sprintf("kubectl get all -n %s", shellQuote(namespace)),
 		})
 
 	case "crash_loop":
@@ -304,7 +310,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Check previous container logs",
 			Reason:     "Container is exiting after start — previous logs capture the failure before restart.",
-			Command:    fmt.Sprintf("kubectl logs %s -n %s --previous", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl logs %s -n %s --previous", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		if restarts > 100 {
 			hints = append(hints, investigationHint{
@@ -320,7 +326,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "medium",
 			Title:      "Verify ConfigMaps and Secrets exist",
 			Reason:     "Missing or misconfigured references cause immediate container exit with no log output.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
@@ -331,7 +337,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "low",
 			Title:      "Check for OOMKill in events",
 			Reason:     "If memory limit is too low, container is killed before writing logs.",
-			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", pod.Namespace, pod.Name),
+			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", shellQuote(pod.Namespace), shellQuote(pod.Name)),
 		})
 
 	case "image_pull_backoff":
@@ -339,13 +345,13 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Verify image tag exists in registry",
 			Reason:     "Deleted or mistyped image tags are the most common cause of ImagePullBackOff.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "high",
 			Title:      "Check imagePullSecrets in namespace",
 			Reason:     "Private registries require a valid pull secret referenced by the pod spec.",
-			Command:    fmt.Sprintf("kubectl get secrets -n %s", pod.Namespace),
+			Command:    fmt.Sprintf("kubectl get secrets -n %s", shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
@@ -358,7 +364,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Memory limit is below actual usage",
 			Reason:     "Container was killed by the kernel OOM killer — raise resources.limits.memory.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
@@ -376,21 +382,13 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Confirm privileged mode is actually required",
 			Reason:     "Most workloads do not need privileged: true — verify with the owning team.",
-			Command: fmt.Sprintf(
-				"kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tprivileged=\"}{.securityContext.privileged}{\"\\n\"}{end}'",
-				pod.Name,
-				pod.Namespace,
-			),
+			Command:    fmt.Sprintf("kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tprivileged=\"}{.securityContext.privileged}{\"\\n\"}{end}'", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
 			Title:      "Replace with specific capabilities",
 			Reason:     "Use securityContext.capabilities.add for specific needs instead of full privileged access.",
-			Command: fmt.Sprintf(
-				"kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tadd=\"}{.securityContext.capabilities.add}{\"\\tdrop=\"}{.securityContext.capabilities.drop}{\"\\n\"}{end}'",
-				pod.Name,
-				pod.Namespace,
-			),
+			Command:    fmt.Sprintf("kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tadd=\"}{.securityContext.capabilities.add}{\"\\tdrop=\"}{.securityContext.capabilities.drop}{\"\\n\"}{end}'", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 	case "probe_failure":
 		hints = probeInvestigationHints(pod, containerName)
@@ -400,7 +398,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "medium",
 			Title:      "Inspect pod events",
 			Reason:     "Events contain the most recent failure reason from the Kubernetes control plane.",
-			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", pod.Namespace, pod.Name),
+			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", shellQuote(pod.Namespace), shellQuote(pod.Name)),
 		})
 	}
 	for i := range hints {
@@ -948,10 +946,10 @@ func (srv *server) handleNodeInvestigation(w http.ResponseWriter, ctx, nodeName,
 	data.PodName = nodeName // retained as the existing page-title value
 	data.WorkloadLabel = "Node/" + nodeName
 	data.TrackingLabel = "Node condition scoped"
-	data.DescribeCommand = fmt.Sprintf("kubectl describe node %s", nodeName)
+	data.DescribeCommand = "kubectl describe node " + shellQuote(nodeName)
 	data.Commands = []string{
 		data.DescribeCommand,
-		fmt.Sprintf("kubectl get pods -A --field-selector spec.nodeName=%s -o wide", nodeName),
+		"kubectl get pods -A --field-selector " + shellQuote("spec.nodeName="+nodeName) + " -o wide",
 	}
 	data.Severity, _ = nodeWarRoomSeverity(issueType)
 	fp := store.Fingerprint("cluster", "Node", nodeName, issueType)
@@ -989,7 +987,7 @@ func (srv *server) handleNodeInvestigation(w http.ResponseWriter, ctx, nodeName,
 	} else {
 		data.OperationalSummary = "No active Kubernetes condition is currently reported for this node."
 	}
-	renderInvestigation(w, data)
+	srv.renderInvestigation(w, data)
 }
 
 func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Request) {
@@ -1070,7 +1068,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 			data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 		}
 		srv.loadTimeline(&data, ctx, fp)
-		renderInvestigation(w, data)
+		srv.renderInvestigation(w, data)
 		return
 	}
 
@@ -1114,15 +1112,15 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		data.NotFound = true
 		data.Hints = []investigationHint{
 			{Confidence: "high", Title: "Pod no longer exists", Reason: "This pod may have been deleted or recreated with a new name since the last scan."},
-			{Confidence: "high", Title: "Check current pods in namespace", Reason: "A replacement pod likely exists with a different suffix.", Command: fmt.Sprintf("kubectl get pods -n %s", namespace)},
-			{Confidence: "medium", Title: "Check recent events", Reason: "Events may show why the pod was terminated.", Command: fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace)},
+			{Confidence: "high", Title: "Check current pods in namespace", Reason: "A replacement pod likely exists with a different suffix.", Command: "kubectl get pods -n " + shellQuote(namespace)},
+			{Confidence: "medium", Title: "Check recent events", Reason: "Events may show why the pod was terminated.", Command: "kubectl get events -n " + shellQuote(namespace) + " --sort-by='.lastTimestamp'"},
 		}
 		for i := range data.Hints {
 			data.Hints[i].Step = i + 1
 		}
 		data.Commands = []string{
-			fmt.Sprintf("kubectl get pods -n %s", namespace),
-			fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace),
+			"kubectl get pods -n " + shellQuote(namespace),
+			"kubectl get events -n " + shellQuote(namespace) + " --sort-by='.lastTimestamp'",
 		}
 		// The pod is gone, but its retained incident history is not. The
 		// scan may still hold its last resolved ownership.
@@ -1134,7 +1132,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		}
 		srv.loadTimeline(&data, ctx, fp)
 		data.RecordedSeverity = lastRecordedSeverity(data.Timeline)
-		renderInvestigation(w, data)
+		srv.renderInvestigation(w, data)
 		return
 	}
 
@@ -1184,8 +1182,11 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	populateInvestigationLogContainers(&data, pod)
-	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 &&
-		isActiveInvestigationTarget(scan, namespace, podName, issueType)
+	data.FindingActive = isActiveInvestigationTarget(scan, namespace, podName, issueType)
+	if !data.FindingActive {
+		data.StaleFinding = staleFindingFor(scan, ctx, from, namespace, podName, issueType)
+	}
+	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 && data.FindingActive
 	switch {
 	case data.LogsAvailable || len(data.LogContainers) == 0:
 	case !srv.logsEnabled:
@@ -1206,7 +1207,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	podOwnership := ownerResolver.identify(pod)
 	data.OwnerKind, data.OwnerName = ownerResolver.resolve(pod)
 	data.WorkloadLabel, data.TrackingLabel = investigationIdentityLabels(podOwnership, podName)
-	data.DescribeCommand = fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace)
+	data.DescribeCommand = "kubectl describe pod " + shellQuote(podName) + " -n " + shellQuote(namespace)
 	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName, string(pod.UID))
 	data.Events = recentPodEvents(rawEvents, 10, time.Now())
 	if eventsErr != nil {
@@ -1216,7 +1217,6 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.FailureEvidence = buildFailureEvidence(issueType, pod, data.ContainerName, rawEvents, eventsErr == nil, time.Now())
 	data.LocalDiagnosis = srv.pageLocalDiagnosis(ctx, pod, podOwnership, rawEvents, eventsErr, time.Now().UTC())
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
-	data.Hints = investigationHints(issueType, probeTarget, data.Restarts, pod, namespace)
 
 	// Blast radius
 	namespacePods, err := clientset.CoreV1().Pods(namespace).List(liveCtx, metav1.ListOptions{})
@@ -1261,23 +1261,28 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 
 	// Investigation commands
 	data.OperationalSummary = buildOperationalSummary(&data)
+	ns := shellQuote(namespace)
 	data.Commands = []string{
-		fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace),
-		fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s --sort-by='.lastTimestamp'", namespace, podName),
+		data.DescribeCommand,
+		"kubectl get events -n " + ns + " --field-selector " + shellQuote("involvedObject.name="+podName) + " --sort-by='.lastTimestamp'",
 	}
-	if issueType != store.IssueProbeFailure && data.Restarts > 0 {
-		data.Commands = append(data.Commands, fmt.Sprintf("kubectl logs %s -n %s --previous", podName, namespace))
+	// The log command reads the run the Evidence page would load for the
+	// focus container: the one that best investigates its latest failure.
+	if run := data.LogJumpRun(); run != "" && data.ContainerName != "" {
+		logs := "kubectl logs " + shellQuote(podName) + " -n " + ns + " -c " + shellQuote(data.ContainerName)
+		if run == "previous" {
+			logs += " --previous"
+		}
+		data.Commands = append(data.Commands, logs)
 	}
 	if data.OwnerKind == "Deployment" {
 		data.Commands = append(data.Commands,
-			fmt.Sprintf("kubectl rollout history deployment/%s -n %s", data.OwnerName, namespace),
-			fmt.Sprintf("kubectl get deployment %s -n %s -o yaml", data.OwnerName, namespace),
+			"kubectl rollout history "+shellQuote("deployment/"+data.OwnerName)+" -n "+ns,
+			"kubectl get deployment "+shellQuote(data.OwnerName)+" -n "+ns+" -o yaml",
 		)
 	}
-	data.Commands = append(data.Commands,
-		fmt.Sprintf("kubectl top pod %s -n %s", podName, namespace),
-	)
-	renderInvestigation(w, data)
+	data.Commands = append(data.Commands, "kubectl top pod "+shellQuote(podName)+" -n "+ns)
+	srv.renderInvestigation(w, data)
 }
 
 func effectiveContainerState(status corev1.ContainerStatus) string {
@@ -1315,6 +1320,7 @@ var getInvestigationTmpl = sync.OnceValue(func() *template.Template {
 				"templates/investigation_tabs.html",
 				"templates/investigation_header.html",
 				"templates/investigation_summary.html",
+				"templates/investigation_intelligence.html",
 				"templates/investigation_scope.html",
 				"templates/investigation_logs.html",
 				"templates/investigation_supporting.html",
@@ -1343,7 +1349,10 @@ func deriveCustomerImpact(ingresses []blastIngressRule, services []blastRadiusSe
 	return "unknown"
 }
 
-func renderInvestigation(w http.ResponseWriter, data investigationPageData) {
+// renderInvestigation renders an Evidence tab page. Every command it shows
+// names the cluster's kubeconfig context.
+func (srv *server) renderInvestigation(w http.ResponseWriter, data investigationPageData) {
+	srv.pageCommandContext(data.ClusterName, &data)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	var buf strings.Builder
@@ -1409,7 +1418,10 @@ func buildOperationalSummary(data *investigationPageData) string {
 			focus += fmt.Sprintf(" is %s old", data.PodAge)
 		}
 	}
-	focus += fmt.Sprintf(", and has restarted %d times.", data.Restarts)
+	if data.Restarts > 0 {
+		focus += fmt.Sprintf(", and has restarted %d times", data.Restarts)
+	}
+	focus += "."
 	return summary + focus
 }
 

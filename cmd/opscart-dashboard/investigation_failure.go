@@ -101,6 +101,10 @@ func probeKindOf(message string) (kind, output string) {
 
 func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, eventsKnown bool, now time.Time) *failureEvidence {
 	out := &failureEvidence{Title: "Probe evidence"}
+	if c := applicationContainer(pod, focus); c != nil && c.ReadinessProbe == nil && c.LivenessProbe == nil && c.StartupProbe == nil {
+		out.Notes = []string{focus + " defines no readiness, liveness or startup probe, so Kubernetes has no probe of it that can fail."}
+		return out
+	}
 	if !eventsKnown {
 		out.Notes = []string{"Kubernetes events could not be read, so probe failure evidence is unknown."}
 		return out
@@ -349,4 +353,14 @@ func elapsedWords(d time.Duration) string {
 		unit += "s"
 	}
 	return formatCount(n) + " " + unit
+}
+
+// applicationContainer is the named application container of the pod spec.
+func applicationContainer(pod *corev1.Pod, name string) *corev1.Container {
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name == name {
+			return &pod.Spec.Containers[i]
+		}
+	}
+	return nil
 }

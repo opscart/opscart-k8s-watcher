@@ -1,31 +1,13 @@
-{{/* Top of a live workload page, each section full width at its natural
-     height: the most specific observed failure, the focus container's
-     current state as a wrapping grid of labelled values, then the first
-     recommended check. All of it comes from the pod and events already read. */}}
+{{/* Current observation of a live workload page, full width below OpsCart
+     Intelligence: the focus container's state as a wrapping grid of labelled
+     values, then the most specific failure evidence the pod and its events
+     support. All of it comes from the pod and events already read. */}}
 {{define "inv-summary"}}
-<div class="inv-top inv-stack">
-  <section class="oc-panel inv-failure" data-sev="{{.SeverityLabel}}" aria-labelledby="inv-failure-title">
-    <p class="inv-eyebrow">{{issueTypeLabel .IssueType}}</p>
-    {{if .Observation}}
-    <h2 id="inv-failure-title">{{.FailureHeadline}}</h2>
-    <ul class="inv-facts">{{range .SummaryFacts}}<li>{{.}}</li>{{end}}</ul>
-    {{else}}
-    <h2 id="inv-failure-title">Current container state not available</h2>
-    {{if .OperationalSummary}}<p>{{.OperationalSummary}}</p>{{end}}
-    {{end}}
-    {{with .FailureEvidence}}
-    <div class="inv-evidence" role="group" aria-labelledby="inv-evidence-title">
-      <h3 id="inv-evidence-title">{{.Title}}</h3>
-      {{if .Rows}}<div class="inv-rows">{{range .Rows}}{{template "inv-row" .}}{{end}}</div>{{end}}
-      {{range .Notes}}<p class="inv-note">{{.}}</p>{{end}}
-    </div>
-    {{end}}
-    {{if and .LogsAvailable (not .PrimaryHint)}}<div class="inv-card-end">{{template "inv-log-jump" .}}</div>{{end}}
-  </section>
-
+<div class="inv-stack">
   <section class="oc-panel inv-observe" aria-labelledby="inv-observe-title">
     <div class="oc-head"><h2 id="inv-observe-title">Current observation</h2>
       {{with .Observation}}<span class="inv-ready" data-ready="{{.Ready}}">{{.ReadyLabel}}</span>{{end}}</div>
+    {{if not .Observation}}<p class="inv-empty" data-state="unavailable">Current container state not available.{{with .OperationalSummary}} {{.}}{{end}}</p>{{end}}
     <div class="inv-rows">
       {{with .Observation}}
       {{template "inv-row" (rowOf "Pod phase" .PodPhase)}}
@@ -35,7 +17,7 @@
       {{if .StartedAt}}{{template "inv-row" (rowOf "Running since" .StartedAt)}}{{end}}
       {{if eq .State "Waiting"}}{{template "inv-row" (rowOf "Waiting reason" .WaitingReason)}}{{end}}
       {{if eq .State "Terminated"}}{{template "inv-row" (rowOf "Termination" (printf "%s · exit code %s" (or .TerminatedReason "Terminated") .TerminatedExit))}}{{if .TerminatedAt}}{{template "inv-row" (rowOf "Terminated at" .TerminatedAt)}}{{end}}{{end}}
-      {{if .StatusReported}}{{template "inv-row" (rowOf "Last termination" (or .LastTermination "None reported"))}}{{if .LastTerminationAt}}{{template "inv-row" (rowOf "Last termination at" .LastTerminationAt)}}{{end}}{{end}}
+      {{if and .StatusReported (or .LastTermination .Restarts)}}{{template "inv-row" (rowOf "Last termination" (or .LastTermination "None reported"))}}{{if .LastTerminationAt}}{{template "inv-row" (rowOf "Last termination at" .LastTerminationAt)}}{{end}}{{end}}
       {{template "inv-row" (rowOf "Container ready" .Ready)}}
       {{if .StatusReported}}{{template "inv-row" (rowOf "Restarts" (count .Restarts))}}{{else}}{{template "inv-row" (rowOf "Restarts" "")}}{{end}}
       {{if and .StatusReported (not .InitContainer) (ne $.Restarts .Restarts)}}{{template "inv-row" (rowOf "Restarts, all containers" (count $.Restarts))}}{{end}}
@@ -48,29 +30,29 @@
       {{template "inv-row" (rowOf "Pod age" .PodAge)}}
       {{template "inv-row" (rowOf "Tracking" .TrackingLabel)}}
       {{if .FirstDetected}}{{template "inv-row" (rowOf "First detected" .FirstDetected)}}{{end}}
-      {{if .LegacyIdentity}}{{template "inv-row" (rowOf "Unverified history" (printf "%s · record grouped by name that may hold this pod's findings from before ownership was verified, or another workload's; kept in Incidents, not used here" .LegacyIdentity))}}{{end}}
+      {{with .LegacyIdentity}}{{template "inv-legacy-row" .}}{{end}}
     </div>
-    {{with .ObservationCommand}}<div class="inv-card-end">{{template "inv-command" .}}</div>{{end}}
+    {{with .FailureEvidence}}
+    <div class="inv-evidence" role="group" aria-labelledby="inv-evidence-title">
+      <h3 id="inv-evidence-title">{{.Title}}</h3>
+      {{if .Rows}}<div class="inv-rows">{{range .Rows}}{{template "inv-row" .}}{{end}}</div>{{end}}
+      {{range .Notes}}<p class="inv-note">{{.}}</p>{{end}}
+    </div>
+    {{end}}
+    {{if or .DescribeCommand (and .LogsAvailable .LogJumpRun)}}<div class="inv-card-end inv-observe-end">{{with .DescribeCommand}}{{template "inv-command" .}}{{end}}{{if and .LogsAvailable .LogJumpRun}}{{template "inv-log-jump" .}}{{end}}</div>{{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}{{end}}
   </section>
 </div>
-{{with .PrimaryHint}}
-<section class="oc-panel inv-check" aria-labelledby="inv-check-title">
-  <div class="inv-check-guide">
-    <h2 id="inv-check-title">Recommended check</h2>
-    <p><strong>{{.Title}}.</strong> {{.Reason}}</p>
-    {{if $.LogsAvailable}}{{template "inv-log-jump" $}}{{end}}
-  </div>
-  {{if .Command}}<div class="inv-check-cmd">{{template "inv-command" .Command}}</div>{{end}}
-</section>
-{{end}}
 {{end}}
 
 {{/* Jump to the log viewer and load the run the summary describes. */}}
-{{define "inv-log-jump"}}<a class="inv-jump" href="#container-logs" data-log-jump="{{if .PreviousRunReady}}previous{{else}}current{{end}}">{{if .PreviousRunReady}}View previous container logs{{else}}View current container logs{{end}} ↓</a>{{end}}
+{{define "inv-log-jump"}}<a class="inv-jump" href="#container-logs" data-log-jump="{{.LogJumpRun}}">View {{.LogJumpRun}} container logs ↓</a>{{end}}
 
 {{/* One key/value row. The markup is a stable contract for tests that read
      rows by key; an empty value is shown as "Not reported", never as zero. */}}
 {{define "inv-row"}}<div class="inv-row"><span class="inv-scope-key">{{.Key}}</span><span class="inv-scope-value{{if not .Value}} inv-unknown{{end}}">{{if .Value}}{{.Value}}{{else}}Not reported{{end}}</span></div>{{end}}
+
+{{/* A legacy name-grouped incident record: named briefly, explained on request. */}}
+{{define "inv-legacy-row"}}<div class="inv-row"><span class="inv-scope-key">Unverified history</span><span class="inv-scope-value">{{.}} · not used here<details class="inv-row-more"><summary>Why</summary><p>This record groups incidents by name. It may hold this pod's findings from before ownership was verified, or another workload's. It stays in Incidents and is not used in this investigation.</p></details></span></div>{{end}}
 
 {{/* A copyable read-only command. The copy button works through investigation.js. */}}
 {{define "inv-command"}}<div class="inv-cmd"><code>{{.}}</code><button type="button" class="inv-copy" data-copy="{{.}}" aria-label="Copy command">Copy</button></div>{{end}}
@@ -104,7 +86,7 @@
       {{else}}
       {{template "inv-row" (rowOf "Incident history" "No retained history for this incident")}}
       {{end}}
-      {{if .LegacyIdentity}}{{template "inv-row" (rowOf "Unverified history" (printf "%s · record grouped by name that may hold this pod's findings from before ownership was verified, or another workload's; kept in Incidents, not used here" .LegacyIdentity))}}{{end}}
+      {{with .LegacyIdentity}}{{template "inv-legacy-row" .}}{{end}}
     </div>
   </section>
 </div>

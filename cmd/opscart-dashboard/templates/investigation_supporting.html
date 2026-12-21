@@ -103,7 +103,7 @@
 {{end}}
 
 {{define "inv-related"}}
-<details class="oc-panel inv-fold">
+<details class="oc-panel inv-fold" id="related-resources">
   <summary><h2>Related resources</h2><span class="inv-muted">{{len .ConfigMaps}} ConfigMap{{if ne (len .ConfigMaps) 1}}s{{end}} · {{len .Secrets}} Secret{{if ne (len .Secrets) 1}}s{{end}} · {{len .PVCs}} PVC{{if ne (len .PVCs) 1}}s{{end}} referenced</span></summary>
   <div class="inv-related">
     <div><h3 class="inv-subhead">ConfigMaps</h3>{{if .ConfigMaps}}<ul>{{range .ConfigMaps}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}<p class="inv-muted">None referenced</p>{{end}}</div>

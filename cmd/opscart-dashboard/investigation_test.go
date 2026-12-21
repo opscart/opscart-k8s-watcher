@@ -299,7 +299,7 @@ func TestRenderInvestigationTemplate_NamespaceScoped(t *testing.T) {
 	data.OperationalSummary = buildOperationalSummary(&data)
 
 	rec := httptest.NewRecorder()
-	renderInvestigation(rec, data)
+	(&server{}).renderInvestigation(rec, data)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK rendering namespace-scoped template, got %d: %s", rec.Code, rec.Body.String())
@@ -323,7 +323,7 @@ func TestRenderInvestigationTemplateUsesFocusPodLabel(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	renderInvestigation(rec, data)
+	(&server{}).renderInvestigation(rec, data)
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, body)
@@ -457,6 +457,7 @@ func TestInvestigationWorkloadSectionsAndLabels(t *testing.T) {
 	assertInOrder(t, body,
 		`<h1>fraud-detection</h1>`,
 		`title="Incident classification">CrashLoopBackOff<`,
+		"OpsCart Intelligence",
 		"Current observation",
 		"Deployment scoped",
 		"Recent events",
@@ -464,8 +465,16 @@ func TestInvestigationWorkloadSectionsAndLabels(t *testing.T) {
 		"Related resources",
 		"Incident timeline",
 	)
-	if !strings.Contains(body, "Recommended check") || !strings.Contains(body, "Check logs") {
-		t.Errorf("workload page lost its recommended check")
+	// The generic, confidence-ranked hints are replaced by OpsCart
+	// Intelligence; without a local diagnosis it says so and draws no
+	// conclusion rather than falling back to them.
+	for _, gone := range []string{"Recommended check", "Recommended investigation", "Check logs"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("workload page still renders generic hint content %q", gone)
+		}
+	}
+	if !strings.Contains(body, `data-state="unavailable"`) || !strings.Contains(body, "OpsCart draws no conclusion from this evidence") {
+		t.Errorf("workload page without a local diagnosis lacks the evidence-based fallback")
 	}
 }
 
@@ -549,7 +558,7 @@ func TestFirstDetectedLabelIncludesAbsoluteAndRelativeDate(t *testing.T) {
 func renderInvestigationBody(t *testing.T, data investigationPageData) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	renderInvestigation(rec, data)
+	(&server{}).renderInvestigation(rec, data)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
 	}

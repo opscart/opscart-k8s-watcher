@@ -92,8 +92,8 @@ func (srv *server) renderRetainedInvestigation(w http.ResponseWriter, ctx string
 	data.OperationalSummary = fmt.Sprintf(
 		"Live details for this pod cannot be retrieved right now (%s). The information below is retained from earlier scans; the pod's current state is unknown.", reason)
 	data.Commands = []string{
-		fmt.Sprintf("kubectl describe pod %s -n %s", podName, data.Namespace),
-		fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s --sort-by='.lastTimestamp'", data.Namespace, podName),
+		"kubectl describe pod " + shellQuote(podName) + " -n " + shellQuote(data.Namespace),
+		"kubectl get events -n " + shellQuote(data.Namespace) + " --field-selector " + shellQuote("involvedObject.name="+podName) + " --sort-by='.lastTimestamp'",
 	}
-	renderInvestigation(w, data)
+	srv.renderInvestigation(w, data)
 }

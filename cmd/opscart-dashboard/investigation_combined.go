@@ -190,13 +190,22 @@ func (srv *server) investigateLocalLogs(ctx context.Context, client kubernetes.I
 	if !found {
 		return localLogInvestigation{}, errLocalContainerUnknown
 	}
-	runID, err := selectedRun(status, req.previous)
+	// The request names an execution. A selected current run that has since
+	// ended is the same execution, now read as the previous run; any other
+	// change refuses the request.
+	run := "current"
+	if req.previous {
+		run = "previous"
+	}
+	previous, err := resolveExecution(status, run, req.containerID)
 	if err != nil {
+		if _, currentErr := selectedRun(status, false); !req.previous && errors.Is(currentErr, errLocalCurrentNotRunning) {
+			return localLogInvestigation{}, errLocalCurrentNotRunning
+		}
 		return localLogInvestigation{}, err
 	}
-	if runID != req.containerID {
-		return localLogInvestigation{}, errLocalRunChanged
-	}
+	req.previous = previous
+	runID := req.containerID
 	before := runIdentity(*status)
 	events, eventsErr := listPodEvents(ctx, client, pod.Namespace, pod.Name, string(pod.UID))
 	ev := kubernetesEvidence{pod: pod, events: events, eventsErr: eventsErr, collectedAt: time.Now().UTC()}
@@ -208,9 +217,9 @@ func (srv *server) investigateLocalLogs(ctx context.Context, client kubernetes.I
 	read := localLogRead{container: req.container, containerID: runID, recency: recency}
 	opts := &corev1.PodLogOptions{Container: req.container, Previous: req.previous, Timestamps: true,
 		TailLines: int64Pointer(investigationLogTailLines), LimitBytes: int64Pointer(investigationLogMaxBytes)}
-	data, err := srv.podLogReader(ctx, client, pod.Namespace, pod.Name, opts)
+	data, err := srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
 	read.collectedAt = time.Now().UTC()
-	read.outcome = logReadOutcome(err)
+	read.outcome = logReadOutcome(err, runID)
 	if err == nil {
 		read.data, read.truncated = data, int64(len(data)) >= investigationLogMaxBytes
 		if !sameRun(ctx, pods, pod, req.container, before) {
@@ -241,8 +250,16 @@ type podGetter interface {
 	Get(context.Context, string, metav1.GetOptions) (*corev1.Pod, error)
 }
 
-// logReadOutcome classifies a log read's error without retaining it.
-func logReadOutcome(err error) investigation.ReadOutcome {
+// logReadOutcome classifies a log read's error without retaining it. A
+// kubelet retrieval error for the read's own execution means Kubernetes
+// retains no log for it; one naming another container is a failed read.
+func logReadOutcome(err error, containerID string) investigation.ReadOutcome {
+	if unavailable, attributed := kubeletLogUnavailable(err, containerID); unavailable {
+		if attributed {
+			return investigation.ReadUnavailable
+		}
+		return investigation.ReadFailed
+	}
 	switch {
 	case err == nil:
 		return investigation.ReadLines
@@ -264,15 +281,9 @@ func logReadOutcome(err error) investigation.ReadOutcome {
 func localLogTargets(pod *corev1.Pod) []diagLogTarget {
 	var out []diagLogTarget
 	for _, c := range podLogContainers(pod) {
-		_, status, _ := focusedLogTarget(pod, c.Name)
-		for _, previous := range []bool{true, false} {
-			if id, err := selectedRun(status, previous); err == nil {
-				run := "current"
-				if previous {
-					run = "previous"
-				}
-				out = append(out, diagLogTarget{Container: c.Name, Init: c.Init, Run: run, ContainerID: id})
-			}
+		for _, run := range c.Runs {
+			out = append(out, diagLogTarget{Container: c.Name, Init: c.Init, Run: run.Run, ContainerID: run.ContainerID,
+				preferred: run.Run == c.DefaultRun})
 		}
 	}
 	return slices.Clip(out[:min(len(out), maxLocalLogTargets)])

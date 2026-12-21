@@ -433,10 +433,17 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 	if !srv.requireReportingClusterForAI(w, cluster) {
 		return
 	}
-	logBytes, err := srv.podLogReader(requestCtx, clientset, selection.Issue.Namespace, selection.Issue.Resource, options)
+	logBytes, err := srv.readContainerLog(requestCtx, clientset, selection.Issue.Namespace, selection.Issue.Resource, options)
 	if err != nil {
 		if requestCtx.Err() == context.DeadlineExceeded {
 			writeWarRoomAIError(w, http.StatusGatewayTimeout, "log request timed out")
+			return
+		}
+		if unavailable, _ := kubeletLogUnavailable(err, ""); unavailable {
+			// The kubelet's error text is not container output: no signal is
+			// derived from it.
+			log.Printf("[%s] ai log signals: rejected reason=%s", displayName(cluster), aiReasonNoPreviousLogs)
+			writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonNoPreviousLogs, "Kubernetes no longer retains this run's log")
 			return
 		}
 		log.Printf("[%s] ai log signals: reading container logs: request failed", displayName(cluster))

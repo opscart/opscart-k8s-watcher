@@ -1,0 +1,98 @@
+/* OpsCart Intelligence panel at the top of a live workload's Evidence tab.
+   Scoped to .inv-intel; builds on the .inv and .oc-ui tokens. Findings sit
+   on the left, actions on the right; they stack below 1100px. */
+.inv-intel {border-left:3px solid var(--link);scroll-margin-top:1rem}
+.inv-intel-head {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .7rem;margin-bottom:.55rem}
+.inv-intel-head h2 {margin:0}
+.inv-intel-local {display:inline-flex;align-items:center;padding:.08rem .55rem;border:1px solid var(--rule);border-radius:999px;color:var(--quiet);font-size:.74rem;font-weight:650}
+.inv-intel-ai {margin-left:auto;font-size:.86rem;color:var(--link)}
+
+.inv-intel-meta {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .55rem;margin:0 0 .75rem!important;font-size:.82rem}
+.inv-intel-outcome,.inv-intel-coverage {display:inline-flex;align-items:center;gap:.35rem;padding:.1rem .6rem;border-radius:999px;border:1px solid var(--rule);font-weight:650;white-space:nowrap}
+.inv-intel-outcome {--tone:var(--quiet);color:var(--tone);border-color:color-mix(in srgb,var(--tone) 50%,transparent)}
+.inv-intel-outcome[data-outcome=diagnosis_supported] {--tone:var(--green)}
+.inv-intel-outcome[data-outcome=diagnosis_partial] {--tone:var(--yellow)}
+.inv-intel-coverage {color:var(--ink);background:#132238}
+.inv-intel-coverage[data-analyzed=true] {border-color:color-mix(in srgb,var(--link) 60%,transparent)}
+.inv-intel-run-note {color:var(--quiet)}
+
+.inv-intel-cols {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:1.1rem 1.5rem;align-items:start}
+.inv-intel-findings,.inv-intel-actions {min-width:0}
+.inv-intel h3.inv-intel-headline {font-size:1.28rem;line-height:1.3;margin:0 0 .35rem;overflow-wrap:anywhere}
+.inv-intel-summary {color:#d4def0;max-width:78ch;overflow-wrap:anywhere}
+.inv-intel-summary+.inv-intel-summary {margin-top:.4rem!important}
+.inv-intel-observed {margin-bottom:.35rem!important;font-weight:650;overflow-wrap:anywhere}
+.inv-intel-observed span {color:var(--quiet);font-weight:500;margin-right:.25rem}
+.inv-intel h4 {margin:1rem 0 .35rem;color:var(--quiet);font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em}
+.inv-intel-actions .inv-intel-action:first-child h4 {margin-top:0}
+
+.inv-intel-notice {margin-top:.6rem!important;padding:.5rem .75rem;border:1px solid var(--rule);border-radius:7px;background:#0a1626;color:#d4def0;font-size:.88rem}
+.inv-intel-notice[data-tone=bad] {border-color:color-mix(in srgb,var(--yellow) 55%,transparent);color:var(--yellow)}
+
+.inv-intel-list,.inv-intel-limits,.inv-intel-verify,.inv-intel-steps {margin:0;padding:0;list-style:none;display:grid;gap:.5rem}
+.inv-intel-list li {padding:.5rem .7rem;border:1px solid var(--rule);border-radius:7px;background:#0a1626;overflow-wrap:anywhere}
+.inv-intel-list li[data-source=logs] {border-left:3px solid var(--link);background:color-mix(in srgb,var(--link) 7%,#0a1626)}
+.inv-intel-list li[data-source=logs]>b {color:var(--ink);font-size:.98rem}
+.inv-intel-list p {margin-top:.2rem!important;color:#d4def0;font-size:.88rem}
+.inv-intel-src,.inv-intel-tag {display:inline-flex;padding:0 .45rem;border-radius:999px;font-size:.7rem;font-weight:700;vertical-align:.1em;white-space:nowrap}
+.inv-intel-src {color:var(--link);border:1px solid color-mix(in srgb,var(--link) 55%,transparent)}
+.inv-intel-tag {color:var(--quiet);border:1px solid var(--rule)}
+.inv-intel-limits li,.inv-intel-verify li {position:relative;padding-left:1rem;color:#d4def0;font-size:.88rem}
+.inv-intel-limits li::before {content:"";position:absolute;left:.15rem;top:.55em;width:.4rem;height:.4rem;border:1px solid var(--quiet);border-radius:50%}
+.inv-intel-verify li::before {content:"";position:absolute;left:.2rem;top:.55em;width:.32rem;height:.32rem;border-radius:50%;background:var(--quiet)}
+
+.inv-intel-relation {margin-top:.8rem;padding:.5rem .75rem;border:1px dashed var(--edge);border-radius:7px}
+.inv-intel-relation h4 {margin:0 0 .2rem}
+.inv-intel-relation p {color:#d4def0;font-size:.88rem}
+.inv-intel-about {color:var(--quiet)!important;font-size:.8rem!important;margin-top:.25rem!important;overflow-wrap:anywhere}
+
+.inv-intel-more {margin-top:.5rem}
+.inv-intel-more>summary {cursor:pointer;color:var(--link);font-size:.86rem;width:max-content;max-width:100%}
+.inv-intel-more>ul,.inv-intel-more>ol {margin-top:.5rem}
+.inv-intel-steps li {padding-top:.5rem;border-top:1px solid var(--rule)}
+
+.inv-intel-refs {display:flex;flex-wrap:wrap;gap:.4rem;margin:0;padding:0;list-style:none}
+.inv-intel-refs a {display:inline-flex;padding:.15rem .6rem;border:1px solid var(--rule);border-radius:6px;background:#0e1c2e;color:var(--ink);font-size:.8rem;font-family:var(--inv-mono);overflow-wrap:anywhere}
+.inv-intel-refs a:hover {border-color:var(--link);text-decoration:none}
+
+.inv-intel-actions {display:grid;gap:.8rem}
+.inv-intel-action {padding:.75rem .9rem;border:1px solid var(--rule);border-radius:8px;background:#0a1626;min-width:0}
+.inv-intel-action[data-kind=next] {border-left:3px solid var(--link)}
+.inv-intel-action[data-kind=fix] {border-left:3px solid var(--green)}
+.inv-intel-action>p,.inv-intel-steps p {color:#d4def0;font-size:.9rem;overflow-wrap:anywhere}
+.inv-intel-action h4 {margin-top:0}
+/* Verification spans both columns below them, so neither column trails. */
+.inv-intel-action[data-kind=verify] {margin-top:1rem}
+.inv-intel-action[data-kind=verify] .inv-intel-verify {grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:.4rem 1.5rem}
+/* A long next check shows three lines until the operator expands it; the
+   full text stays in the document. */
+.inv-intel-clamp[data-clamped=true] {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+.inv-intel-expand {margin:.25rem 0 .1rem;padding:0;border:0;background:none;color:var(--link);font:inherit;font-size:.84rem;cursor:pointer}
+.inv-intel-expand[hidden] {display:none}
+
+.inv-intel-controls {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .6rem}
+.inv-intel-controls[hidden] {display:none}
+.inv-intel-controls label {flex-basis:100%;color:var(--quiet);font-size:.8rem}
+.inv-intel-controls select {flex:1 1 12rem;width:auto}
+.inv-intel-target {flex:1 1 auto;font-family:var(--inv-mono);font-size:.84rem;overflow-wrap:anywhere}
+.inv-intel-run {padding:.45rem .9rem;border-radius:7px;font-weight:700;cursor:pointer;color:#fff;border:1px solid #808bff;background:#3a48c4}
+.inv-intel-run:hover:not(:disabled) {background:#4452d4}
+.inv-intel-run:disabled {cursor:not-allowed;opacity:.65}
+.inv-intel-privacy {margin-top:.5rem!important;color:var(--quiet);font-size:.8rem}
+.inv-intel-progress {margin-top:.45rem!important;color:var(--ink);font-size:.86rem}
+.inv-intel-error {margin-top:.45rem!important;color:var(--yellow);font-size:.86rem}
+
+.inv-intel-stale {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem;margin-bottom:.75rem;padding:.6rem .85rem;border:1px solid color-mix(in srgb,var(--yellow) 55%,transparent);border-radius:8px;background:color-mix(in srgb,var(--yellow) 8%,var(--panel))}
+.inv-intel-stale[hidden] {display:none}
+.inv-intel-stale p {flex:1 1 20rem}
+.inv-intel-refresh {font-weight:700}
+.inv-intel-body[data-stale=true] .inv-intel-cols {opacity:.6}
+
+@media(max-width:1100px){
+  .inv-intel-cols {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:760px){
+  .inv-intel-ai {margin-left:0;flex-basis:100%}
+  .inv-intel h3.inv-intel-headline {font-size:1.15rem}
+  .inv-intel-run {flex:1 1 100%}
+}

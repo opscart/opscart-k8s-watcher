@@ -128,6 +128,9 @@ type diagLogTarget struct {
 	Init        bool   `json:"init,omitempty"`
 	Run         string `json:"run"` // current or previous
 	ContainerID string `json:"container_id"`
+	// preferred marks the container's run that best investigates its latest
+	// failure (preferredRun); the panel selects it by default.
+	preferred bool
 }
 
 // pageLocalDiagnosis is the Kubernetes-only local investigation of the

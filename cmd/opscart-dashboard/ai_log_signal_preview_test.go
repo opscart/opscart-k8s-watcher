@@ -33,7 +33,11 @@ func aiLogSignalsCrashFixture(cluster string, appRestarts int32, appCrashLooping
 	const namespace = "payments"
 	const podName = "payments-0"
 
-	appStatus := corev1.ContainerStatus{Name: "app", RestartCount: appRestarts, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	appStatus := corev1.ContainerStatus{Name: "app", RestartCount: appRestarts, Ready: true, ContainerID: "containerd://app-now",
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	if appRestarts > 0 {
+		appStatus.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ContainerID: "containerd://app-before"}
+	}
 	if appCrashLooping {
 		appStatus.Ready = false
 		appStatus.State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
@@ -42,8 +46,10 @@ func aiLogSignalsCrashFixture(cluster string, appRestarts int32, appCrashLooping
 	statuses := []corev1.ContainerStatus{appStatus}
 	if includeIstioProxy {
 		containers = append(containers, corev1.Container{Name: istioProxyContainerName})
-		istioStatus := corev1.ContainerStatus{Name: istioProxyContainerName, RestartCount: istioRestarts, Ready: true}
+		istioStatus := corev1.ContainerStatus{Name: istioProxyContainerName, RestartCount: istioRestarts, Ready: true,
+			ContainerID: "containerd://proxy-now", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
 		if istioRestarts > 0 {
+			istioStatus.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ContainerID: "containerd://proxy-before"}
 			istioStatus.State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
 			istioStatus.Ready = false
 		}

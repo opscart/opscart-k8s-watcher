@@ -100,7 +100,7 @@ func TestLiveCombinedInvestigation(t *testing.T) {
 		t.Logf("== authorized log analysis: container=%s run=%s container_id=%s kubernetes requests=%d application log requests=%d",
 			target.Container, target.Run, shortID(target.ContainerID), guard.count()-requests, guard.logRequests()-logs)
 		if err != nil {
-			status, message := localAnalysisFailure(err)
+			status, _, message := localAnalysisFailure(err)
 			t.Fatalf("local log analysis rejected: %d %s", status, message)
 		}
 		combined = srv.localView(settings.context, inv.ev.pod, inv.identity, inv.ev, inv.diagnosis, "requested")

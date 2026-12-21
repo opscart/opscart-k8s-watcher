@@ -99,15 +99,16 @@ try {
       clip: { x: 0, y: full ? 0 : m.cssLayoutViewport.pageY, width, height, scale: 1 } });
     writeFileSync(join(shots, name + '.png'), Buffer.from(r.data, 'base64'));
   };
-  // The workload summary: the failure and the current observation, each full
-  // width at its natural height, the observation's labelled values in columns.
+  // The workload summary: OpsCart Intelligence and the current observation,
+  // each full width at its natural height, the observation's labelled values
+  // in columns.
   const summaryLayout = `(() => {
-    const top = document.querySelector('.inv-stack'), f = document.querySelector('.inv-failure'), o = document.querySelector('.inv-observe');
+    const top = document.querySelector('.inv-stack'), f = document.querySelector('.inv-intel'), o = document.querySelector('.inv-observe');
     if (!top || !f || !o) return null;
-    const slack = p => { const kids = [...p.children].filter(c => c.getClientRects().length), last = kids.at(-1);
+    const slack = p => { const kids = [...p.children].filter(c => c.getClientRects().length && !c.classList.contains('inv-sr')), last = kids.at(-1);
       return Math.round(p.getBoundingClientRect().bottom - parseFloat(getComputedStyle(p).paddingBottom) - last.getBoundingClientRect().bottom - parseFloat(getComputedStyle(last).marginBottom)); };
     const t = top.getBoundingClientRect(), fr = f.getBoundingClientRect(), or = o.getBoundingClientRect();
-    const cells = [...o.querySelectorAll('.inv-rows > .inv-row')].map(r => r.getBoundingClientRect());
+    const cells = [...o.querySelectorAll(':scope > .inv-rows > .inv-row')].map(r => r.getBoundingClientRect());
     return { full: Math.abs(fr.width - t.width) <= 1 && Math.abs(or.width - t.width) <= 1, stacked: or.top >= fr.bottom,
       slack: [slack(f), slack(o)], cols: new Set(cells.map(c => Math.round(c.left))).size, cells: cells.length,
       tallest: Math.round(Math.max(...cells.map(c => c.height))),
@@ -148,8 +149,8 @@ try {
     cls: document.querySelector('.inv-pill').textContent, path: document.querySelector('.inv-path').textContent.replace(/\\s+/g, ' ').trim(),
     tab: document.querySelector('.inv-tab.active')?.textContent.trim(), back: document.querySelector('.back-link').getAttribute('href'),
     fresh: document.getElementById('inv-age').textContent.replace(/\\s+/g, ' ').trim(),
-    headline: document.getElementById('inv-failure-title').textContent, rows: ${rows},
-    facts: document.querySelector('.inv-facts').textContent };`);
+    headline: document.getElementById('inv-intel-headline').textContent.trim(), rows: ${rows},
+    facts: document.querySelector('.inv-intel-summary').textContent };`);
   check('resource-first heading with severity and classification',
     s.h1 === 'checkout-api' && /Critical/.test(s.sev) && s.cls === 'CrashLoopBackOff', JSON.stringify(s));
   check('breadcrumb shows cluster, namespace, kind and focus pod',
@@ -164,24 +165,26 @@ try {
   check('pod phase Running is separate from container readiness',
     s.rows['Pod phase'] === 'Running' && s.rows['Container ready'] === 'No' && s.rows['Restarts'] === '12',
     JSON.stringify(s.rows));
-  check('failure summary states observations without a cause',
-    s.headline === 'Kubernetes is delaying the next restart' && /previous run ended with Error · exit code 1/.test(s.facts) &&
+  check('OpsCart Intelligence leads with the engine finding, without a cause',
+    s.headline === 'Container app exits with code 1' && /previous run ended with Error, exit code 1/.test(s.facts) &&
     !/because|caused|root cause|payments\.base-url/i.test(s.facts), s.facts);
   check('no log request on page load', logRequests() === 0, String(logRequests()));
-  s = await js(`const c = document.querySelectorAll('.inv-check'), check = c[0], top = document.querySelector('.inv-top');
-    const logs = document.querySelector('.inv-logs'), r = check.getBoundingClientRect(), t = top.getBoundingClientRect();
-    const [g, m] = [check.querySelector('.inv-check-guide'), check.querySelector('.inv-check-cmd')].map(e => e?.getBoundingClientRect());
-    return { count: c.length, full: Math.abs(r.width - t.width) <= 1, below: r.top >= t.bottom,
-      beforeLogs: !!(check.compareDocumentPosition(logs) & Node.DOCUMENT_POSITION_FOLLOWING),
-      title: check.querySelector('h2').textContent, guide: g && g.width > 0, cols: g && m && Math.abs(g.top - m.top) < 40 && m.left > g.right,
-      jump: check.querySelector('[data-log-jump]')?.textContent.trim(), cmd: check.querySelector('.inv-copy')?.dataset.copy,
-      inCards: top.querySelectorAll('[data-log-jump]').length + [...top.querySelectorAll('h2,h3')].filter(h => /Recommended check/.test(h.textContent)).length };`);
-  check('recommended check is one full-width section below both cards, above logs', s.count === 1 && s.full && s.below && s.beforeLogs &&
-    s.title === 'Recommended check' && s.inCards === 0, JSON.stringify(s));
-  check('recommended check puts guidance and its command in two desktop columns', s.cols &&
-    s.cmd === `kubectl logs ${pods.checkout} -n payments --previous` && /previous/i.test(s.jump || ''), JSON.stringify(s));
-  s = await js(`return [...document.querySelectorAll('.inv-top .inv-copy, .inv-check .inv-copy')].map(b => b.dataset.copy);`);
-  check('each command appears once across the summary and recommended check', new Set(s).size === s.length && s.length >= 2, JSON.stringify(s));
+  s = await js(`const intel = document.querySelector('.inv-intel'), observe = document.querySelector('.inv-observe'), logs = document.querySelector('.inv-logs');
+    const order = [...document.querySelectorAll('.inv > section, .inv > div, .inv > details')].map(e => e.id || e.className.split(' ').at(-1));
+    const next = intel.querySelector('[data-kind=next]');
+    return { first: order.indexOf('opscart-intelligence') < order.indexOf('inv-stack') && order.indexOf('inv-stack') < order.indexOf('container-logs'),
+      generic: document.querySelectorAll('.inv-check, .inv-hints, #inv-failure-title').length + [...document.querySelectorAll('h2')].filter(h => /Recommended (check|investigation)/.test(h.textContent)).length,
+      cmd: next.querySelector('.inv-copy')?.dataset.copy, nextBottom: next.getBoundingClientRect().bottom,
+      headTop: document.getElementById('inv-intel-headline').getBoundingClientRect().top, vh: innerHeight,
+      jump: observe.querySelector('[data-log-jump]')?.textContent.trim(), local: intel.querySelector('.inv-intel-local')?.textContent,
+      analyze: document.getElementById('inv-intel-run')?.textContent || '', unavailable: intel.querySelector('.inv-intel-analyze .inv-muted')?.textContent || '' };`);
+  check('Intelligence leads, then the observation and logs; no generic hint cards remain', s.first && s.generic === 0 &&
+    s.local === 'Local analysis', JSON.stringify(s));
+  check('the next check carries the context-safe engine command and is visible without scrolling',
+    s.cmd === `kubectl logs '${pods.checkout}' -n 'payments' -c 'app' --previous --context 'east'` && s.nextBottom <= s.vh && s.headTop < 400 &&
+    /previous/i.test(s.jump || ''), JSON.stringify(s));
+  s = await js(`return [...document.querySelectorAll('.inv-intel .inv-copy, .inv-observe .inv-copy')].map(b => b.dataset.copy);`);
+  check('each command appears once across Intelligence and the observation', new Set(s).size === s.length && s.length >= 2, JSON.stringify(s));
 
   // ── Previous logs, safe rendering, search, wrap, expand ──
   requests.length = 0;
@@ -189,10 +192,10 @@ try {
     container: document.getElementById('inv-log-container').value };`);
   check('selected container defaults to the previous run when it restarted',
     s.source === 'previous' && s.container === 'app', JSON.stringify(s));
-  await js(`document.querySelector('.inv-check [data-log-jump]').click();`);
+  await js(`document.querySelector('.inv-observe [data-log-jump]').click();`);
   await until(`document.getElementById('inv-log-status').dataset.state === 'loaded'`);
   s = await js(`return ${viewer};`);
-  check('recommended check link loads the previous run', s.lines.length === 8 && /BeanCreationException/.test(s.lines.join('\n')),
+  check('the observation link loads the previous run', s.lines.length === 8 && /BeanCreationException/.test(s.lines.join('\n')),
     JSON.stringify(s).slice(0, 300));
   check('actual loaded line count is shown', s.count === '8 lines loaded from the previous run of app.', s.count);
   check('load button becomes Refresh logs', s.load === 'Refresh logs', s.load);
@@ -282,23 +285,25 @@ try {
     const sel = getSelection().toString();
     return { label: b.textContent, bad: b.classList.contains('bad'), selected: sel.includes('Application run failed') };`);
   check('blocked copy explains and selects the lines', s.bad && /Copy blocked/.test(s.label) && s.selected, JSON.stringify(s));
-  s = await js(`const b = document.querySelector('.inv-check .inv-copy'); let written = null;
+  s = await js(`const b = document.querySelector('.inv-intel [data-kind=next] .inv-copy'); let written = null;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { written = t; return Promise.resolve(); } } });
     b.click(); await new Promise(r => setTimeout(r, 50));
     return { written, label: b.textContent, aria: b.getAttribute('aria-label') };`);
   check('command copy writes the command and is labelled',
-    s.written === `kubectl logs ${pods.checkout} -n payments --previous` && s.label === 'Copied' && s.aria === 'Copy command', JSON.stringify(s));
+    s.written === `kubectl logs '${pods.checkout}' -n 'payments' -c 'app' --previous --context 'east'` && s.label === 'Copied' && s.aria === 'Copy command', JSON.stringify(s));
 
-  // ── Source change clears content; current run; refresh ──
-  await js(`const src = document.getElementById('inv-log-source'); src.value = 'current'; src.dispatchEvent(new Event('change'));`);
+  // ── Run change clears content; a waiting container has no current run; refresh ──
+  await js(`const src = document.getElementById('inv-log-source'); src.value = 'previous'; src.dispatchEvent(new Event('change'));`);
   s = await js(`return ${viewer};`);
   check('changing the run clears loaded content', s.lines.length === 0 && s.status === 'idle' && s.count === '' && s.load === 'Load logs',
     JSON.stringify(s));
-  s = await loadLogs();
-  check('current run loads separately', s.lines.length === 1 && s.count === '1 line loaded from the current run of app.', JSON.stringify(s));
+  s = await js(`return { disabled: document.getElementById('inv-log-current').disabled, source: document.getElementById('inv-log-source').value,
+    note: document.getElementById('inv-log-previous-note').textContent };`);
+  check('a container waiting to restart offers no current run, and says so', s.disabled && s.source === 'previous' &&
+    s.note === 'app is waiting to restart, so it has no current run. Its latest run is the previous run.', JSON.stringify(s));
   const n = logRequests();
   s = await loadLogs();
-  check('refresh reads again', logRequests() === n + 1 && s.lines.length === 1, String(logRequests()));
+  check('refresh reads again', logRequests() === n + 1 && s.lines.length === 8, String(logRequests()));
 
   // ── Keyboard: Tab from the run select reaches Load, Enter loads ──
   await js(`document.getElementById('inv-log-source').focus();`);
@@ -363,11 +368,12 @@ try {
 
   // ── Other workload scenarios ──
   await open(inv(pods.ledger, 'oomkilled'));
-  s = await js(`return { rows: ${rows}, head: document.getElementById('inv-failure-title').textContent,
+  const headline = `document.getElementById('inv-intel-headline').textContent.trim()`;
+  s = await js(`return { rows: ${rows}, head: ${headline},
     sev: document.querySelector('.inv-sev').textContent.trim(), evidence: document.querySelector('.inv-evidence h3')?.textContent };`);
   check('OOMKilled is the previous termination while the container now waits',
     s.rows['Container state'] === 'Waiting' && s.rows['Waiting reason'] === 'CrashLoopBackOff' &&
-    s.rows['Last termination'] === 'OOMKilled · exit code 137' && s.head === 'Previous run of worker was OOMKilled' &&
+    s.rows['Last termination'] === 'OOMKilled · exit code 137' && s.head === 'Container worker OOMKilled' &&
     s.evidence === 'Termination evidence' && s.rows['Exit code'] === '137' && s.rows['Memory limit'] === '512Mi' &&
     /^\S+ \S+ UTC · 50 minutes ago$/.test(s.rows['Terminated at']) && s.rows['Last termination at'] + ' · 50 minutes ago' === s.rows['Terminated at'],
     JSON.stringify(s));
@@ -377,42 +383,46 @@ try {
   await shot('05-oomkilled');
 
   await open(inv(pods.orders, 'probe_failure'));
-  s = await js(`return { rows: ${rows}, head: document.getElementById('inv-failure-title').textContent,
+  s = await js(`return { rows: ${rows}, head: ${headline},
     pill: document.querySelector('.inv-ready').textContent, event: document.querySelector('.inv-event')?.textContent.replace(/\\s+/g, ' '),
     source: document.getElementById('inv-log-source').value, prevDisabled: document.getElementById('inv-log-previous').disabled,
     note: document.getElementById('inv-log-previous-note').textContent };`);
   check('readiness failure: running is not ready, headed by the observed 503', s.rows['Container state'] === 'Running' &&
-    s.rows['Container ready'] === 'No' && s.pill === 'Not ready' && s.head === 'Readiness probe returned HTTP 503' &&
+    s.rows['Container ready'] === 'No' && s.pill === 'Not ready' && s.head === 'Running but failing readiness (HTTP 503)' &&
     s.rows['Probe type'] === 'Readiness' && s.rows['Configured endpoint'] === 'HTTP GET /ready on port 8080' &&
     /^\S+ \S+ UTC · \d+ seconds ago$/.test(s.rows['Last observed failure']) && s.rows['Occurrences'] === '41', JSON.stringify(s));
   check('a threshold of one reads 1 consecutive failure', s.rows['Failure threshold'] === '1 consecutive failure', s.rows['Failure threshold']);
   check('probe event and configuration are shown', /Readiness probe failed: HTTP probe failed with statuscode: 503/.test(s.event) &&
     s.rows['Readiness probe'].startsWith('HTTP GET /ready on port 8080') && s.rows['Startup probe'].startsWith('Exec command (not shown)') &&
     !/synthetic/.test(s.rows['Startup probe']), JSON.stringify(s.rows));
-  check('no previous run: option disabled and explained', s.source === 'current' && s.prevDisabled &&
-    /0 restarts for app, so there is no previous run/.test(s.note), JSON.stringify(s));
+  check('no previous run: option disabled, with no restart text for a container that never restarted', s.source === 'current' && s.prevDisabled &&
+    s.note === '', JSON.stringify(s));
   s = await js(`return document.querySelector('.inv-sev').textContent.trim();`);
   check('a medium finding is labelled Medium, not Critical', s === 'Severity: Medium', s);
   await shot('06-readiness-failure');
 
   await open(inv(pods.inventory, 'image_pull_backoff'));
-  s = await js(`return { rows: ${rows}, head: document.getElementById('inv-failure-title').textContent,
-    facts: document.querySelector('.inv-facts').textContent };`);
+  s = await js(`return { rows: ${rows}, head: ${headline},
+    facts: document.querySelector('.inv-intel-summary').textContent,
+    fix: document.querySelector('.inv-intel [data-kind=fix]')?.textContent.replace(/\\s+/g, ' ').trim() };`);
   check('ImagePullBackOff names the image and the kubelet error',
-    s.head === 'Kubernetes cannot pull image registry.example/inventory-sync:9.9.9-missing' && s.rows['Pod phase'] === 'Pending' &&
-    s.rows['Last termination'] === 'None reported' && /is waiting \(ImagePullBackOff\)/.test(s.facts) &&
+    s.head === 'Image pull failing' && s.rows['Pod phase'] === 'Pending' &&
+    s.rows['Last termination'] === undefined && /cannot pull image registry\.example\/inventory-sync:9\.9\.9-missing/.test(s.facts) &&
     s.rows['Reported error'] === 'Failed to pull image "registry.example/inventory-sync:9.9.9-missing": not found' &&
     /· 1 minute ago$/.test(s.rows['Last pull failure']), JSON.stringify(s));
+  check('the engine remediation is shown as the recommended fix', /^Recommended fix Point container sync at a repository, tag or digest that exists/.test(s.fix || ''), s.fix);
   s = await js(`return document.querySelector('.inv-sev').textContent.trim();`);
   check('a high finding is labelled High', s === 'Severity: High', s);
-  s = await loadLogs();
-  check('a container that never started reports the failed read, without fallback',
-    s.errorState === 'failed' && /request failed/i.test(s.error) && s.lines.length === 0, JSON.stringify(s));
+  const unread = logRequests();
+  s = await js(`return { load: document.getElementById('inv-log-load').disabled, note: document.getElementById('inv-log-previous-note').textContent,
+    jump: !!document.querySelector('[data-log-jump]') };`);
+  check('a container that never started offers no run to read, no log jump, and makes no read', s.load && !s.jump && logRequests() === unread &&
+    s.note === 'Kubernetes reports no run of sync with a log yet, so there is nothing to read.', JSON.stringify(s));
   await shot('07-imagepullbackoff');
 
   await open(inv(pods.fraud, 'crash_loop'));
   s = await js(`return [...document.querySelectorAll('#inv-log-container option')].map(o => o.textContent.trim());`);
-  check('multi-container workload lists each container with restarts', s.join('|') === 'app · 4 restarts|istio-proxy · 0 restarts', s.join('|'));
+  check('multi-container workload lists each container with restarts', s.join('|') === 'app · 4 restarts|istio-proxy', s.join('|'));
   s = await loadLogs();
   check('app previous run loads', /model file \/models\/fraud.onnx not found/.test(s.lines.join()), JSON.stringify(s.lines));
   await js(`const c = document.getElementById('inv-log-container'); c.value = 'istio-proxy'; c.dispatchEvent(new Event('change'));`);
@@ -426,23 +436,22 @@ try {
 
   // ── Liveness probe HTTP 404 (the reviewed example) ──
   await open(inv(pods.gateway, 'probe_failure'));
-  s = await js(`const top = document.querySelector('.inv-top'), sums = document.querySelectorAll('.inv-top .inv-copy, .inv-check .inv-copy');
-    const f = document.querySelector('.inv-failure').getBoundingClientRect(), o = document.querySelector('.inv-observe').getBoundingClientRect();
-    return { rows: ${rows}, head: document.getElementById('inv-failure-title').textContent,
-      facts: [...document.querySelectorAll('.inv-facts li')].map(l => l.textContent),
+  s = await js(`const sums = document.querySelectorAll('.inv-intel .inv-copy, .inv-observe .inv-copy');
+    return { rows: ${rows}, head: ${headline},
+      facts: [...document.querySelectorAll('.inv-intel-findings > .inv-intel-list b')].map(l => l.textContent),
       notes: [...document.querySelectorAll('.inv-note')].map(n => n.textContent).join(' '),
       sev: document.querySelector('.inv-sev').textContent.trim(),
       describe: [...sums].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
       option: document.querySelector('#inv-log-container option').textContent.trim(),
       tag: document.querySelector('.inv-logs .inv-tag').textContent, event: [...document.querySelectorAll('.inv-event')].find(e => /Unhealthy/.test(e.textContent))?.querySelector('.inv-muted').textContent,
       layout: ${summaryLayout} };`);
-  check('liveness 404 headline with probe evidence', s.head === 'Liveness probe returned HTTP 404' &&
+  check('liveness 404 headline with probe evidence', s.head === 'Liveness probe failing (HTTP 404)' &&
     s.rows['Probe type'] === 'Liveness' && s.rows['Configured endpoint'] === 'HTTP GET /this-path-does-not-exist on port 8080' &&
     s.rows['Observed response'] === 'HTTP 404' && s.rows['Failure threshold'] === '3 consecutive failures' &&
     /^\S+ \S+ UTC · 4 minutes ago$/.test(s.rows['Last observed failure']) && s.rows['Occurrences'] === '3,612', JSON.stringify(s.rows));
   check('probe evidence is not presented as the cause', /does not by itself establish why/.test(s.notes) &&
-    !/(caused|because|root cause)/i.test(s.head + s.facts.join(' ') + s.notes) &&
-    s.facts.join('|') === 'Container gateway is waiting (CrashLoopBackOff).', JSON.stringify(s));
+    !/(caused|root cause)/i.test(s.head + s.facts.join(' ') + s.notes) &&
+    s.facts.join('|') === 'Container gateway restarted after a failing liveness probe|Container gateway exits with code 0', JSON.stringify(s));
   check('restart counts use thousands separators', s.rows['Restarts'] === '1,204' && s.option === 'gateway · 1,204 restarts' &&
     s.rows['Pod age'] === '9 days' && /^3,612× · 4 minutes ago$/.test(s.event), JSON.stringify([s.rows['Restarts'], s.option, s.event]));
   check('log viewer is labelled on-demand, not live', s.tag === 'On-demand · Not stored', s.tag);
@@ -451,9 +460,9 @@ try {
   check('a high probe finding is labelled High', s.sev === 'Severity: High', s.sev);
   await shot('16-liveness-404');
   await open(checkout);
-  s = await js(`return { describe: [...document.querySelectorAll('.inv-top .inv-copy, .inv-check .inv-copy')].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
-    layout: ${summaryLayout}, height: Math.round(document.querySelector('.inv-failure').getBoundingClientRect().height) };`);
-  check('short crash loop summary is compact and shows describe once', s.describe === 1 && natural(s.layout) && s.height < 200, JSON.stringify(s));
+  s = await js(`return { describe: [...document.querySelectorAll('.inv-intel .inv-copy, .inv-observe .inv-copy')].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
+    layout: ${summaryLayout}, height: Math.round(document.querySelector('.inv-intel').getBoundingClientRect().height) };`);
+  check('short crash loop summary is compact and shows describe once', s.describe === 1 && natural(s.layout) && s.height < 560, JSON.stringify(s));
   // Each summary shape: short, detailed probe, OOMKilled, image pull, multi-container, incomplete data.
   const shapes = {};
   for (const [name, p] of Object.entries({ crashloop: checkout, probe: inv(pods.gateway, 'probe_failure'), readiness: inv(pods.orders, 'probe_failure'),
@@ -465,9 +474,11 @@ try {
   check('current observation lays out in four or five columns at 1440px', Object.values(shapes).every(l => l.cols >= 4 && l.cols <= 5 || l.cells < 4),
     JSON.stringify(Object.fromEntries(Object.entries(shapes).map(([k, v]) => [k, v.cols]))));
   await open(incomplete);
-  s = await js(`return { rows: ${rows}, head: document.getElementById('inv-failure-title').textContent, facts: document.querySelector('.inv-facts').textContent,
+  s = await js(`return { rows: ${rows}, head: ${headline}, observed: document.querySelector('.inv-intel-observed')?.textContent.trim(),
+    facts: document.querySelector('.inv-intel-findings .inv-intel-limits').textContent, outcome: document.querySelector('.inv-intel-outcome').textContent,
     pill: document.querySelector('.inv-ready')?.textContent };`);
-  check('incomplete data stays explicit: no status, unknown readiness and restarts', s.head === 'Container status is not reported' &&
+  check('incomplete data stays explicit: no status, unknown readiness and restarts', s.head === 'No local rule explains this state' &&
+    s.outcome === 'No local diagnosis' && /Container status is not reported$/.test(s.observed) &&
     /state, readiness and restarts are unknown/.test(s.facts) && s.rows['Restarts'] === 'Not reported' && s.rows['Pod phase'] === 'Pending',
     JSON.stringify(s));
   await shot('18-incomplete-data');
@@ -532,12 +543,10 @@ try {
       }
       const o = await js(`return document.documentElement.scrollWidth - innerWidth;`);
       if (o !== 0) over.push(`${p}: ${o}`);
-      const empty = await js(`return [...document.querySelectorAll('.inv-check')].filter(c => !c.querySelector('.inv-check-guide p')?.textContent.trim()).length;`);
-      if (empty) over.push(`${p}: empty recommended check`);
       if (p === checkout) {
-        const r = await js(`const c = document.querySelector('.inv-check'), g = c.querySelector('.inv-check-guide').getBoundingClientRect(),
-          m = c.querySelector('.inv-check-cmd').getBoundingClientRect(); return { cols: m.left > g.right, stacked: m.top >= g.bottom };`);
-        if (width > 900 ? !r.cols : !r.stacked) over.push(`recommended check ${width > 900 ? 'not in columns' : 'not stacked'}: ${JSON.stringify(r)}`);
+        const r = await js(`const f = document.querySelector('.inv-intel-findings').getBoundingClientRect(),
+          a = document.querySelector('.inv-intel-actions').getBoundingClientRect(); return { cols: a.left >= f.right, stacked: a.top >= f.bottom };`);
+        if (width > 1100 ? !r.cols : !r.stacked) over.push(`Intelligence ${width > 1100 ? 'not in columns' : 'not stacked'}: ${JSON.stringify(r)}`);
       }
       if (p === checkout) {
         const r = await js(`const t = document.getElementById('inv-log-load').getBoundingClientRect();
@@ -564,8 +573,8 @@ try {
     [1920, 1440, 1280, 1024, 768, 390].every((w, i, all) => i === 0 || columns[w] <= columns[all[i - 1]]) && columns[390] === 1, JSON.stringify(columns));
   await viewport(1440);
 
-  const forbidden = requests.filter(p => /\/api\/(warroom\/ai-|investigation\/ai\/)/.test(p));
-  check('no AI provider or evidence requests were made', forbidden.length === 0, forbidden.join());
+  const forbidden = requests.filter(p => /\/api\/(warroom\/ai-|investigation\/ai\/|investigation\/local-analysis)/.test(p));
+  check('no AI, evidence or local analysis requests were made without an Analyze action', forbidden.length === 0, forbidden.join());
   check('no console output', consoleCalls.length === 0, consoleCalls.join());
   check('no uncaught page exceptions', exceptions.length === 0, exceptions.join(' | '));
   ws.close();

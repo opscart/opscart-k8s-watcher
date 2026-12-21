@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -34,29 +35,43 @@ type investigationLogContainer struct {
 	Restarts          int32
 	PreviousAvailable bool
 	Selected          bool
+	// Runs are the executions Kubernetes can return now, previous first;
+	// DefaultRun is the one that best investigates the latest failure, ""
+	// when the container has no readable run.
+	Runs       []containerRun
+	DefaultRun string
+}
+
+// Run is the container's run named current or previous, if readable.
+func (c investigationLogContainer) Run(name string) *containerRun {
+	for i := range c.Runs {
+		if c.Runs[i].Run == name {
+			return &c.Runs[i]
+		}
+	}
+	return nil
 }
 
 // podLogContainers lists every container whose log can be read, init containers
-// first, each with the restart count from its own status list. The Evidence page
-// dropdown and the log endpoints both use it so they cannot disagree about which
-// containers exist or whether previous logs do.
+// first, each with the restart count and the readable runs from its own status
+// entry. The Evidence page dropdown and the log endpoints both use it so they
+// cannot disagree about which containers exist or which runs they have.
 func podLogContainers(pod *corev1.Pod) []investigationLogContainer {
-	restarts := func(statuses []corev1.ContainerStatus, name string) int32 {
-		for _, status := range statuses {
-			if status.Name == name {
-				return status.RestartCount
-			}
+	entry := func(name string, init bool, statuses []corev1.ContainerStatus) investigationLogContainer {
+		c := investigationLogContainer{Name: name, Init: init}
+		if status := containerStatusNamed(statuses, name); status != nil {
+			c.Restarts = status.RestartCount
+			c.Runs, c.DefaultRun = containerRuns(string(pod.UID), status), preferredRun(status)
 		}
-		return 0
+		c.PreviousAvailable = c.Run("previous") != nil
+		return c
 	}
 	var out []investigationLogContainer
 	for _, c := range pod.Spec.InitContainers {
-		n := restarts(pod.Status.InitContainerStatuses, c.Name)
-		out = append(out, investigationLogContainer{Name: c.Name, Init: true, Restarts: n, PreviousAvailable: n > 0})
+		out = append(out, entry(c.Name, true, pod.Status.InitContainerStatuses))
 	}
 	for _, c := range pod.Spec.Containers {
-		n := restarts(pod.Status.ContainerStatuses, c.Name)
-		out = append(out, investigationLogContainer{Name: c.Name, Restarts: n, PreviousAvailable: n > 0})
+		out = append(out, entry(c.Name, false, pod.Status.ContainerStatuses))
 	}
 	return out
 }
@@ -132,6 +147,8 @@ func writeInvestigationLogError(w http.ResponseWriter, status int, message strin
 // validated against the active investigation target.
 type investigationLogRead struct {
 	pod, container, source string
+	execution              string // the execution token the read was bound to, if any
+	moved                  bool   // the selected current run is now the previous run
 	data                   []byte
 }
 
@@ -159,6 +176,7 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 	issueType := r.URL.Query().Get("type")
 	previousValue := r.URL.Query().Get("previous")
 	previous := previousValue == "true"
+	execution := r.URL.Query().Get("execution") // optional: the execution the page listed for the run
 
 	if !srv.configuredCluster(ctxName) {
 		writeInvestigationLogError(w, http.StatusBadRequest, "invalid cluster")
@@ -168,7 +186,7 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 		len(validation.IsDNS1123Subdomain(podName)) > 0 ||
 		len(validation.IsDNS1123Label(containerName)) > 0 ||
 		(previousValue != "" && previousValue != "true" && previousValue != "false") ||
-		!validInvestigationLogType(issueType) {
+		(execution != "" && !boundedToken(execution, 32)) || !validInvestigationLogType(issueType) {
 		writeInvestigationLogError(w, http.StatusBadRequest, "invalid log request")
 		return investigationLogRead{}, false
 	}
@@ -205,22 +223,17 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 		return investigationLogRead{}, false
 	}
 
-	var target *investigationLogContainer
-	for _, candidate := range podLogContainers(pod) {
-		if candidate.Name == containerName {
-			c := candidate
-			target = &c
-			break
-		}
-	}
-	if target == nil {
+	_, status, found := focusedLogTarget(pod, containerName)
+	if !found {
 		writeInvestigationLogError(w, http.StatusNotFound, "container not found")
 		return investigationLogRead{}, false
 	}
-	if previous && !target.PreviousAvailable {
-		writeInvestigationLogError(w, http.StatusConflict, "previous logs are unavailable for this container")
+	runID, moved, status2, message := viewerRun(string(pod.UID), status, previous, execution)
+	if status2 != 0 {
+		writeInvestigationLogError(w, status2, message)
 		return investigationLogRead{}, false
 	}
+	previous = previous || moved
 
 	options := &corev1.PodLogOptions{
 		Container:  containerName,
@@ -229,10 +242,20 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 		LimitBytes: int64Pointer(investigationLogMaxBytes),
 		Timestamps: true,
 	}
-	logBytes, err := srv.podLogReader(requestCtx, clientset, namespace, podName, options)
+	logBytes, err := srv.readContainerLog(requestCtx, clientset, namespace, podName, options)
 	if err != nil {
 		if requestCtx.Err() == context.DeadlineExceeded {
 			writeInvestigationLogError(w, http.StatusGatewayTimeout, "log request timed out")
+			return investigationLogRead{}, false
+		}
+		if unavailable, attributed := kubeletLogUnavailable(err, runID); unavailable {
+			// The kubelet's own error, never shown as a log line. Its text
+			// names a runtime container ID, so it is not echoed.
+			message := "Kubernetes could not return this run's log"
+			if attributed {
+				message = "Kubernetes no longer retains this run's log"
+			}
+			writeInvestigationLogUnavailable(w, message)
 			return investigationLogRead{}, false
 		}
 		log.Printf("investigation logs: reading %s/%s container %s: %v", namespace, podName, containerName, err)
@@ -244,7 +267,44 @@ func (srv *server) readInvestigationLogs(w http.ResponseWriter, r *http.Request)
 	if previous {
 		source = "previous"
 	}
-	return investigationLogRead{pod: podName, container: containerName, source: source, data: logBytes}, true
+	return investigationLogRead{pod: podName, container: containerName, source: source, data: logBytes,
+		execution: execution, moved: moved}, true
+}
+
+// viewerRun decides which run a log viewer read serves, or why none does
+// (an HTTP status and a fixed message). With an execution, the read is bound
+// to it: a current run that has since ended and been restarted is read as
+// the previous run (moved), and an execution Kubernetes no longer lists is
+// refused. Without one, a current read of a container waiting to restart is
+// refused, because the kubelet would return the previous run in its place.
+func viewerRun(podUID string, status *corev1.ContainerStatus, previous bool, execution string) (id string, moved bool, code int, message string) {
+	if execution != "" {
+		for _, run := range containerRuns(podUID, status) {
+			if run.Token == execution && (run.Run == "previous" || !previous) {
+				return run.ContainerID, run.Run == "previous" && !previous, 0, ""
+			}
+		}
+		return "", false, http.StatusConflict, "the selected run is no longer the one Kubernetes reports; refresh the investigation"
+	}
+	id, err := selectedRun(status, previous)
+	switch {
+	case err == nil:
+		return id, false, 0, ""
+	case errors.Is(err, errLocalCurrentNotRunning):
+		return "", false, http.StatusConflict, "the container is waiting to restart, so it has no current run; select the previous run"
+	case previous:
+		return "", false, http.StatusConflict, "previous logs are unavailable for this container"
+	}
+	return "", false, http.StatusConflict, "Kubernetes reports no run of this container with a log yet"
+}
+
+// writeInvestigationLogUnavailable answers a read Kubernetes could not serve
+// for a reason it reported, so the viewer shows an unavailable state rather
+// than a failed request.
+func writeInvestigationLogUnavailable(w http.ResponseWriter, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message, "reason": "log_unavailable"})
 }
 
 // handleInvestigationLogs returns a bounded live preview for one container
@@ -260,6 +320,8 @@ func (srv *server) handleInvestigationLogs(w http.ResponseWriter, r *http.Reques
 		"pod":        read.pod,
 		"container":  read.container,
 		"source":     read.source,
+		"execution":  read.execution,
+		"moved":      read.moved,
 		"tail_lines": investigationLogTailLines,
 		"logs":       string(read.data),
 	})
@@ -287,11 +349,11 @@ func populateInvestigationLogContainers(data *investigationPageData, pod *corev1
 		}
 	}
 	data.ContainerName = selectedName
-	data.DefaultLogSource = "current"
+	data.DefaultLogSource = ""
 	for i := range containers {
 		containers[i].Selected = containers[i].Name == selectedName
-		if containers[i].Selected && containers[i].Restarts > 0 {
-			data.DefaultLogSource = "previous"
+		if containers[i].Selected {
+			data.DefaultLogSource = containers[i].DefaultRun
 		}
 	}
 	data.LogContainers = containers

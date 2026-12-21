@@ -154,6 +154,8 @@ func invWaiting(name, reason string, restarts int32, last *corev1.ContainerState
 	s := corev1.ContainerStatus{Name: name, RestartCount: restarts,
 		State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}
 	if last != nil {
+		// The kubelet names every run it reports; the log viewer reads by it.
+		last.ContainerID = fmt.Sprintf("containerd://%s-%d", name, restarts)
 		s.LastTerminationState.Terminated = last
 	}
 	return s
@@ -193,7 +195,7 @@ func invClusterObjects() []runtime.Object {
 		ReadinessProbe: invOneFailure(invHTTPProbe("/ready", 8080)),
 		StartupProbe:   &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "check --token synthetic"}}}, PeriodSeconds: 5},
 	}}}, corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
-		Name: "app", Ready: false, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{
+		Name: "app", Ready: false, ContainerID: "containerd://orders-app-1", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{
 			StartedAt: metav1.NewTime(time.Now().Add(-25 * time.Minute))}},
 	}}}, 90*time.Minute)
 	inventory := invOwnedPod(invInventory, "inventory-sync-58c7d9f6b", corev1.PodSpec{Containers: []corev1.Container{{
@@ -206,7 +208,7 @@ func invClusterObjects() []runtime.Object {
 		{Name: "istio-proxy", Image: "registry.example/proxy:1.22"},
 	}}, corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{
 		invWaiting("app", "CrashLoopBackOff", 4, &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 2}),
-		{Name: "istio-proxy", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+		{Name: "istio-proxy", Ready: true, ContainerID: "containerd://fraud-proxy-1", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 	}}, 5*time.Hour)
 	// The liveness probe targets a path the app does not serve; the previous
 	// run ended Completed with exit code 0 and the container is backing off.

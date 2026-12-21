@@ -273,21 +273,39 @@ func renderProbePage(t *testing.T, severity string, active bool) string {
 
 func TestInvestigationFailureSummaryPage(t *testing.T) {
 	body := renderProbePage(t, "high", true)
-	top := body[strings.Index(body, `class="inv-top inv-stack"`):strings.Index(body, `id="container-logs"`)]
+	intel := body[strings.Index(body, `id="opscart-intelligence"`):strings.Index(body, `class="inv-stack"`)]
+	top := body[strings.Index(body, `class="inv-stack"`):strings.Index(body, `id="container-logs"`)]
 
+	// OpsCart Intelligence leads with the engine's primary finding; the
+	// probe evidence stays in Current observation as evidence, not as a
+	// second explanation.
 	for _, want := range []string{
-		`<h2 id="inv-failure-title">Liveness probe returned HTTP 404</h2>`,
-		`<span class="inv-scope-key">Configured endpoint</span><span class="inv-scope-value">HTTP GET /this-path-does-not-exist on port 8080</span>`,
-		`<span class="inv-scope-key">Restarts</span><span class="inv-scope-value">1,204</span>`,
-		`data-sev="High"><span class="inv-sr">Severity: </span>High</span>`,
+		`<h3 class="inv-intel-headline" id="inv-intel-headline">Container app exits with code 0</h3>`,
+		`<b>Liveness probe failing (HTTP 404)</b>`,
+		`<a href="#inv-events-title">Liveness HTTP 404</a>`,
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("page missing %s", want)
+		if !strings.Contains(intel, want) {
+			t.Errorf("Intelligence panel missing %s", want)
 		}
 	}
-	describe := `data-copy="kubectl describe pod api-7f9c -n payments"`
-	if n := strings.Count(top, describe); n != 1 {
+	if strings.Contains(body, "inv-failure-title") || strings.Contains(body, "Recommended check") {
+		t.Error("the generic failure card or recommended check is still rendered")
+	}
+	for _, want := range []string{
+		`<h3 id="inv-evidence-title">Probe evidence</h3>`,
+		`<span class="inv-scope-key">Configured endpoint</span><span class="inv-scope-value">HTTP GET /this-path-does-not-exist on port 8080</span>`,
+		`<span class="inv-scope-key">Restarts</span><span class="inv-scope-value">1,204</span>`,
+	} {
+		if !strings.Contains(top, want) {
+			t.Errorf("Current observation missing %s", want)
+		}
+	}
+	describe := `data-copy="kubectl describe pod &#39;api-7f9c&#39; -n &#39;payments&#39; --context `
+	if n := strings.Count(intel+top, describe); n != 1 {
 		t.Errorf("describe command appears %d times in the summary panels, want 1", n)
+	}
+	if !strings.Contains(body, `data-sev="High"><span class="inv-sr">Severity: </span>High</span>`) {
+		t.Error("the high severity is not in the heading")
 	}
 	if strings.Contains(body, ">Critical<") {
 		t.Error("a high finding must not be labelled Critical")

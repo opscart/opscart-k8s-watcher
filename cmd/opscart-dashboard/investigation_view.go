@@ -41,23 +41,6 @@ func (d investigationPageData) LiveWorkload() bool {
 	return !d.NotFound && !d.LiveUnavailable && !d.NodeScoped && !d.NamespaceScoped
 }
 
-// PrimaryHint is the first recommended check, shown across the full width
-// below the summary cards of a live workload page; FollowUpHints are the
-// remaining steps shown further down, so no step is rendered twice.
-func (d investigationPageData) PrimaryHint() *investigationHint {
-	if len(d.Hints) == 0 {
-		return nil
-	}
-	return &d.Hints[0]
-}
-
-func (d investigationPageData) FollowUpHints() []investigationHint {
-	if len(d.Hints) < 2 {
-		return nil
-	}
-	return d.Hints[1:]
-}
-
 // SeverityLabel is the heading badge's severity: the active finding's, or
 // else the incident record's last recorded one (SeverityRecorded), or
 // "Unknown". A retained page never shows a live severity.
@@ -94,17 +77,10 @@ func lastRecordedSeverity(timeline []store.IncidentEvent) string {
 	return ""
 }
 
-// ObservationCommand is the describe command for the observation panel,
-// unless the recommended check already shows it.
-func (d investigationPageData) ObservationCommand() string {
-	if hint := d.PrimaryHint(); hint != nil && hint.Command == d.DescribeCommand {
-		return ""
-	}
-	return d.DescribeCommand
-}
-
-// SummaryFacts are the failure summary's sentences. With a specific headline
-// only the current-state sentence stays; the evidence block carries the rest.
+// SummaryFacts are the focus container's observed facts, which OpsCart
+// Intelligence shows when no local rule explains the evidence. With a
+// specific headline only the current-state sentence stays; the failure
+// evidence block carries the rest.
 func (d investigationPageData) SummaryFacts() []string {
 	if d.Observation == nil {
 		return nil
@@ -116,8 +92,8 @@ func (d investigationPageData) SummaryFacts() []string {
 	return facts
 }
 
-// FailureHeadline is the most specific supported heading for the failure
-// summary; "" when there is no observation to describe.
+// FailureHeadline is the most specific supported heading for what Kubernetes
+// reports about the focus container; "" when there is no observation.
 func (d investigationPageData) FailureHeadline() string {
 	if d.FailureEvidence != nil && d.FailureEvidence.Headline != "" {
 		return d.FailureEvidence.Headline
@@ -128,15 +104,16 @@ func (d investigationPageData) FailureHeadline() string {
 	return ""
 }
 
-// PreviousRunReady reports whether the selected log container has a previous
-// run Kubernetes can return, so the summary can offer to load it.
-func (d investigationPageData) PreviousRunReady() bool {
+// LogJumpRun is the run of the selected log container that the summary
+// offers to load: the one that best investigates its latest failure. It is
+// "" when Kubernetes reports no readable run, and the summary offers none.
+func (d investigationPageData) LogJumpRun() string {
 	for _, c := range d.LogContainers {
 		if c.Selected {
-			return c.PreviousAvailable
+			return c.DefaultRun
 		}
 	}
-	return false
+	return ""
 }
 
 // investigationRow is one key/value row of an Evidence panel.

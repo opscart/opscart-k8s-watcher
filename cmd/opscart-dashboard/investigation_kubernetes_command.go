@@ -48,3 +48,32 @@ func renderCommand(c investigation.Command, cluster, context string, known bool)
 		kubectlContextPlaceholder + " with the context for that cluster before running; do not rely on kubectl's current context."
 	return cmd, true
 }
+
+// pageCommandContext appends the cluster's kubeconfig context to every
+// read-only kubectl command of an investigation page, from the same mapping
+// renderCommand uses, and sets the page's placeholder note when the cluster
+// has no mapped context. Commands are built with their names quoted by
+// shellQuote; one that already names a context is left as it is.
+func (srv *server) pageCommandContext(cluster string, data *investigationPageData) {
+	context, mapped := srv.kubectlContexts[cluster]
+	target := kubectlContextPlaceholder
+	if mapped && context != "" {
+		target = shellQuote(context)
+	} else {
+		data.CommandNote = "OpsCart cluster " + displayName(cluster) + " is not mapped to a kubeconfig context. Replace " +
+			kubectlContextPlaceholder + " with the context for that cluster before running; do not rely on kubectl's current context."
+	}
+	with := func(command string) string {
+		if command == "" || strings.Contains(command, " --context ") {
+			return command
+		}
+		return command + " --context " + target
+	}
+	data.DescribeCommand = with(data.DescribeCommand)
+	for i := range data.Commands {
+		data.Commands[i] = with(data.Commands[i])
+	}
+	for i := range data.Hints {
+		data.Hints[i].Command = with(data.Hints[i].Command)
+	}
+}

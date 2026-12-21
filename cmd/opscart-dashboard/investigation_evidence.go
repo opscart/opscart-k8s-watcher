@@ -161,7 +161,7 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=log_reads_disabled", ContainerOutput: true})
 	}
 	opts := &corev1.PodLogOptions{Container: target.Name, Previous: source == "previous", Timestamps: true, TailLines: int64Pointer(investigationLogTailLines), LimitBytes: int64Pointer(investigationLogMaxBytes)}
-	data, err := srv.podLogReader(ctx, client, pod.Namespace, pod.Name, opts)
+	data, err := srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
 	if err != nil {
 		gap := investigationGap("Container log availability", err)
 		gap.Details = identity + "; " + gap.Details
@@ -193,6 +193,9 @@ func unavailableReason(err error) string {
 		return "timed_out"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
+	}
+	if unavailable, _ := kubeletLogUnavailable(err, ""); unavailable {
+		return "log_not_retained"
 	}
 	return "read_failed"
 }
