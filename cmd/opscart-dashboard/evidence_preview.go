@@ -178,15 +178,16 @@ type previewedEvidence struct {
 	Disclosure                     aianalysis.RequestPreview
 	ID, CapturedAt, Container, Run string
 	Items                          []evidencePreviewItem
-	// Attempted: an earlier Investigate submitted this snapshot; delivery is unconfirmed.
-	Attempted bool
+	// Attempted: an earlier Investigate submitted this snapshot; delivery is
+	// unconfirmed unless Responded: the provider endpoint answered that attempt.
+	Attempted, Responded bool
 }
 
 func newPreviewedEvidence(snapshot *evidenceSnapshot) *previewedEvidence {
 	shown := &previewedEvidence{
 		ID: snapshot.id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339),
 		Container: snapshot.focus.Container, Run: snapshot.focus.Run, Disclosure: snapshot.disclosure,
-		Attempted: snapshot.attempted.Load(),
+		Attempted: snapshot.attempted.Load(), Responded: snapshot.responded.Load(),
 	}
 	for i, item := range snapshot.evidence() {
 		shown.Items = append(shown.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Heading: evidenceHeading(item), Details: item.Details})

@@ -251,7 +251,7 @@
 
 {{/* A previewed request's delivery state. "Not sent" only for a snapshot no
      Investigate has submitted; once one has, delivery stays unconfirmed. */}}
-{{define "ai-delivery"}}{{if and .Previewed .Previewed.Attempted}}<span class="ai-unsent" id="ai-delivery" data-delivery="unconfirmed">Delivery unconfirmed</span>{{else}}<span class="ai-unsent" id="ai-delivery" data-delivery="unsent">Not sent</span>{{end}}{{end}}
+{{define "ai-delivery"}}{{if and .Previewed .Previewed.Attempted .Previewed.Responded}}<span class="ai-unsent" id="ai-delivery" data-delivery="responded">Provider responded</span>{{else if and .Previewed .Previewed.Attempted}}<span class="ai-unsent" id="ai-delivery" data-delivery="unconfirmed">Delivery unconfirmed</span>{{else}}<span class="ai-unsent" id="ai-delivery" data-delivery="unsent">Not sent</span>{{end}}{{end}}
 
 {{/* Evidence numbers the server bound to a finding or action. */}}
 {{define "ai-refs"}}{{with .}}<p class="ai-refs">Evidence {{range .}}<a class="ai-ref" href="#ai-ev-{{.}}">[{{.}}]</a> {{end}}</p>{{end}}{{end}}
@@ -266,7 +266,7 @@
 {{else}}<section class="oc-panel ai-preview" id="ai-evidence-preview"{{if not .Previewed}} hidden{{end}} aria-labelledby="ai-preview-heading" data-incident="{{.IncidentEvidenceEnabled}}" data-excerpts="{{.LogExcerptsAllowed}}">
   <div class="ai-preview-head"><h2 id="ai-preview-heading" tabindex="-1">Evidence to send</h2> {{template "ai-delivery" .}}</div>
 {{end}}
-  <p class="ai-ev-note" id="ai-evidence-note">{{with .Previewed}}Captured {{.CapturedAt}}{{if .Container}} for {{.Container}} ({{.Run}} run){{end}}.{{end}} {{if and .Previewed .Previewed.Attempted}}Submitted earlier; OpsCart cannot confirm whether the provider received it. Submitting again sends this request again.{{if .Result}} The evidence used for the result above is unchanged.{{end}}{{else if .Result}}Not yet sent. The evidence used for the result above is unchanged.{{else}}Review the destination and request before sending.{{end}}</p>
+  <p class="ai-ev-note" id="ai-evidence-note">{{with .Previewed}}Captured {{.CapturedAt}}{{if .Container}} for {{.Container}} ({{.Run}} run){{end}}.{{end}} {{if and .Previewed .Previewed.Attempted .Previewed.Responded}}Submitted earlier; the provider endpoint received it and answered, but no result was accepted. Submitting again sends this request again.{{if .Result}} The evidence used for the result above is unchanged.{{end}}{{else if and .Previewed .Previewed.Attempted}}Submitted earlier; OpsCart cannot confirm whether the provider received it. Submitting again sends this request again.{{if .Result}} The evidence used for the result above is unchanged.{{end}}{{else if .Result}}Not yet sent. The evidence used for the result above is unchanged.{{else}}Review the destination and request before sending.{{end}}</p>
   <dl class="ai-pv-meta">
     <div><dt>Provider</dt><dd id="ai-pv-provider">{{with .Previewed}}{{.Disclosure.Provider}}{{end}}</dd></div>
     <div><dt>Destination</dt><dd id="ai-pv-destination">{{with .Previewed}}{{.Disclosure.Destination}}{{end}}</dd></div>
@@ -323,8 +323,10 @@ function aiReplaceSnapshot(id){
   }
   // A status code alone never proves non-delivery: a proxy can answer for the
   // server. Only OpsCart's own evidence_preview_expired rejection, written
-  // before any provider call, shows this attempt sent nothing. Anything else
-  // leaves delivery unconfirmed.
+  // before any provider call, shows this attempt sent nothing. The server's
+  // delivery=responded, set only after OpsCart read the provider endpoint's
+  // HTTP response, shows the request was delivered. Anything else leaves
+  // delivery unconfirmed.
   button.addEventListener('click',function(){
     // One request at a time: repeated clicks and Enter presses are ignored
     // until this one finishes.
@@ -363,6 +365,7 @@ function aiReplaceSnapshot(id){
         if(!response.ok){
           var err=new Error(payload.message||'AI analysis request failed.');
           err.reason=payload.reason;
+          err.delivery=payload.delivery;
           err.status=response.status;
           throw err;
         }
@@ -377,7 +380,8 @@ function aiReplaceSnapshot(id){
       var text=(err&&err.status&&err.message)||'AI analysis could not be generated';
       if(!/[.!?]$/.test(text))text+='.';
       var expired=!!(err&&err.reason==='evidence_preview_expired');
-      var delivery=expired?'This attempt sent nothing to the provider.':'Delivery to the provider is unconfirmed.';
+      var responded=!expired&&!!(err&&err.delivery==='responded');
+      var delivery=expired?'This attempt sent nothing to the provider.':responded?'The provider endpoint received this request and answered.':'Delivery to the provider is unconfirmed.';
       attempt.hidden=true;
       attempt.textContent='';
       if(expired){
@@ -387,6 +391,9 @@ function aiReplaceSnapshot(id){
         aiReplaceSnapshot('');
         var panel=document.getElementById('ai-evidence-preview');
         if(panel)panel.hidden=true;
+      }else if(snapshot&&responded){
+        setDelivery('responded','Analysis failed · Provider responded',
+          'Analysis failed. The provider endpoint received this request and answered, but no result was accepted. Nothing is retried automatically; '+originalLabel+' submits this request again.');
       }else if(snapshot){
         setDelivery('unconfirmed','Analysis failed · Delivery unconfirmed',
           'Analysis failed. OpsCart cannot confirm whether the provider received this request. Nothing is retried automatically; '+originalLabel+' submits this request again.');

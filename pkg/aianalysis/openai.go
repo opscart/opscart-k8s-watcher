@@ -94,6 +94,9 @@ type openAIResponse struct {
 	Error  *struct {
 		Code string `json:"code"`
 	} `json:"error"`
+	IncompleteDetails *struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details"`
 	Output []struct {
 		Content []struct {
 			Type    string `json:"type"`
@@ -122,11 +125,7 @@ type recommendationWire struct {
 	Rationale *string `json:"rationale"`
 }
 
-var (
-	errProviderRequest           = errors.New("AI provider request failed")
-	errInvalidProviderResponse   = errors.New("AI provider returned an invalid response")
-	errInvalidStructuredResponse = errors.New("AI provider returned invalid structured output")
-)
+var errInvalidStructuredResponse = errors.New("AI provider returned invalid structured output")
 
 func newOpenAIProvider(config Config, baseURL *url.URL, authenticator requestAuthenticator) AIProvider {
 	var transport http.RoundTripper
@@ -250,7 +249,7 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 		return nil, provider.authFailure(httpResponse.StatusCode, httpResponse.Body)
 	}
 	if httpResponse.StatusCode < http.StatusOK || httpResponse.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("AI provider returned HTTP status %d", httpResponse.StatusCode)
+		return nil, httpFailure(httpResponse.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(httpResponse.Body, maxResponseBytes+1))
@@ -258,29 +257,36 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, safeTransportError(err)
 		}
-		return nil, errInvalidProviderResponse
+		return nil, errProviderBodyUnread
 	}
 	if len(body) > maxResponseBytes {
-		return nil, fmt.Errorf("AI provider response exceeded size limit")
+		return nil, errProviderOversized
 	}
 
 	var wireResponse openAIResponse
 	if err := json.Unmarshal(body, &wireResponse); err != nil {
-		return nil, errInvalidProviderResponse
+		return nil, errProviderUnreadable
 	}
-	if wireResponse.Error != nil {
-		return nil, fmt.Errorf("AI provider returned an error")
+	if wireResponse.Error != nil || wireResponse.Status == "failed" {
+		return nil, errProviderFailed
 	}
-	if wireResponse.Status != "completed" {
-		return nil, fmt.Errorf("AI provider response was not completed")
-	}
-
+	// A refusal is reported before the status: a refused response may also be incomplete.
 	structured, refused := responseText(wireResponse)
 	if refused {
-		return nil, fmt.Errorf("AI provider refused the analysis request")
+		return nil, errProviderRefused
+	}
+	if wireResponse.Status == "incomplete" {
+		reason := ""
+		if wireResponse.IncompleteDetails != nil {
+			reason = wireResponse.IncompleteDetails.Reason
+		}
+		return nil, incompleteFailure(reason)
+	}
+	if wireResponse.Status != "completed" {
+		return nil, incompleteFailure("")
 	}
 	if structured == "" {
-		return nil, fmt.Errorf("AI provider response did not contain structured output")
+		return nil, errProviderNoOutput
 	}
 
 	if req.IncidentInvestigation {
@@ -288,7 +294,7 @@ func (provider *openAIProvider) Analyze(ctx context.Context, req AnalysisRequest
 	}
 	response, err := decodeAnalysisResponse(structured)
 	if err != nil {
-		return nil, errInvalidStructuredResponse
+		return nil, errAnalysisShape
 	}
 	return response, nil
 }
@@ -300,7 +306,7 @@ func safeTransportError(err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("AI provider request timed out: %w", context.DeadlineExceeded)
 	default:
-		return errProviderRequest
+		return errProviderUnreachable
 	}
 }
 
@@ -371,42 +377,52 @@ func decodeAnalysisResponse(value string) (*AnalysisResponse, error) {
 	return response, nil
 }
 
+// analysisSchema states each limit ValidateResponse enforces in a description:
+// limits that only the local validator knew were limits the model could not see.
 func analysisSchema() map[string]any {
-	stringArray := map[string]any{
-		"type":  "array",
-		"items": map[string]any{"type": "string"},
+	text := func(description string, maxBytes int) map[string]any {
+		return map[string]any{"type": "string", "description": withLimit(description, maxBytes)}
+	}
+	stringArray := func(maxItems int) map[string]any {
+		return map[string]any{
+			"type":        "array",
+			"description": fmt.Sprintf("At most %d entries.", maxItems),
+			"items":       text("", maxEvidenceReferenceBytes),
+		}
 	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"summary": map[string]any{"type": "string"},
+			"summary": text("", maxSummaryBytes),
 			"likely_causes": map[string]any{
-				"type": "array",
+				"type":        "array",
+				"description": fmt.Sprintf("At most %d entries.", maxLikelyCauses),
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
 					"properties": map[string]any{
-						"title":     map[string]any{"type": "string"},
-						"rationale": map[string]any{"type": "string"},
+						"title":     text("", maxCauseTitleBytes),
+						"rationale": text("", maxCauseRationaleBytes),
 					},
 					"required": []string{"title", "rationale"},
 				},
 			},
 			"recommendations": map[string]any{
-				"type": "array",
+				"type":        "array",
+				"description": fmt.Sprintf("At most %d entries.", maxRecommendations),
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
 					"properties": map[string]any{
-						"action":    map[string]any{"type": "string"},
-						"rationale": map[string]any{"type": "string"},
+						"action":    text("", maxRecommendationActionBytes),
+						"rationale": text("", maxRecommendationRationaleBytes),
 					},
 					"required": []string{"action", "rationale"},
 				},
 			},
-			"evidence_used":    stringArray,
-			"missing_evidence": stringArray,
+			"evidence_used":    stringArray(maxEvidenceUsedItems),
+			"missing_evidence": stringArray(maxMissingEvidenceItems),
 			"confidence": map[string]any{
 				"type": "string",
 				"enum": []string{string(ConfidenceLow), string(ConfidenceMedium), string(ConfidenceHigh)},
@@ -414,4 +430,9 @@ func analysisSchema() map[string]any {
 		},
 		"required": []string{"summary", "likely_causes", "recommendations", "evidence_used", "missing_evidence", "confidence"},
 	}
+}
+
+// withLimit appends a field's byte limit to its schema description.
+func withLimit(description string, maxBytes int) string {
+	return strings.TrimSpace(fmt.Sprintf("%s Nonempty, at most %d UTF-8 bytes.", description, maxBytes))
 }

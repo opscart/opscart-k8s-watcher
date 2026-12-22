@@ -1,12 +1,10 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -26,6 +24,9 @@ type warRoomAIAPIResponse struct {
 	// never a selector, identifier, or anything derived from raw content.
 	// Empty for responses with no more specific reason than Message itself.
 	Reason string `json:"reason,omitempty"`
+	// Delivery is aiDeliveryResponded when a failed request reached the
+	// provider endpoint and it answered. Empty means delivery is unconfirmed.
+	Delivery string `json:"delivery,omitempty"`
 }
 
 func (srv *server) warRoomCluster(r *http.Request) (string, bool) {
@@ -82,16 +83,6 @@ func warRoomAIEndpoint(cluster string) string {
 		return "/api/warroom/ai-analysis?" + encoded
 	}
 	return "/api/warroom/ai-analysis"
-}
-
-// Only typed provider diagnostics may cross the UI and logging boundary.
-func providerFailureMessage(err error) (string, bool) {
-	var failure *aianalysis.ProviderFailure
-	if !errors.As(err, &failure) {
-		return "", false
-	}
-	log.Printf("AI authentication/authorization failure: %s", failure)
-	return failure.OperatorMessage(), true
 }
 
 func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Request) {
@@ -227,25 +218,13 @@ func (srv *server) handleWarRoomAIAnalysis(w http.ResponseWriter, r *http.Reques
 	}
 	response, err := srv.analyzeWithPolicy(r.Context(), capture.Request)
 	if err != nil {
-		switch {
-		case errors.Is(err, errAILogTransmissionBlocked):
-			writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
-		case errors.Is(err, context.Canceled):
-			writeWarRoomAIError(w, http.StatusRequestTimeout, "AI analysis was canceled")
-		case errors.Is(err, context.DeadlineExceeded):
-			writeWarRoomAIError(w, http.StatusGatewayTimeout, "AI analysis timed out")
-		default:
-			var decisionError *aianalysis.DecisionValidationError
-			if errors.As(err, &decisionError) {
-				writeWarRoomAIErrorWithReason(w, http.StatusBadGateway, "invalid_incident_decision", decisionError.Error())
-				return
-			}
-			if message, ok := providerFailureMessage(err); ok {
-				writeWarRoomAIErrorWithReason(w, http.StatusBadGateway, "provider_access_error", message)
-				return
-			}
-			writeWarRoomAIError(w, http.StatusBadGateway, "AI analysis could not be generated")
+		// A failure stores nothing: an earlier result in the cache stays as it was.
+		f := classifyAIFailure(err)
+		logAIFailure(cluster, "ai analysis", f, err)
+		if snapshot != nil {
+			snapshot.responded.Store(f.delivery == aiDeliveryResponded)
 		}
+		writeWarRoomAIJSON(w, f.status, warRoomAIAPIResponse{Status: "error", Message: f.message, Reason: f.reason, Delivery: f.delivery})
 		return
 	}
 	if response == nil {

@@ -123,7 +123,7 @@ func TestIncidentDecisionProviderBoundary(t *testing.T) {
 		key   string
 		value any
 	}{
-		{"action_kind", "guess"}, {"finding_sources", []int{3}}, {"action_sources", []int{}}, {"verify", strings.Repeat("x", 211)},
+		{"action_kind", "guess"}, {"finding_sources", []int{3}}, {"action_sources", []int{}}, {"verify", strings.Repeat("x", maxDecisionVerifyBytes+1)},
 	} {
 		original := decision[tc.key]
 		decision[tc.key] = tc.value

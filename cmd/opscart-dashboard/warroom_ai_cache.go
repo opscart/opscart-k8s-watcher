@@ -30,7 +30,9 @@ const (
 	// v7: prioritize the new diagnostic evidence during refinement.
 	// v8: select token investigation guidance from observed positive signal counts.
 	// v9: incident investigation uses the one-click evidence and proposed repair contract.
-	warRoomAIContractVersion = "warroom-ai-v13"
+	// v14: response schemas state every field limit, and incident decision
+	// limits are finding 600, action 400 and verify 400 bytes.
+	warRoomAIContractVersion = "warroom-ai-v14"
 )
 
 type warRoomAIRuntime struct {

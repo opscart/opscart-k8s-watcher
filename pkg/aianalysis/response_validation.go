@@ -5,13 +5,19 @@ import (
 	"strings"
 )
 
+// Response limits. The provider schemas state these same values in their field
+// descriptions (analysisSchema, incidentDecisionSchema), because a JSON schema
+// length keyword is not accepted by every supported provider in strict mode.
 const (
-	maxSummaryBytes                 = 1024
-	maxLikelyCauses                 = 5
-	maxCauseTitleBytes              = 128
-	maxCauseRationaleBytes          = 512
-	maxRecommendations              = 5
-	maxRecommendationActionBytes    = 256
+	maxSummaryBytes        = 1024
+	maxLikelyCauses        = 5
+	maxCauseTitleBytes     = 128
+	maxCauseRationaleBytes = 512
+	maxRecommendations     = 5
+	// An incident recommendation is the decision's action followed by its
+	// evidence references, so this exceeds maxDecisionActionBytes plus the
+	// longest reference list (decisionReferences).
+	maxRecommendationActionBytes    = 512
 	maxRecommendationRationaleBytes = 512
 	maxEvidenceUsedItems            = 10
 	maxMissingEvidenceItems         = 10

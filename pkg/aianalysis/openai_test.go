@@ -229,7 +229,7 @@ func TestOpenAIProviderSanitizesBodyReadErrors(t *testing.T) {
 	})
 
 	_, err := provider.Analyze(context.Background(), syntheticRequest())
-	if !errors.Is(err, errInvalidProviderResponse) {
+	if !errors.Is(err, errProviderBodyUnread) {
 		t.Fatalf("Analyze() error = %v, want invalid provider response", err)
 	}
 	assertErrorDoesNotContain(t, err, bodySentinel, syntheticAPIKey)
@@ -380,8 +380,9 @@ func TestOpenAIProviderRequiresCompletedStatus(t *testing.T) {
 
 			provider := mustProvider(t, server.URL, time.Second)
 			_, err := provider.Analyze(context.Background(), syntheticRequest())
-			if err == nil || err.Error() != "AI provider response was not completed" {
-				t.Fatalf("Analyze() error = %v, want incomplete response error", err)
+			var failure Failure
+			if !errors.As(err, &failure) || failure.Kind() != FailureIncomplete || !failure.Responded() {
+				t.Fatalf("Analyze() error = %v, want incomplete response failure", err)
 			}
 		})
 	}

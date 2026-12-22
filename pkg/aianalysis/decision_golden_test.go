@@ -148,8 +148,10 @@ func goldenCases() []goldenCase {
 // goldenChanges are the only intended differences from decisionGolden, the
 // output captured before DI-02B. The pre-extraction rule cited the first
 // failed lookup (denied, item 3) for a finding of absence that only the
-// not-found lookup (item 4) supports.
+// not-found lookup (item 4) supports. AI-01 names the shape failure of an
+// unknown field instead of reporting every shape failure alike.
 var goldenChanges = map[string]string{
+	"unknown field rejected":       "error: AI provider returned invalid structured output: response: field outside the schema",
 	"volume denied then not found": "kind=next_check\nconfidence=high\nfinding=Pod p1 in namespace ns1 is unscheduled, and its lookup of claim data returned not found. [2, 4]\naction=Compare the pod's claimName data with the intended release manifest; if it matches, check how the release provisions or references that claim. [4]\nverify=The pod references the intended claim in namespace ns1 and reports PodScheduled=True.\nused=[2, 4] [4]",
 }
 

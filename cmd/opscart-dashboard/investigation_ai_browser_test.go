@@ -27,7 +27,7 @@ import (
 // records every request body and answers according to mode. Its findings are
 // synthetic and never name a corrected profile or value.
 type invFakeProvider struct {
-	mode  atomic.Value // "", "remediation", "slow", "hang", "denied", "fail", "invalid", "hostile"
+	mode  atomic.Value // "", "remediation", "slow", "hang", "denied", "fail", "invalid", "hostile", "long", "overlong", "refusal", "incomplete"
 	calls atomic.Int64
 	mu    sync.Mutex
 	last  string
@@ -67,6 +67,12 @@ func (p *invFakeProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "fail":
 		w.WriteHeader(http.StatusInternalServerError)
 		fmt.Fprint(w, `{"error":{"message":"upstream stack trace FAKE-INTERNAL-DETAIL"}}`)
+		return
+	case "refusal":
+		fmt.Fprint(w, `{"status":"completed","output":[{"content":[{"type":"refusal","refusal":"FAKE-REFUSAL-TEXT"}]}]}`)
+		return
+	case "incomplete":
+		fmt.Fprint(w, `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}`)
 		return
 	}
 	text := invFakeDecision(string(body), mode)
@@ -115,11 +121,19 @@ func invFakeDecision(body, mode string) string {
 		decision["action"] = "Correct the failing startup setting through the deployment's approved configuration source."
 	case "invalid":
 		decision["finding_sources"] = []int{last + 40}
+	case "long":
+		decision["action"] = invLongAction
+	case "overlong":
+		decision["action"] = "FAKE-OVERLONG-TEXT " + strings.Repeat("Read the previous app run's logs below the failure line. ", 8)
 	case "hostile":
 		decision["finding"] = "<script>window.__aiXss=1</script><img src=x onerror=\"window.__aiXss=2\"> " + strings.Repeat("unbroken-identifier-", 12)
 	}
 	return encode(decision)
 }
+
+// invLongAction is a useful check longer than the earlier 220-byte limit.
+const invLongAction = "Read the previous app run's logs below the \"Application run failed\" line for the first Caused by entry, " +
+	"and note the bean, property or configuration source it names before comparing it with the deployed application configuration."
 
 // invProviderTimeout bounds each fixture provider call.
 const invProviderTimeout = 3 * time.Second

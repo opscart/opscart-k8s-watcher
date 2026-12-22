@@ -28,20 +28,34 @@ func encodeAnalysisInput(req AnalysisRequest) ([]byte, error) {
 	}{req, items})
 }
 
+// Incident decision text limits. incidentDecisionSchema states them to the
+// model and decodeIncidentDecision enforces them. The instructions ask for
+// short sentences well inside them: a limit is a bound, not a target, and
+// leaves room for a specific check that names a file, route or resource, or
+// is written in a language that needs several bytes per character.
+const (
+	maxDecisionFindingBytes = 600
+	maxDecisionActionBytes  = 400
+	maxDecisionVerifyBytes  = 400
+)
+
+// The schema uses only keywords every supported provider accepts in strict
+// mode (type, enum, description, required, additionalProperties), so limits
+// are stated in descriptions and enforced here.
 func incidentDecisionSchema(total int) map[string]any {
 	ids := make([]int, total)
 	for i := range ids {
 		ids[i] = i + 1
 	}
-	sources := map[string]any{"type": "array", "description": "One or more distinct evidence IDs directly supporting this field.", "items": map[string]any{"type": "integer", "enum": ids}}
+	sources := map[string]any{"type": "array", "description": fmt.Sprintf("1 to %d distinct evidence IDs directly supporting this field.", maxEvidenceUsedItems), "items": map[string]any{"type": "integer", "enum": ids}}
 	return map[string]any{
 		"type": "object", "additionalProperties": false,
 		"properties": map[string]any{
-			"finding":         map[string]any{"type": "string", "description": "Lead with the specific failed operation and target. Maximum 420 UTF-8 bytes."},
+			"finding":         map[string]any{"type": "string", "description": withLimit("Lead with the specific failed operation and target.", maxDecisionFindingBytes)},
 			"finding_sources": sources,
-			"action":          map[string]any{"type": "string", "description": "One action aimed at the most specific observed failure. Maximum 220 UTF-8 bytes."},
+			"action":          map[string]any{"type": "string", "description": withLimit("One action aimed at the most specific observed failure.", maxDecisionActionBytes)},
 			"action_sources":  sources,
-			"verify":          map[string]any{"type": "string", "description": "Observable success criterion. Maximum 210 UTF-8 bytes."},
+			"verify":          map[string]any{"type": "string", "description": withLimit("Observable success criterion.", maxDecisionVerifyBytes)},
 			"action_kind":     map[string]any{"type": "string", "enum": []string{"next_check", "remediation"}},
 			"confidence":      map[string]any{"type": "string", "enum": []string{"low", "medium", "high"}},
 		},
@@ -52,14 +66,17 @@ func incidentDecisionSchema(total int) map[string]any {
 // Bind model references to this request's evidence numbering before displaying
 // the decision. An in-range reference is attribution, not proof of causality.
 func decisionReferences(field string, ids []int, total int) (string, error) {
-	if len(ids) == 0 || len(ids) > maxEvidenceUsedItems {
-		return "", invalidDecision(field, "expected 1 to 10 evidence IDs")
+	if len(ids) == 0 {
+		return "", invalidDecision(field, reasonNoSources)
+	}
+	if len(ids) > maxEvidenceUsedItems {
+		return "", invalidDecision(field, reasonManySources)
 	}
 	parts := make([]string, 0, len(ids))
 	seen := map[int]bool{}
 	for _, id := range ids {
 		if id < 1 || id > total {
-			return "", invalidDecision(field, "unknown evidence ID")
+			return "", invalidDecision(field, reasonUnknownID)
 		}
 		if seen[id] {
 			continue
@@ -69,15 +86,6 @@ func decisionReferences(field string, ids []int, total int) (string, error) {
 	}
 	return "[" + strings.Join(parts, ", ") + "]", nil
 }
-
-// DecisionValidationError contains only locally defined field names and reasons.
-type DecisionValidationError struct{ field, reason string }
-
-func (e *DecisionValidationError) Error() string {
-	return fmt.Sprintf("%s: %s: %s", errInvalidStructuredResponse, e.field, e.reason)
-}
-func (e *DecisionValidationError) Unwrap() error { return errInvalidStructuredResponse }
-func invalidDecision(field, reason string) error { return &DecisionValidationError{field, reason} }
 
 // reviewLocally applies the local diagnoses after the provider's shape, kind
 // and references are accepted. Later reviews take precedence: route, then
@@ -90,7 +98,7 @@ func reviewLocally(req AnalysisRequest, d *incidentDecision) error {
 	}
 	if reviewRouteDecision(lc, req, d) != nil || reviewVolumeDecision(lc, d) != nil ||
 		reviewTokenDecision(lc, d) != nil {
-		return invalidDecision("evidence", "local diagnosis rejected the request evidence")
+		return localFailure("evidence", reasonEvidence)
 	}
 	return nil
 }
@@ -105,16 +113,37 @@ type incidentDecision struct {
 	Confidence     Confidence `json:"confidence"`
 }
 
-func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse, error) {
-	total := len(req.Evidence)
+// decodeDecision reads the provider's decision and which text fields it
+// supplied: an omitted or null field decodes as empty but is reported missing.
+func decodeDecision(raw string) (incidentDecision, map[string]bool, error) {
 	var d incidentDecision
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&d) != nil || dec.Decode(&struct{}{}) != io.EOF {
-		return nil, invalidDecision("response", "invalid JSON shape")
+	if err := dec.Decode(&d); err != nil {
+		return d, nil, shapeError(err)
+	}
+	if dec.Decode(&struct{}{}) != io.EOF {
+		return d, nil, invalidDecision("response", reasonTrailing)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &fields) != nil {
+		return d, nil, invalidDecision("response", reasonJSON)
+	}
+	present := map[string]bool{}
+	for name, value := range fields {
+		present[name] = string(value) != "null"
+	}
+	return d, present, nil
+}
+
+func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse, error) {
+	total := len(req.Evidence)
+	d, present, err := decodeDecision(raw)
+	if err != nil {
+		return nil, err
 	}
 	if d.ActionKind != "next_check" && d.ActionKind != "remediation" {
-		return nil, invalidDecision("action_kind", "unrecognized decision type")
+		return nil, invalidDecision("action_kind", reasonKind)
 	}
 	if _, err := decisionReferences("finding_sources", d.FindingSources, total); err != nil {
 		return nil, err
@@ -122,27 +151,33 @@ func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse,
 	if _, err := decisionReferences("action_sources", d.ActionSources, total); err != nil {
 		return nil, err
 	}
+	provided := d
 	if err := reviewLocally(req, &d); err != nil {
 		return nil, err
 	}
+	// Text the local review replaced is OpsCart's, and so is its failure.
 	for _, f := range []struct {
-		name, value string
-		max         int
-	}{{"finding", d.Finding, 420}, {"action", d.Action, 220}, {"verify", d.Verify, 210}} {
-		if !validResponseText(f.value, f.max) {
-			return nil, invalidDecision(f.name, fmt.Sprintf("expected nonempty text up to %d bytes", f.max))
+		name, value, provided string
+		max                   int
+	}{
+		{"finding", d.Finding, provided.Finding, maxDecisionFindingBytes},
+		{"action", d.Action, provided.Action, maxDecisionActionBytes},
+		{"verify", d.Verify, provided.Verify, maxDecisionVerifyBytes},
+	} {
+		if err := checkText(f.name, f.value, f.max, present[f.name], f.value != f.provided); err != nil {
+			return nil, err
 		}
 	}
 	if d.Confidence != ConfidenceLow && d.Confidence != ConfidenceMedium && d.Confidence != ConfidenceHigh {
-		return nil, invalidDecision("confidence", "unrecognized confidence level")
+		return nil, invalidDecision("confidence", reasonConfidence)
 	}
 	findingRefs, err := decisionReferences("finding_sources", d.FindingSources, total)
 	if err != nil {
-		return nil, err
+		return nil, localFailure("finding_sources", reasonDisplay)
 	}
 	actionRefs, err := decisionReferences("action_sources", d.ActionSources, total)
 	if err != nil {
-		return nil, err
+		return nil, localFailure("action_sources", reasonDisplay)
 	}
 	r := &AnalysisResponse{
 		Summary:         d.Finding + " " + findingRefs,
@@ -154,7 +189,7 @@ func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse,
 		EvidenceUsed:    []string{findingRefs, actionRefs},
 	}
 	if ValidateResponse(r) != nil {
-		return nil, invalidDecision("response", "assembled result exceeds display contract")
+		return nil, localFailure("response", reasonDisplay)
 	}
 	return r, nil
 }

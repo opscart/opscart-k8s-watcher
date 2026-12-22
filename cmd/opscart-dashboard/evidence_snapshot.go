@@ -35,6 +35,9 @@ type evidenceSnapshot struct {
 	// provider. Whether that request was delivered cannot be established
 	// afterwards, so a restored preview of it is never shown as unsent.
 	attempted atomic.Bool
+	// responded records that the provider endpoint answered the latest
+	// failed attempt, which establishes that attempt's delivery.
+	responded atomic.Bool
 }
 
 // A preview belongs to one incident episode and its published pod identity.

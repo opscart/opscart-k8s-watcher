@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"mime"
 	"net/http"
@@ -163,7 +162,7 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 		return
 	case shared := <-resultChan:
 		outcome := shared.Val.(aiRefineOutcome)
-		writeWarRoomAIJSON(w, outcome.httpStatus, warRoomAIAPIResponse{Status: outcome.status, Message: outcome.message, Reason: outcome.reason})
+		writeWarRoomAIJSON(w, outcome.httpStatus, warRoomAIAPIResponse{Status: outcome.status, Message: outcome.message, Reason: outcome.reason, Delivery: outcome.delivery})
 	}
 }
 
@@ -178,6 +177,7 @@ type aiRefineOutcome struct {
 	status     string
 	message    string
 	reason     string
+	delivery   string
 }
 
 // aiRefineSingleFlightKey identifies one unit of shareable refine work.
@@ -241,22 +241,9 @@ func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base
 	defer cancel()
 	response, err := srv.analyzeWithPolicy(sharedCtx, refined.Request)
 	if err != nil {
-		switch {
-		case errors.Is(err, errAILogTransmissionBlocked):
-			return aiRefineOutcome{httpStatus: http.StatusForbidden, status: "error", message: errAILogTransmissionBlocked.Error()}
-		case errors.Is(err, context.Canceled):
-			log.Printf("[%s] ai refinement: failed reason=%s", displayName(cluster), aiReasonCanceled)
-			return aiRefineOutcome{httpStatus: http.StatusRequestTimeout, status: "error", message: "AI analysis was canceled", reason: aiReasonCanceled}
-		case errors.Is(err, context.DeadlineExceeded):
-			log.Printf("[%s] ai refinement: failed reason=%s", displayName(cluster), aiReasonTimeout)
-			return aiRefineOutcome{httpStatus: http.StatusGatewayTimeout, status: "error", message: "AI analysis timed out", reason: aiReasonTimeout}
-		default:
-			if message, ok := providerFailureMessage(err); ok {
-				return aiRefineOutcome{httpStatus: http.StatusBadGateway, status: "error", reason: "provider_access_error", message: message}
-			}
-			log.Printf("[%s] ai refinement: failed reason=%s", displayName(cluster), aiReasonProviderError)
-			return aiRefineOutcome{httpStatus: http.StatusBadGateway, status: "error", message: "AI analysis could not be generated", reason: aiReasonProviderError}
-		}
+		f := classifyAIFailure(err)
+		logAIFailure(cluster, "ai refinement", f, err)
+		return aiRefineOutcome{httpStatus: f.status, status: "error", message: f.message, reason: f.reason, delivery: f.delivery}
 	}
 	if response == nil || aianalysis.ValidateResponse(response) != nil {
 		log.Printf("[%s] ai refinement: failed reason=%s", displayName(cluster), aiReasonProviderError)
