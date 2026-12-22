@@ -18,32 +18,59 @@
 </section>
 {{end}}
 
-{{/* The panel body; receives an intelligencePanel. */}}
+{{/* The panel body; receives an intelligencePanel. The default view is the
+     engine's decision: the primary finding, one action, the Kubernetes
+     impact and the recovery check. Everything else stays one disclosure
+     away and works without JavaScript. */}}
 {{define "inv-intel-body"}}
 <div class="inv-intel-body" id="inv-intel-body" data-state="{{.State}}" data-outcome="{{.Outcome}}" data-analyzed="{{if .Analyzed}}true{{else}}false{{end}}" data-pod-uid="{{.Analysis.PodUID}}">
   <p class="inv-intel-meta">
     <span class="inv-intel-outcome" data-outcome="{{.Outcome}}">{{.OutcomeLabel}}</span>
     <span class="inv-intel-coverage" data-analyzed="{{if .Analyzed}}true{{else}}false{{end}}">{{.Coverage}}</span>
-    {{with .Analyzed}}<span class="inv-intel-run-note">{{.}}</span>{{end}}
+    {{with .Analyzed}}<span class="inv-intel-run-note" title="The execution OpsCart analyzed, as the log viewer names it">{{.}}</span>{{end}}
   </p>
-  <div class="inv-intel-cols">
-    <div class="inv-intel-findings">
-      <h3 class="inv-intel-headline" id="inv-intel-headline">{{.Headline}}{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}</h3>
-      {{with .Summary}}<p class="inv-intel-summary">{{.}}</p>{{end}}
-      {{if ne .State "diagnosed"}}
-      {{with .Observed}}<p class="inv-intel-observed"><span>Kubernetes reports</span> {{.}}</p>{{end}}
-      {{with .Facts}}<ul class="inv-intel-limits">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
-      <p class="inv-intel-summary">OpsCart draws no conclusion from this evidence. The current observation and recent events below show what Kubernetes reports.</p>
-      {{end}}
-      {{with .LogNotice}}<p class="inv-intel-notice" data-tone="{{if $.LogNoticeBad}}bad{{else}}info{{end}}">{{.}}</p>{{end}}
+  <h3 class="inv-intel-headline" id="inv-intel-headline">{{.Headline}}{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}</h3>
+  {{with .Summary}}<p class="inv-intel-summary">{{.}}</p>{{end}}
+  {{with .Caveat}}<p class="inv-intel-caveat">{{.}}</p>{{end}}
+  {{if ne .State "diagnosed"}}
+  {{with .Observed}}<p class="inv-intel-observed"><span>Kubernetes reports</span> {{.}}</p>{{end}}
+  {{with .Facts}}<ul class="inv-intel-limits">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+  <p class="inv-intel-summary">OpsCart draws no conclusion from this evidence. The current observation and recent events below show what Kubernetes reports.</p>
+  {{end}}
+  {{with .LogNotice}}<p class="inv-intel-notice" data-tone="{{if $.LogNoticeBad}}bad{{else}}info{{end}}">{{.}}</p>{{end}}
 
+  <div class="inv-intel-decision">
+    <div class="inv-intel-action" data-kind="{{if eq .ActionLabel "Recommended action"}}fix{{else}}next{{end}}">
+      <h4>{{if .ActionLabel}}{{.ActionLabel}}{{else}}Next check{{end}}</h4>
+      {{with .Action}}<p id="inv-intel-next-text">{{.Summary}}</p>
+      {{with .Command}}{{template "inv-command" .}}{{end}}{{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}
+      {{else}}<p>Review the <a href="#inv-observe-title">current observation</a> and <a href="#inv-events-title">recent events</a> for what Kubernetes reports.</p>{{end}}
+    </div>
+    {{if .Impact}}
+    <div class="inv-intel-fact" data-kind="impact">
+      <h4>Impact</h4>
+      <p class="inv-intel-impact">{{range $i, $x := .Impact}}{{if $i}}<span class="inv-intel-sep" aria-hidden="true"> · </span>{{end}}<span>{{$x}}</span>{{end}}</p>
+    </div>
+    {{end}}
+    {{with .Verify}}
+    <div class="inv-intel-fact" data-kind="verify">
+      <h4>Verify recovery</h4>
+      <p class="inv-intel-verify-text">{{.}}</p>
+    </div>
+    {{end}}
+  </div>
+
+  {{template "inv-intel-analyze" .Analysis}}
+
+  {{if or .Detail .Supporting .Relations .OtherChecks .OtherVerify .Limits .Refs .LogStats}}
+  <details class="inv-intel-evidence" id="inv-intel-evidence">
+    <summary>View supporting evidence</summary>
+    <div class="inv-intel-evidence-body">
+      {{with .Detail}}<h4>Technical detail</h4><p class="inv-intel-detail">{{.}}</p>{{end}}
       {{if .Supporting}}
       <h4>Additional findings</h4>
       <ul class="inv-intel-list">{{range .Supporting}}{{template "inv-intel-finding" .}}{{end}}</ul>
-      {{if .More}}<details class="inv-intel-more"><summary>{{len .More}} more finding{{if ne (len .More) 1}}s{{end}}</summary>
-        <ul class="inv-intel-list">{{range .More}}{{template "inv-intel-finding" .}}{{end}}</ul></details>{{end}}
       {{end}}
-
       {{range .Relations}}
       <div class="inv-intel-relation" data-relationship="{{.Kind}}">
         <h4>{{.Label}}</h4>
@@ -51,44 +78,25 @@
         <p class="inv-intel-about">{{.About}}</p>
       </div>
       {{end}}
-
+      {{if .OtherChecks}}
+      <h4>Other checks</h4>
+      <ol class="inv-intel-steps">{{range .OtherChecks}}<li>{{template "inv-intel-action" .}}</li>{{end}}</ol>
+      {{end}}
+      {{if .OtherVerify}}
+      <h4>Other recovery checks</h4>
+      <ul class="inv-intel-verify">{{range .OtherVerify}}<li>{{.}}</li>{{end}}</ul>
+      {{end}}
       {{if .Limits}}
       <h4>Not established</h4>
       <ul class="inv-intel-limits">{{range .Limits}}<li>{{.}}</li>{{end}}</ul>
       {{end}}
-
       {{if .Refs}}
       <h4>Evidence</h4>
       <ul class="inv-intel-refs" aria-label="Supporting evidence">{{range .Refs}}<li><a href="{{.Href}}"{{if .Container}} data-log-container="{{.Container}}" data-log-run="{{.Run}}"{{end}}>{{.Label}}</a></li>{{end}}</ul>
       {{end}}
+      {{with .LogStats}}<h4>Log analysis</h4><p class="inv-intel-stats">{{.}}</p>{{end}}
     </div>
-
-    <div class="inv-intel-actions">
-      <div class="inv-intel-action" data-kind="next">
-        <h4>Next check</h4>
-        {{with .Next}}<p class="inv-intel-clamp" id="inv-intel-next-text">{{.Summary}}</p>
-        <button type="button" class="inv-intel-expand" aria-controls="inv-intel-next-text" aria-expanded="false" hidden>Show full check</button>
-        {{with .Command}}{{template "inv-command" .}}{{end}}{{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}
-        {{else}}<p>Review the <a href="#inv-observe-title">current observation</a> and <a href="#inv-events-title">recent events</a> for what Kubernetes reports.</p>{{end}}
-        {{if .MoreNext}}<details class="inv-intel-more"><summary>{{len .MoreNext}} more check{{if ne (len .MoreNext) 1}}s{{end}}</summary>
-          <ol class="inv-intel-steps">{{range .MoreNext}}<li>{{template "inv-intel-action" .}}</li>{{end}}</ol></details>{{end}}
-      </div>
-
-      {{if .Fixes}}
-      <div class="inv-intel-action" data-kind="fix">
-        <h4>Recommended fix</h4>
-        {{range .Fixes}}{{template "inv-intel-action" .}}{{end}}
-      </div>
-      {{end}}
-
-      {{template "inv-intel-analyze" .Analysis}}
-    </div>
-  </div>
-  {{if .Verify}}
-  <div class="inv-intel-action" data-kind="verify">
-    <h4>Verify recovery</h4>
-    <ul class="inv-intel-verify">{{range .Verify}}<li>{{.Summary}}</li>{{end}}</ul>
-  </div>
+  </details>
   {{end}}
 </div>
 {{end}}
@@ -100,8 +108,7 @@
 {{/* Explicit local log analysis; receives an intelAnalysis. The controls
      need JavaScript and stay hidden without it. */}}
 {{define "inv-intel-analyze"}}
-<div class="inv-intel-action inv-intel-analyze" id="inv-intel-analyze" data-kind="analyze" data-type="{{.Type}}" data-ns="{{.Namespace}}" data-pod="{{.Pod}}" data-pod-uid="{{.PodUID}}" data-workload="{{.Work}}">
-  <h4>Application logs</h4>
+<div class="inv-intel-analyze" id="inv-intel-analyze" data-kind="analyze" data-type="{{.Type}}" data-ns="{{.Namespace}}" data-pod="{{.Pod}}" data-pod-uid="{{.PodUID}}" data-workload="{{.Work}}">
   {{if .Targets}}
   <div class="inv-intel-controls" data-needs-script hidden>
     {{if gt (len .Targets) 1}}<label for="inv-intel-target">Run to analyze</label>{{end}}

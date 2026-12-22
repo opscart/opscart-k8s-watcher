@@ -126,16 +126,17 @@ try {
     const t = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';
     const q = s => p.querySelector(s), all = s => [...p.querySelectorAll(s)];
     return { present: !!p, state: b?.dataset.state, analyzed: b?.dataset.analyzed,
-      headline: t(document.getElementById('inv-intel-headline')), outcome: t(q('.inv-intel-outcome')),
-      coverage: t(q('.inv-intel-coverage')), note: t(q('.inv-intel-run-note')), notice: t(q('.inv-intel-notice')),
-      summary: t(q('.inv-intel-findings > .inv-intel-summary')),
-      supporting: all('.inv-intel-findings > .inv-intel-list > li > b').map(t), more: t(q('.inv-intel-findings > .inv-intel-more > summary')),
-      moreTitles: all('.inv-intel-findings > .inv-intel-more li > b').map(t),
+      headline: [...(document.getElementById('inv-intel-headline')?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g, ' ').trim(), outcome: t(q('.inv-intel-outcome')),
+      coverage: t(q('.inv-intel-coverage')), note: t(q('.inv-intel-run-note')), stats: t(q('.inv-intel-stats')), notice: t(q('.inv-intel-notice')),
+      src: t(q('.inv-intel-headline .inv-intel-src')), summary: t(q('.inv-intel-body > .inv-intel-summary')), caveat: t(q('.inv-intel-caveat')),
+      supporting: all('.inv-intel-evidence .inv-intel-list > li > b').map(t),
       relations: all('.inv-intel-relation').map(r => ({ kind: r.dataset.relationship, label: t(r.querySelector('h4')), text: t(r.querySelector('p')) })),
-      limits: all('.inv-intel-findings > .inv-intel-limits li').map(t), refs: all('.inv-intel-refs a').map(t),
-      next: t(q('[data-kind=next] > p')), cmd: q('[data-kind=next] .inv-copy')?.dataset.copy || '',
-      moreNext: t(q('[data-kind=next] .inv-intel-more > summary')), fix: t(q('[data-kind=fix]')),
-      verify: all('.inv-intel-verify li').map(t), run: t(document.getElementById('inv-intel-run')),
+      limits: all('.inv-intel-evidence .inv-intel-limits li').map(t), refs: all('.inv-intel-refs a').map(t),
+      label: t(q('.inv-intel-action > h4')), next: t(q('#inv-intel-next-text')), cmd: q('.inv-intel-action .inv-copy')?.dataset.copy || '',
+      kind: q('.inv-intel-action')?.dataset.kind || '', impact: t(q('.inv-intel-impact')), verify: t(q('.inv-intel-verify-text')),
+      others: all('.inv-intel-steps > li > p:first-child').map(t), otherVerify: all('.inv-intel-evidence .inv-intel-verify li').map(t),
+      evidence: !!q('#inv-intel-evidence'), evidenceOpen: !!q('#inv-intel-evidence')?.open,
+      height: Math.round(p.getBoundingClientRect().height), run: t(document.getElementById('inv-intel-run')),
       runShown: !!document.getElementById('inv-intel-run')?.offsetParent, runDisabled: !!document.getElementById('inv-intel-run')?.disabled,
       target: t(q('.inv-intel-target')), options: all('#inv-intel-target option').map(t),
       privacy: t(q('.inv-intel-privacy')), unavailable: t(q('.inv-intel-analyze .inv-muted')),
@@ -163,54 +164,74 @@ try {
   await viewport(1440, 1000);
 
   // ── The acceptance workloads, before and after local analysis ──
+  // After analysis the primary finding is the one the evidence makes most
+  // specific; the Kubernetes finding it supersedes stays as supporting
+  // evidence, and no relationship is claimed beyond "possible".
+  const decision = (s, headline, next, impact, verify) => s.headline === headline && s.src === 'From logs' &&
+    s.label === 'Next check' && next.test(s.next) && s.impact === impact && verify.test(s.verify) &&
+    s.evidence && !s.evidenceOpen && s.relations.every(r => r.kind === 'possible');
   const expected = {
     javaIdentity: {
       before: 'Running but failing readiness (HTTP 503)', run: 'Analyze current logs locally', target: 'app · current run',
-      after: s => s.coverage === 'Kubernetes + current run logs' && s.supporting.includes('Token request rejected (HTTP 401)') &&
-        s.relations.length === 1 && s.relations[0].kind === 'possible' && s.relations[0].label === 'Possible relationship' &&
+      after: s => s.coverage === 'Kubernetes + current run logs' &&
+        decision(s, 'Token acquisition rejected (HTTP 401)', /^Check the identity provider's diagnostic for this failed acquire_token request to mock-identity and whether the simulated expiry is still being injected/,
+          'Readiness probe HTTP 503', /^Confirm the acquire_token request to mock-identity succeeds and the container becomes Ready\.$/) &&
+        s.supporting.includes('Running but failing readiness (HTTP 503)') && s.caveat === 'Not established: whether this failure caused the readiness failure.' &&
+        s.relations.length === 1 && s.relations[0].label === 'Possible relationship' &&
         /Whether one caused the other is not verified/.test(s.relations[0].text) && !/rotate it only|invalid_client|detail=/.test(s.text),
     },
     java404: {
       before: 'Running but failing readiness (HTTP 503)', run: 'Analyze current logs locally', target: 'app · current run',
-      after: s => s.supporting.includes('Outbound GET /v1/catalog returned HTTP 404') && s.relations[0]?.kind === 'possible' &&
-        !/change the|\/v2|token/i.test(s.text),
+      after: s => decision(s, 'Outbound GET /v1/catalog returned HTTP 404', /^Compare the observed dependency route GET \/v1\/catalog for load_catalog on mock-catalog with the deployed mock-catalog API\.$/,
+          'Readiness probe HTTP 503', /^Confirm the GET \/v1\/catalog request to mock-catalog succeeds and the container becomes Ready\.$/) &&
+        s.supporting.includes('Running but failing readiness (HTTP 503)') && !/change the|\/v2|token/i.test(s.text),
     },
     init401: {
       before: 'Init container setup exits with code 1', run: 'Analyze init container logs locally', target: 'setup (init) · previous run',
-      after: s => s.coverage === 'Kubernetes + init container logs' && s.supporting.join('|') ===
-        'Token request rejected (HTTP 401)|Application containers wait for an init container' && s.more === '1 more finding' &&
-        s.relations[0]?.kind === 'possible' && !/Container app \(|rejection caused/.test(s.text),
+      after: s => s.coverage === 'Kubernetes + init container logs' &&
+        decision(s, 'Token acquisition rejected (HTTP 401)', /^Check the identity provider's diagnostic for this failed acquire_token request to mock-identity to identify the rejection reason\.$/,
+          'Exit code 1 · Application containers not started · CrashLoopBackOff · 31 restarts',
+          /the init container exits 0 so the application containers can start\.$/) &&
+        s.supporting.includes('Init container setup exits with code 1') && s.supporting.includes('Application containers wait for an init container') &&
+        !/Container app \(|rejection caused/.test(s.text),
     },
     initDrill: {
       before: 'Init container setup exits with code 1', run: 'Analyze init container logs locally', target: 'setup (init) · current run',
-      after: s => s.coverage === 'Kubernetes + init container logs' && s.supporting.includes('Token request rejected (HTTP 401)') &&
-        /simulated client secret expiry from a fault drill/.test(s.text) && !/rotate it only/.test(s.text),
+      after: s => s.coverage === 'Kubernetes + init container logs' && s.headline === 'Token acquisition rejected (HTTP 401)' &&
+        /simulated client secret expiry from a fault drill/.test(s.text) && /do not rotate the credential on the strength of a simulated expiry/.test(s.next) &&
+        !/rotate it only/.test(s.text),
     },
     trace: {
       before: 'Container trace exits with code 1', run: 'Analyze logs locally', target: '',
-      after: s => s.coverage === 'Kubernetes + current run logs' && /5 lines examined, 1 signal recognized · 1 log finding$/.test(s.note) && s.outcome === 'Partial diagnosis' &&
-        s.supporting.includes('Unhandled TypeError') && s.refs.includes('TypeError at check.py:3') && s.relations[0]?.kind === 'possible' &&
-        /TypeError at check\.py line 3/.test(s.text) && /None value was used where a value was required/.test(s.text) &&
+      after: s => s.coverage === 'Kubernetes + current run logs' && /^Current run of container trace · exited .* with code 1$/.test(s.note) &&
+        s.stats === '5 lines examined, 1 signal recognized · 1 log finding' && s.outcome === 'Partial diagnosis' &&
+        decision(s, 'Python TypeError at check.py:3', /^Inspect how the value used at check\.py line 3 is populated, and handle a missing \(None\) value before that operation\.$/,
+          'Exit code 1 · 4,990 restarts', /^Confirm a new run no longer reports TypeError at check\.py line 3 and the container keeps running without new restarts\.$/) &&
+        s.summary === 'The application used a None value where a value was required. The runtime reported it as unhandled.' &&
+        s.refs.includes('TypeError at check.py:3') && s.supporting.includes('Container trace exits with code 1') &&
         !/NoneType|can only concatenate|required_value|TEST-SENTINEL|password|Traceback|probe|memory|Secret|ConfigMap|caused the exit/.test(s.text),
     },
     spring: {
       before: SPRING_BEFORE, run: 'Analyze previous logs locally', target: 'relay · previous run',
-      after: s => /^Previous run of container relay · 200 lines examined, 2 signals recognized · 1 log finding$/.test(s.note) &&
-        s.supporting.includes('Application startup failed: MessagingEntityNotFoundException') && s.relations.every(r => r.kind === 'possible') &&
-        /messaging entity could not be found/.test(s.text) && /example\.servicebus\.windows\.net\/orders\/subscriptions\/order-consumer/.test(s.text) &&
-        !/deleted|was verified|caused the exit|probe killed|ran out of memory|memory exhaustion was|BeanCreationNotAllowed|executor|error-channel|Recommended fix/.test(s.text) &&
-        /memory exhaustion is not established/.test(s.summary),
+      after: s => /^Previous run of container relay · exited .* with code 137$/.test(s.note) && s.stats === '200 lines examined, 2 signals recognized · 1 log finding' &&
+        decision(s, 'Messaging entity could not be found',
+          /^Compare the messaging entity the application names, example\.servicebus\.windows\.net\/orders\/subscriptions\/order-consumer, and its parent scope with the resources deployed in the intended environment/,
+          'Exit code 137 without OOMKilled · Startup probe HTTP 500 · CrashLoopBackOff · 6 restarts',
+          /^Confirm EntityClient initializes successfully, the startup probe passes and the container keeps running without new restarts\.$/) &&
+        s.caveat === 'Not established: whether this failure caused the restarts or the startup probe failure.' &&
+        s.supporting.includes(SPRING_BEFORE) && /memory exhaustion is not established/.test(s.text) &&
+        !/deleted|was verified|caused the exit|probe killed|ran out of memory|memory exhaustion was|BeanCreationNotAllowed|executor|error-channel|Recommended action/.test(s.text),
     },
     unseen: {
       before: UNSEEN_BEFORE, run: 'Analyze previous logs locally', target: 'sync · previous run',
-      after: s => /200 lines|12 lines examined, 1 signal recognized · 1 log finding$/.test(s.note) &&
-        s.supporting.includes('Unhandled LedgerCursorRewoundError') && /while resuming LedgerCursor/.test(s.text) &&
-        /LedgerCursorRewoundError at cursor\.js line 141/.test(s.text) && /ELEDGER_CURSOR_REWOUND/.test(s.text) &&
-        !/rewound past retention|cursor \$\{id\}|Recommended fix/.test(s.text),
+      after: s => /^12 lines examined, 1 signal recognized · 1 log finding$/.test(s.stats) &&
+        decision(s, 'Node.js LedgerCursorRewoundError at cursor.js:141', /while resuming LedgerCursor at cursor\.js line 141 is set, and compare it with what that operation expects \(error code ELEDGER_CURSOR_REWOUND\)\.$/,
+          'Exit code 1 · CrashLoopBackOff · 4 restarts', /^Confirm LedgerCursor resumes successfully and the container keeps running without new restarts\.$/) &&
+        s.supporting.includes(UNSEEN_BEFORE) && !/rewound past retention|cursor \$\{id\}|Recommended action|@quasar/.test(s.text),
     },
     checkout: {
       before: /^Container nginx exits with code 0/, run: 'Analyze previous logs locally', target: 'nginx · previous run',
-      after: s => s.headline === 'Container nginx exits with code 0 under restartPolicy Always' &&
+      after: s => s.headline === 'Container nginx exits with code 0 under restartPolicy Always' && s.src === '' &&
         s.supporting.includes('Earlier liveness probe failure (HTTP 404), before the latest run') &&
         /not evidence of a healthy application/.test(s.notice) && !/\/health|\/ready|outbound|dependency route|is healthy|application is running/.test(s.text),
     },
@@ -232,8 +253,10 @@ try {
         /The event records the failed probe\./.test(probe) && !/why the container last restarted/.test(probe), probe.slice(0, 300));
     }
     if (name === 'pvc') {
-      check('missing-pvc-lab: scheduling finding, supported, no log action or log command',
-        before.headline === 'Pod cannot be scheduled' && before.outcome === 'Supported finding' && !before.run &&
+      check('missing-pvc-lab: the claim the scheduler reports missing leads, supported, no log action or log command',
+        before.headline === 'Referenced PersistentVolumeClaim not found (scheduler report)' && before.outcome === 'Supported finding' && !before.run &&
+        /^Ask an operator with existing read access to verify whether claim opscart-lab-absent-data exists in namespace opscart-ai-lab; the scheduler reported it not found\.$/.test(before.next) &&
+        before.verify === 'Pod missing-pvc-lab reports PodScheduled=True and its containers start.' && before.src === '' &&
         before.unavailable === 'Kubernetes reports no container run with logs yet, so there is nothing to analyze.' && !/kubectl logs|log of|restart the/.test(before.text) &&
         /opscart-lab-absent-data/.test(before.text), JSON.stringify(before).slice(0, 600));
       const page = await js(`const t = e => e.textContent.replace(/\\s+/g, ' ').trim();
@@ -250,7 +273,7 @@ try {
         page.tiles.length > 0 && page.tiles.every(x => x !== '') && page.tiles[0].startsWith('Namespace'), JSON.stringify(page.tiles));
       check('missing-pvc-lab: a never-started container offers one disabled choice and no read',
         page.run === 'No container run available' && page.prevHidden === true && page.load === true, JSON.stringify(page));
-      await shot('04-missing-pvc');
+      await shot('04-missing-pvc', false);
       continue;
     }
     const want = expected[name];
@@ -258,7 +281,7 @@ try {
       before.outcome === 'Partial diagnosis' && before.run === want.run && before.runShown && before.target === want.target &&
       before.privacy === 'Reads the selected container logs on request. Logs are analyzed locally, without storage or AI transmission.',
       JSON.stringify([before.headline, before.outcome, before.run, before.target]));
-    if (name === 'javaIdentity') await shot('01-java-identity-before');
+    if (name === 'javaIdentity') await shot('01-java-identity-before', false);
     const after = await analyze();
     findings[name].after = after;
     const r1 = await reads(cluster), acts = (await actions(cluster)).slice(a0 + findings[name].pageActions.length);
@@ -270,37 +293,45 @@ try {
     check(`${name}: reanalysis is offered and the result is announced`, after.run === 'Analyze again' && /^Local analysis complete\./.test(after.live),
       JSON.stringify([after.run, after.live]));
     check(`${name}: log viewer was not filled by the analysis`, await js(`return document.querySelectorAll('#inv-log-output .inv-ln').length === 0;`));
-    if (name === 'javaIdentity') await shot('02-java-identity-after');
-    if (name === 'trace') await shot('03-trace-lab-after');
-    if (name === 'init401') await shot('05-init-failure');
-    if (name === 'checkout') await shot('06-checkout-api');
-    if (name === 'spring') await shot('16-spring-messaging-after');
-    if (name === 'unseen') await shot('17-unseen-exception-after');
-    if (['trace', 'spring', 'unseen'].includes(name)) {
-      check(`${name}: the application finding is shown without expanding anything`,
-        after.supporting.some(x => /^(Unhandled|Application startup failed)/.test(x)) && !after.moreTitles.some(x => /^(Unhandled|Application startup failed)/.test(x)),
-        JSON.stringify([after.supporting, after.more]));
-    }
+    check(`${name}: the default view shows one action, never truncated`, after.next.length > 0 && !/Show full check|…$/.test(after.text) &&
+      await js(`const e = document.getElementById('inv-intel-next-text'); return e.scrollHeight <= e.clientHeight + 1;`), after.next);
+    findings[name].height = { before: before.height, after: after.height };
+    if (name === 'javaIdentity') await shot('02-java-identity-after', false);
+    if (name === 'java404') await shot('18-java-downstream-404-after', false);
+    if (name === 'trace') await shot('03-trace-lab-after', false);
+    if (name === 'init401') await shot('05-init-failure', false);
+    if (name === 'checkout') await shot('06-checkout-api', false);
+    if (name === 'spring') await shot('16-spring-messaging-after', false);
+    if (name === 'unseen') await shot('17-unseen-exception-after', false);
   }
   check('no provider call during any workload analysis', (await providerCalls()) === 0);
   info('Kubernetes requests per page load: ' + JSON.stringify(Object.fromEntries(Object.entries(findings).map(([k, v]) => [k, v.pageActions]))));
   info('Kubernetes requests per analysis: ' + JSON.stringify(Object.fromEntries(Object.entries(findings).map(([k, v]) => [k, v.analysisActions || []]))));
   for (const [name, f] of Object.entries(findings)) {
-    info(`${name}: ${f.before.outcome} · ${f.before.headline}` + (f.after ? ` → ${f.after.headline} | ${f.after.supporting.join('; ')} | ${f.after.relations.map(r => r.label).join('; ')}` : ''));
+    info(`${name}: ${f.before.outcome} · ${f.before.headline}` + (f.after ? ` → ${f.after.headline} | ${f.after.label}: ${f.after.next} | ${f.after.impact} | ${f.after.relations.map(r => r.label).join('; ')}` : ''));
   }
+  info('panel height at 1440px (before → after analysis): ' + JSON.stringify(Object.fromEntries(Object.entries(findings).map(([k, v]) => [k, v.height]))));
+  // The default view is one decision; at desktop width it stays compact.
+  const tall = Object.entries(findings).filter(([, f]) => f.height && Math.max(f.height.before, f.height.after) > 500).map(([k, f]) => `${k}: ${JSON.stringify(f.height)}`);
+  check('default panel stays compact at 1440px (at most 500px)', tall.length === 0, tall.join(' | '));
 
   // ── Supporting findings, more checks, verification, fallback ──
   await open(work.init401, 'local');
   let s = await panel();
   check('Kubernetes-only init diagnosis shows next check with a context-safe command', /^kubectl logs 'init-identity-401-lab' -n 'opscart-ai-lab' -c 'setup' --previous --context 'opscart'$/.test(s.cmd),
     s.cmd);
-  check('verification steps are listed once each', s.verify.length > 0 && new Set(s.verify).size === s.verify.length, JSON.stringify(s.verify));
+  check('one recovery check in the default view, others listed once in the supporting evidence', s.verify !== '' &&
+    !s.otherVerify.includes(s.verify) && new Set(s.otherVerify).size === s.otherVerify.length, JSON.stringify([s.verify, s.otherVerify]));
   s = await analyze();
-  check('more checks and findings are collapsed, not dropped', /^\d+ more checks?$/.test(s.moreNext) || s.moreNext === '' , s.moreNext);
-  await js(`document.querySelector('.inv-intel-findings > .inv-intel-more > summary').click();`);
-  s = await js(`return { open: document.querySelector('.inv-intel-findings > .inv-intel-more').open,
-    titles: [...document.querySelectorAll('.inv-intel-findings > .inv-intel-more li > b')].map(b => b.textContent) };`);
-  check('expanding more findings reveals them', s.open && s.titles.length === 1 && /CrashLoopBackOff/.test(s.titles[0]), JSON.stringify(s));
+  check('the chosen check is not repeated among the other checks', s.others.length > 0 && !s.others.includes(s.next), JSON.stringify([s.next, s.others]));
+  check('supporting evidence starts closed', s.evidence && !s.evidenceOpen &&
+    await js(`return !document.querySelector('#inv-intel-evidence .inv-intel-list').checkVisibility();`));
+  await js(`document.querySelector('#inv-intel-evidence > summary').click();`);
+  s = await js(`return { open: document.getElementById('inv-intel-evidence').open,
+    titles: [...document.querySelectorAll('#inv-intel-evidence .inv-intel-list li > b')].filter(b => b.getClientRects().length).map(b => b.textContent) };`);
+  check('expanding the supporting evidence reveals every other finding', s.open && s.titles.includes('Init container setup exits with code 1') &&
+    s.titles.some(x => /CrashLoopBackOff/.test(x)), JSON.stringify(s));
+  await shot('19-init-failure-evidence-open', false);
   await open(page('opscart', LAB, 'hostile-lab', 'crash_loop'), 'local');
 
   // ── Hostile strings: Kubernetes-reported and log-derived markup stays text ──
@@ -309,7 +340,7 @@ try {
   let h = await js(`return { flag: window.__intel, img: ${injected},
     page: document.querySelector('main').textContent.includes('<img src=x onerror=') };`);
   check('hostile Kubernetes text stays text; the panel does not repeat an unrecognised reason', h.flag === undefined && h.img === 0 && h.page &&
-    /ended with an unreported reason/.test(s.summary) && !s.text.includes('<img'), JSON.stringify([h, s.summary]));
+    /ended with an unreported reason/.test(s.text) && !s.text.includes('<img'), JSON.stringify([h, s.summary]));
   s = await analyze();
   h = await js(`return { flag: window.__intel, img: ${injected} };`);
   check('hostile log content is not executed or rendered', h.flag === undefined && h.img === 0 && !/onload=|<svg/.test(s.text), JSON.stringify([h, s.text.slice(0, 300)]));
@@ -508,7 +539,8 @@ try {
   await js(`const t = document.getElementById('inv-intel-target'); t.selectedIndex = 1; t.dispatchEvent(new Event('change', { bubbles: true }));`);
   s = await analyze();
   check('trace-lab: the selected run is analyzed as the previous run it became', s.analyzed === 'true' && s.coverage === 'Kubernetes + previous run logs' &&
-    /^Previous run of container trace · 5 lines examined/.test(s.note) && !/TEST-SENTINEL|password/.test(s.text), JSON.stringify([s.coverage, s.note]));
+    /^Previous run of container trace · exited .* with code 1$/.test(s.note) && s.stats.startsWith('5 lines examined') &&
+    s.headline === 'Python TypeError at check.py:3' && !/TEST-SENTINEL|password/.test(s.text), JSON.stringify([s.coverage, s.note, s.stats]));
   await shot('14-trace-lab-after-transition');
   await open(page('opscart', LAB, 'trace-lab-1796224596', 'probe_failure'), 'local');
   s = await js(`const n = document.querySelector('[data-stale-finding]'); return { text: n?.textContent.replace(/\\s+/g, ' ').trim() || '',
@@ -544,9 +576,9 @@ try {
     const tab = await js(`return document.getElementById('inv-tab-ai')?.getAttribute('href');`);
     check(`${name}: subtle second-opinion link goes to the AI tab`, s.ai !== '' && s.ai === tab, JSON.stringify([s.ai, tab]));
     s = await analyze();
-    check(`${name}: local analysis is unchanged by the log sharing policy`, s.supporting.includes('Token request rejected (HTTP 401)') &&
-      (await reads('opscart', name)) === 1 && (await providerCalls()) === calls0, JSON.stringify(s.supporting));
-    if (name === 'ai-signals') await shot('08-ai-enabled');
+    check(`${name}: local analysis is unchanged by the log sharing policy`, s.headline === 'Token acquisition rejected (HTTP 401)' &&
+      (await reads('opscart', name)) === 1 && (await providerCalls()) === calls0, JSON.stringify(s.headline));
+    if (name === 'ai-signals') await shot('08-ai-enabled', false);
   }
   // Following the link only navigates; generation still sends only the AI tab's own request.
   const l = loaded();
@@ -587,20 +619,31 @@ try {
     const over = [];
     for (const [name, path] of Object.entries(work)) {
       await open(path, 'local');
-      if (name === 'javaIdentity') await analyze();
+      // Analyzed views carry the longest impact and recovery texts.
+      if (['javaIdentity', 'init401', 'spring', 'unseen'].includes(name)) await analyze();
       const o = await overflow();
       if (o !== 0) over.push(`${name}: ${o}px`);
       const wide = await js(`return [...document.querySelectorAll('#opscart-intelligence *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1 && e.getClientRects().length).map(e => e.className || e.tagName).slice(0, 3);`);
       if (wide.length) over.push(`${name}: ${wide.join(',')}`);
-      if (name === 'javaIdentity') {
-        const r = await js(`const f = document.querySelector('.inv-intel-findings').getBoundingClientRect(), a = document.querySelector('.inv-intel-actions').getBoundingClientRect();
-          return { cols: a.left >= f.right - 1, stacked: a.top >= f.bottom - 1 };`);
-        if (width > 1100 ? !r.cols : !r.stacked) over.push(`${name}: ${JSON.stringify(r)}`);
-        if (width === 390) await shot('07-mobile-390');
-        else if (width !== 1440) await shot(`12-java-identity-${width}`);
+      // Nothing in the decision is clipped or spills out of its box.
+      const clipped = await js(`return [...document.querySelectorAll('.inv-intel-decision p, .inv-intel-decision h4')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent.slice(0, 40));`);
+      if (clipped.length) over.push(`${name}: clipped ${clipped.join(',')}`);
+      if (name === 'javaIdentity' || name === 'spring') {
+        // Action, impact and recovery side by side on a wide screen; the
+        // action spans the row above them on a tablet; all stacked on a phone.
+        const r = await js(`const b = s => document.querySelector(s).getBoundingClientRect();
+          const a = b('.inv-intel-action'), i = b('[data-kind=impact]'), v = b('[data-kind=verify]');
+          return { row: i.left >= a.right - 1 && v.left >= i.right - 1, split: i.top >= a.bottom - 1 && v.left >= i.right - 1,
+            stacked: i.top >= a.bottom - 1 && v.top >= i.bottom - 1 };`);
+        const want = width > 1100 ? r.row : width > 760 ? r.split : r.stacked;
+        if (!want) over.push(`${name}: ${JSON.stringify(r)}`);
+        if (name === 'spring' && width === 390) await shot('07-mobile-390-spring');
+        if (name === 'javaIdentity' && width === 390) await shot('07-mobile-390');
+        else if (name === 'javaIdentity' && width !== 1440) await shot(`12-java-identity-${width}`, false);
       }
     }
-    check(`layout at ${width}px: no horizontal overflow, columns ${width > 1100 ? 'side by side' : 'stacked'}`, over.length === 0, over.join(' | '));
+    check(`layout at ${width}px: no horizontal overflow, decision ${width > 1100 ? 'in one row' : width > 760 ? 'action above impact and recovery' : 'stacked'}`,
+      over.length === 0, over.join(' | '));
   }
   await viewport(1440);
 

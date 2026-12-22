@@ -410,7 +410,7 @@ try {
     s.rows['Last termination'] === undefined && /cannot pull image registry\.example\/inventory-sync:9\.9\.9-missing/.test(s.facts) &&
     s.rows['Reported error'] === 'Failed to pull image "registry.example/inventory-sync:9.9.9-missing": not found' &&
     /· 1 minute ago$/.test(s.rows['Last pull failure']), JSON.stringify(s));
-  check('the engine remediation is shown as the recommended fix', /^Recommended fix Point container sync at a repository, tag or digest that exists/.test(s.fix || ''), s.fix);
+  check('the engine remediation is shown as the recommended action', /^Recommended action Point container sync at a repository, tag or digest that exists/.test(s.fix || ''), s.fix);
   s = await js(`return document.querySelector('.inv-sev').textContent.trim();`);
   check('a high finding is labelled High', s === 'Severity: High', s);
   const unread = logRequests();
@@ -440,7 +440,7 @@ try {
   await open(inv(pods.gateway, 'probe_failure'));
   s = await js(`const sums = document.querySelectorAll('.inv-intel .inv-copy, .inv-observe .inv-copy');
     return { rows: ${rows}, head: ${headline},
-      facts: [...document.querySelectorAll('.inv-intel-findings > .inv-intel-list b')].map(l => l.textContent),
+      facts: [...document.querySelectorAll('.inv-intel-evidence .inv-intel-list > li > b')].map(l => l.textContent),
       notes: [...document.querySelectorAll('.inv-note')].map(n => n.textContent).join(' '),
       sev: document.querySelector('.inv-sev').textContent.trim(),
       describe: [...sums].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
@@ -453,7 +453,7 @@ try {
     /^\S+ \S+ UTC · 4 minutes ago$/.test(s.rows['Last observed failure']) && s.rows['Occurrences'] === '3,612', JSON.stringify(s.rows));
   check('probe evidence is not presented as the cause', /does not by itself establish why/.test(s.notes) &&
     !/(caused|root cause)/i.test(s.head + s.facts.join(' ') + s.notes) &&
-    s.facts.join('|') === 'Container gateway restarted after a failing liveness probe|Container gateway exits with code 0', JSON.stringify(s));
+    s.facts.join('|') === 'Container gateway restarted after a failing liveness probe|Container gateway exits with code 0|Container gateway in CrashLoopBackOff', JSON.stringify(s));
   check('restart counts use thousands separators', s.rows['Restarts'] === '1,204' && s.option === 'gateway · 1,204 restarts' &&
     s.rows['Pod age'] === '9 days' && /^3,612× · 4 minutes ago$/.test(s.event), JSON.stringify([s.rows['Restarts'], s.option, s.event]));
   check('log viewer is labelled on-demand, not live', s.tag === 'On-demand · Not stored', s.tag);
@@ -477,7 +477,7 @@ try {
     JSON.stringify(Object.fromEntries(Object.entries(shapes).map(([k, v]) => [k, v.cols]))));
   await open(incomplete);
   s = await js(`return { rows: ${rows}, head: ${headline}, observed: document.querySelector('.inv-intel-observed')?.textContent.trim(),
-    facts: document.querySelector('.inv-intel-findings .inv-intel-limits').textContent, outcome: document.querySelector('.inv-intel-outcome').textContent,
+    facts: document.querySelector('.inv-intel-body > .inv-intel-limits').textContent, outcome: document.querySelector('.inv-intel-outcome').textContent,
     pill: document.querySelector('.inv-ready')?.textContent };`);
   check('incomplete data stays explicit: no status, unknown readiness and restarts', s.head === 'No local rule explains this state' &&
     s.outcome === 'No local diagnosis' && /Container status is not reported$/.test(s.observed) &&
@@ -546,9 +546,12 @@ try {
       const o = await js(`return document.documentElement.scrollWidth - innerWidth;`);
       if (o !== 0) over.push(`${p}: ${o}`);
       if (p === checkout) {
-        const r = await js(`const f = document.querySelector('.inv-intel-findings').getBoundingClientRect(),
-          a = document.querySelector('.inv-intel-actions').getBoundingClientRect(); return { cols: a.left >= f.right, stacked: a.top >= f.bottom };`);
-        if (width > 1100 ? !r.cols : !r.stacked) over.push(`Intelligence ${width > 1100 ? 'not in columns' : 'not stacked'}: ${JSON.stringify(r)}`);
+        // The decision: action, impact and recovery in one row on a wide
+        // screen, the action above them on a tablet, stacked on a phone.
+        const r = await js(`const b = s => document.querySelector(s)?.getBoundingClientRect();
+          const a = b('.inv-intel-action'), v = b('[data-kind=verify]');
+          return { cols: v.left >= a.right - 1, stacked: v.top >= a.bottom - 1 };`);
+        if (width > 1100 ? !r.cols : !r.stacked) over.push(`Intelligence ${width > 1100 ? 'not in one row' : 'not stacked'}: ${JSON.stringify(r)}`);
       }
       if (p === checkout) {
         const r = await js(`const t = document.getElementById('inv-log-load').getBoundingClientRect();

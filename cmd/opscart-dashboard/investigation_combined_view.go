@@ -29,7 +29,8 @@ type localDiagnosisView struct {
 	Collect   diagCollection  `json:"collection"`
 	Logs      diagLogStatus   `json:"logs"`
 	Primary   *diagFinding    `json:"primary,omitempty"`
-	Others    []diagFinding   `json:"supporting,omitempty"` // priority order; the page shows two at first
+	Others    []diagFinding   `json:"supporting,omitempty"` // priority order
+	Decision  *diagDecision   `json:"decision,omitempty"`
 	Relations []diagRelation  `json:"relations,omitempty"`
 	Next      []diagAction    `json:"next_checks,omitempty"`
 	Remedy    []diagAction    `json:"remediation,omitempty"`
@@ -76,6 +77,21 @@ type diagLogStatus struct {
 	Recognized  int    `json:"recognized,omitempty"`
 	Omitted     int    `json:"omitted,omitempty"`
 	Truncated   bool   `json:"truncated,omitempty"`
+	// RunLabel names the analyzed execution as the log viewer does, with
+	// when it ran or ended, so the result stays identifiable after the
+	// container restarts and "previous" names another run.
+	RunLabel string `json:"run_label,omitempty"`
+}
+
+// diagDecision is the engine's prioritized reading (investigation.Decision):
+// the primary finding, the action that addresses it, the Kubernetes
+// findings that show its impact and the recovery check.
+type diagDecision struct {
+	Finding    string      `json:"finding"`
+	Action     *diagAction `json:"action,omitempty"`
+	ActionKind string      `json:"action_kind,omitempty"`
+	Impact     []string    `json:"impact,omitempty"`
+	Verify     *diagAction `json:"verification,omitempty"`
 }
 
 type diagFinding struct {
@@ -174,6 +190,7 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 		v.Logs.ContainerID, v.Logs.Lines, v.Logs.Recognized = r.Target.Run.ContainerID, r.Lines, r.Recognized
 		v.Logs.Omitted, v.Logs.Truncated = r.Omitted, r.Truncated
 		v.Logs.Analyzed = r.Outcome == investigation.ReadLines || r.Outcome == investigation.ReadEmpty
+		v.Logs.RunLabel = executionLabel(pod, r.Target)
 	}
 	if !d.Local.Matched {
 		return v
@@ -197,11 +214,13 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 		v.Relations = append(v.Relations, diagRelation{Kubernetes: rel.Kubernetes, Application: rel.Application,
 			Kind: string(rel.Kind), Statement: rel.Statement, Gap: string(rel.Gap)})
 	}
-	for _, a := range r.Recommendations {
+	actions := make([]diagAction, len(r.Recommendations))
+	for i, a := range r.Recommendations {
 		la := diagAction{Code: string(a.Code), Summary: a.Summary, Findings: slices.Clone(a.Findings), Limits: gapCodes(a.Limits)}
 		if cmd, ok := srv.investigationCommand(cluster, a.Command); ok {
 			la.Command, la.CommandNote = cmd.Text, cmd.Note
 		}
+		actions[i] = la
 		switch a.Kind {
 		case investigation.ActionNextCheck:
 			v.Next = append(v.Next, la)
@@ -209,6 +228,15 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 			v.Remedy = append(v.Remedy, la)
 		default:
 			v.Verify = append(v.Verify, la)
+		}
+	}
+	if dec := d.Local.Decision; dec.Finding != "" {
+		v.Decision = &diagDecision{Finding: dec.Finding, Impact: slices.Clone(dec.Impact)}
+		if dec.Action >= 0 {
+			v.Decision.Action, v.Decision.ActionKind = &actions[dec.Action], string(r.Recommendations[dec.Action].Kind)
+		}
+		if dec.Verify >= 0 {
+			v.Decision.Verify = &actions[dec.Verify]
 		}
 	}
 	v.Limits = resultLimits(r)
@@ -222,6 +250,22 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 		}
 	}
 	return v
+}
+
+// executionLabel names the execution a read served as the log viewer
+// names it now: "Previous run · exited <time> with code 1". It is empty
+// when the pod status no longer reports that execution.
+func executionLabel(pod *corev1.Pod, t investigation.Target) string {
+	_, status, found := focusedLogTarget(pod, t.Container)
+	if !found || status == nil || t.Run.ContainerID == "" {
+		return ""
+	}
+	for _, previous := range []bool{false, true} {
+		if id, err := selectedRun(status, previous); err == nil && id == t.Run.ContainerID {
+			return runLabel(status, previous)
+		}
+	}
+	return ""
 }
 
 func runName(r investigation.Recency) string {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -109,12 +110,14 @@ func unseenWorkerScenario() combinedScenario {
 }
 
 func TestEnterpriseJavaStartupFailure(t *testing.T) {
-	for _, root := range []struct{ typ, msg, condition string }{
+	for _, root := range []struct{ typ, msg, condition, headline string }{
 		{"com.microsoft.azure.servicebus.primitives.MessagingEntityNotFoundException",
-			"The messaging entity " + relayEntity + " could not be found.", "The application reports that the messaging entity could not be found."},
+			"The messaging entity " + relayEntity + " could not be found.", "The application reports that the messaging entity could not be found.",
+			"Messaging entity could not be found"},
 		// The same log with a type no rule has ever seen.
 		{"org.example.relay.transport.ChannelBindingVanishedException",
-			"The channel binding " + relayEntity + " does not exist.", "The exception message reports that something it requires could not be found."},
+			"The channel binding " + relayEntity + " does not exist.", "The exception message reports that something it requires could not be found.",
+			"Java ChannelBindingVanishedException at Management.java:90"},
 	} {
 		t.Run(root.typ, func(t *testing.T) {
 			s := relayScenario(root.typ, root.msg)
@@ -164,10 +167,17 @@ func TestEnterpriseJavaStartupFailure(t *testing.T) {
 				}
 			}
 
-			panel := panelText(renderPanel(t, newIntelligencePanel(v, "crash_loop", investigationPageData{}, true)))
-			simple := root.typ[strings.LastIndex(root.typ, ".")+1:]
-			for _, want := range []string{"Application startup failed: " + simple, "200 lines examined, 2 signals recognized · 1 log finding",
-				"Possible relationship"} {
+			p := newIntelligencePanel(v, "crash_loop", investigationPageData{}, true)
+			if p.Headline != root.headline || p.ActionLabel != "Next check" || !strings.HasPrefix(p.Action.Summary, "Compare the ") ||
+				p.Verify != "Confirm EntityClient initializes successfully, the startup probe passes and the container keeps running without new restarts." {
+				t.Errorf("decision %q / %q %q / %q", p.Headline, p.ActionLabel, p.Action.Summary, p.Verify)
+			}
+			if !reflect.DeepEqual(p.Impact, []string{"Exit code 137 without OOMKilled", "Startup probe HTTP 500", "CrashLoopBackOff", "6 restarts"}) {
+				t.Errorf("impact %q", p.Impact)
+			}
+			panel := panelText(renderPanel(t, p))
+			for _, want := range []string{"200 lines examined, 2 signals recognized · 1 log finding", "Possible relationship",
+				"Not established: whether this failure caused the restarts or the startup probe failure."} {
 				if !strings.Contains(panel, want) {
 					t.Errorf("panel lacks %q:\n%s", want, panel)
 				}

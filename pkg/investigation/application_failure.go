@@ -158,8 +158,8 @@ const maxOtherFailures = 2
 // The finding states the exception type, location, operation and condition
 // the application reported, and never what it means for the resource it
 // names: a reported missing entity is not shown to be deleted or
-// misconfigured. It proposes reading and checking, never a remediation. See
-// Case for the contract.
+// misconfigured. It proposes the targeted check of the failure's family
+// (failureCheck), never a remediation. See Case for the contract.
 func DiagnoseApplicationFailure(c Case) (Result, bool, error) {
 	if err := c.validate(); err != nil {
 		return Result{}, false, err
@@ -380,39 +380,102 @@ func failureNames(obs []Observation) string {
 	return strings.Join(names, " and ")
 }
 
-// failureCheck is the next check for a reported failure. It asks the
-// operator to read and check, and asserts nothing about the resource.
+// failureCheck is the next check for a reported failure, chosen by the
+// generic failure family its structure states and filled with the
+// operation, resource, dependency, code location and error code the
+// application reported. The log was already examined, so it never asks for
+// that log again; it says what to compare, identify or inspect, and asserts
+// nothing about the resource: a reported missing entity is not shown to be
+// missing.
 func failureCheck(o Observation) string {
 	d, f := o.Detail, o.Detail.Failure
-	what := failureName(o)
-	where := ""
+	where, during, code := "", "", ""
 	if d.File != "" {
 		where = " at " + d.File
 		if d.Line > 0 {
 			where += " line " + itoa(d.Line)
 		}
 	}
-	s := "Read the " + runText(o.Target.Recency) + "log around the reported " + what + where + " for the application's full message"
-	if f.Disposition == DispositionSimulated {
-		return s + ", and confirm whether a fault drill or fault injection was running at that time."
+	if verb, object := operationWords(d.Operation); verb != "" {
+		during = " while " + strings.TrimSpace(gerund(verb)+" "+words(object))
 	}
-	switch f.Condition {
-	case ConditionNone, ConditionNullValue:
-		// Nothing outside the application to confirm.
-	case ConditionInvalid:
-		s += ", then confirm the setting or input it reports as invalid; OpsCart did not verify it"
-	default:
-		thing := "the resource or setting it reports"
-		switch {
-		case d.Host != "" || f.Entity != "":
-			thing = "the resource it names"
-		case f.Subject != "":
-			thing = "the " + words(f.Subject) + " it reports"
+	if d.Reason != "" {
+		code = " (error code " + d.Reason + ")"
+	}
+	named := d.Host + f.Entity
+	thing := words(f.Subject)
+	dependency := named
+	if dependency == "" {
+		dependency = d.Dependency
+	}
+	or := func(s, fallback string) string {
+		if s != "" {
+			return s
 		}
-		s += ", then confirm the state of " + thing + " and the configuration the application uses for it;" +
-			" OpsCart did not verify either"
+		return fallback
 	}
-	return s + "."
+	none := "null"
+	if f.Format == FormatPython {
+		none = "None"
+	}
+	var s string
+	switch {
+	case f.Disposition == DispositionSimulated:
+		s = "Confirm whether a fault drill or fault injection was running when the application reported " + failureName(o) + during +
+			"; treat it as simulated until the same failure appears without one."
+	case (f.Condition == ConditionNotFound || f.Condition == ConditionUnavailable) && d.Host != "" &&
+		(d.Reason == "ENOTFOUND" || d.Reason == "EAI_AGAIN"):
+		s = "Verify that " + d.Host + " resolves from the pod, and compare it with the host name configured for the intended environment" + during + "."
+	case (f.Condition == ConditionNotFound || f.Condition == ConditionMissing) && named != "":
+		s = "Compare the " + or(thing, "resource") + " the application names, " + named +
+			", and its parent scope with the resources deployed in the intended environment and the configuration the application uses."
+	case f.Condition == ConditionNotFound || f.Condition == ConditionMissing:
+		s = "Identify which " + or(thing, "resource or setting") + " the application could not find" + during + where + code +
+			", and compare it with the configuration for the intended environment."
+	case f.Condition == ConditionUnauthenticated:
+		s = "Identify the credential the application uses" + or(prefixed(" for ", dependency), during) + where +
+			" and inspect the identity provider's rejection reason" + code + "."
+	case f.Condition == ConditionDenied:
+		s = "Identify the identity the application uses" + or(prefixed(" for ", dependency), during) +
+			" and check which permission " + or(named, "the resource") + " denies it" + code + "."
+	case f.Condition == ConditionRefused:
+		s = "Verify that " + or(dependency, "the dependency the application connects to") +
+			" is accepting connections on the host and port the application is configured to use" + during + "."
+	case f.Condition == ConditionTimedOut:
+		s = "Check whether " + or(dependency, "the dependency the application calls") +
+			" is reachable from the pod and answers within the application's timeout" + during + code + "."
+	case f.Condition == ConditionUnavailable:
+		s = "Check the availability of " + or(dependency, "the "+or(thing, "dependency")+" the application reports unavailable") +
+			" from the pod" + during + code + ", then the configuration the application uses for it."
+	case f.Condition == ConditionInvalid:
+		s = "Find where the " + or(thing, "value or setting") + " the application reports as invalid" + during + where +
+			" is set, and compare it with what that operation expects" + code + "."
+	case f.Condition == ConditionExists:
+		s = "Check what else creates the " + or(thing, "resource") + " the application reports as already existing" +
+			prefixed(", ", named) + during + code + "."
+	case f.Condition == ConditionExhausted:
+		s = "Compare the use of the " + or(thing, "resource or limit") + " the application reports exhausted" + during +
+			" with its quota or limit" + code + "."
+	case f.Condition == ConditionNullValue && where != "":
+		s = "Inspect how the value used" + where + " is populated, and handle a missing (" + none + ") value before that operation" + during + "."
+	case f.Condition == ConditionNullValue:
+		s = "Find which value the application received as " + none + during + ", and handle a missing value before it is used."
+	default:
+		s = "Inspect the code" + where + during + " for the condition that raises " + failureName(o) + code +
+			"; the report does not say why it failed."
+	}
+	if len(s) > maxSummaryLength {
+		s = "Inspect the reported " + failureName(o) + where + " and the operation it interrupted" + code + "."
+	}
+	return s
+}
+
+// prefixed is prefix+s, or "" when s is empty.
+func prefixed(prefix, s string) string {
+	if s == "" {
+		return ""
+	}
+	return prefix + s
 }
 
 func failureSubject(t Target) string {

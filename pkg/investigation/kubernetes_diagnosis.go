@@ -23,8 +23,9 @@ var families = []Family{FamilyScheduling, FamilyImage, FamilyConfiguration, Fami
 // DiagnoseKubernetes interprets the Kubernetes evidence in a Case with every
 // diagnostic family and returns one Result. Findings are ordered by priority:
 // failure mechanisms of the relevant execution first, then supporting
-// observations, then explicitly historical ones; within a rank, by family
-// order and then collection order. Restart counts never rank a finding.
+// observations, then explicitly historical ones; within a rank, by
+// specificity, family order and container (see prioritization.go), then
+// collection order. Restart counts never rank a finding.
 // Evidence about a pod without a current status is excluded and recorded as
 // a replaced pod. It returns matched false when no family applies; when
 // failure evidence exists but supports no finding, the Result is
@@ -150,7 +151,7 @@ func (d *diagnosis) gap(g Gap) {
 	d.gaps = append(d.gaps, g)
 }
 
-// assemble orders findings by tier, assigns IDs F1, F2, ... in that order,
+// assemble orders findings by priority (order), assigns IDs F1, F2, ... in that order,
 // keeps the most important within the Result bounds, and orders
 // recommendations next check, remediation, verification by the first finding
 // each cites. Identical recommendations merge. Evidence about a replaced pod
@@ -160,23 +161,7 @@ func (d *diagnosis) assemble() (Result, map[int]string, error) {
 	if len(d.view.replaced) > 0 {
 		d.gap(gap(GapReplacedPod, d.view.replaced...))
 	}
-	order := make([]int, len(d.findings))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		x, y := d.findings[a], d.findings[b]
-		if x.tier != y.tier {
-			return int(x.tier - y.tier)
-		}
-		switch {
-		case x.lead && !y.lead:
-			return -1
-		case y.lead && !x.lead:
-			return 1
-		}
-		return 0
-	})
+	order := d.order()
 	if len(order) > maxFindings {
 		order = order[:maxFindings]
 		d.gap(Gap{Code: GapBounded})

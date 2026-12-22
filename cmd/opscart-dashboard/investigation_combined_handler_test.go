@@ -145,7 +145,10 @@ func TestLocalAnalysisReadsOneSelectedRun(t *testing.T) {
 	if !v.Logs.Analyzed || v.Logs.Outcome != "lines" || v.Logs.Run != "previous" || v.Logs.ContainerID != "containerd://trace-1-11" {
 		t.Fatalf("log status %+v", v.Logs)
 	}
-	if v.Primary == nil || v.Primary.Code != "container_exits_nonzero" || len(v.App) == 0 {
+	// The application's own failure leads; how Kubernetes saw the run end
+	// stays as supporting evidence.
+	if v.Primary == nil || v.Primary.Code != "token_acquisition_rejected" || !viewHasFinding(&v, "container_exits_nonzero") || len(v.App) == 0 ||
+		v.Decision == nil || v.Decision.Finding != v.Primary.ID || v.Decision.Action == nil {
 		t.Fatalf("view %+v", v)
 	}
 	body := h.post("lab", analysisForm(pod, "Pod/trace-1", "trace", "previous", "containerd://trace-1-11"), nil).Body.String()
@@ -310,7 +313,8 @@ func TestLocalAnalysisReadOutcomes(t *testing.T) {
 			if !strings.Contains(limitList(v.Limits), tc.limit) {
 				t.Fatalf("limitations %s, want %s", limitList(v.Limits), tc.limit)
 			}
-			if v.Primary == nil || v.Primary.Code != "container_exits_nonzero" || v.Outcome != "diagnosis_partial" {
+			if v.Primary == nil || !viewHasFinding(&v, "container_exits_nonzero") || v.Outcome != "diagnosis_partial" ||
+				(!tc.analyzed && v.Primary.Code != "container_exits_nonzero") {
 				t.Fatalf("the Kubernetes diagnosis was lost: %+v", v.Primary)
 			}
 			if !tc.analyzed && len(v.App) > 0 {
@@ -532,4 +536,18 @@ func TestLocalAnalysisUnaffectedByAIGeneration(t *testing.T) {
 	if after := local(); after != before || provider.callCount() != 1 {
 		t.Fatalf("calls %d; local result changed after AI generation:\n%s\n%s", provider.callCount(), before, after)
 	}
+}
+
+// viewHasFinding reports whether the primary or a supporting finding has
+// code.
+func viewHasFinding(v *localDiagnosisView, code string) bool {
+	if v.Primary != nil && v.Primary.Code == code {
+		return true
+	}
+	for _, f := range v.Others {
+		if f.Code == code {
+			return true
+		}
+	}
+	return false
 }

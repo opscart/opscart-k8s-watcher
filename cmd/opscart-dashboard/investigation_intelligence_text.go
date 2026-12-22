@@ -107,9 +107,9 @@ func (ix intelIndex) title(f investigation.Finding) string {
 	case investigation.FindingWaitingOnInit:
 		return "Application containers wait for an init container"
 	case investigation.FindingTokenRejected:
-		return "Token request rejected" + status(investigation.CodeRequestFailed)
+		return "Token acquisition rejected" + status(investigation.CodeRequestFailed)
 	case investigation.FindingTokenExpiryReported:
-		return "Token rejected; the application reports expiry" + status(investigation.CodeRequestFailed)
+		return "Token acquisition rejected; the application reports expiry" + status(investigation.CodeRequestFailed)
 	case investigation.FindingRouteRejected:
 		if o, ok := ix.cited(f, investigation.CodeRequestFailed); ok && o.Detail.Method != "" && o.Detail.Path != "" {
 			return fmt.Sprintf("Outbound %s %s returned HTTP %d", o.Detail.Method, o.Detail.Path, o.Status)
@@ -125,6 +125,11 @@ func (ix intelIndex) title(f investigation.Finding) string {
 		}
 		return "Application reported a failure"
 	case investigation.FindingUnschedulable:
+		// The scheduler's report is not a lookup: the title says whose
+		// statement it is.
+		if o, ok := ix.cited(f, investigation.CodeSchedulingBlocker); ok && o.Detail.Reason == investigation.BlockerClaimNotFound {
+			return "Referenced PersistentVolumeClaim not found (scheduler report)"
+		}
 		return "Pod cannot be scheduled"
 	case investigation.FindingVolumeMount:
 		return "Volume mount failing"
@@ -156,20 +161,31 @@ func (ix intelIndex) title(f investigation.Finding) string {
 	return "Diagnostic finding"
 }
 
-// failureTitle names an application-reported failure by its structure and
-// exception type; it says what the application reported, not what caused
-// the incident.
+// failureTitle names an application-reported failure by the most specific
+// structure it carries: the condition it states about a named subject
+// ("Messaging entity could not be found"), else the exception and its code
+// location ("Python TypeError at check.py:3"). It says what the
+// application reported, not what caused the incident.
 func failureTitle(d investigation.Detail) string {
-	name := simpleTypeName(d.Exception)
+	f, name := d.Failure, simpleTypeName(d.Exception)
 	with := func(title string) string {
 		if name == "" {
 			return title
 		}
 		return title + ": " + name
 	}
-	switch f := d.Failure; {
+	words, conditioned := conditionWords[f.Condition]
+	switch {
 	case f.Disposition == investigation.DispositionSimulated:
 		return with("Simulated failure reported")
+	case conditioned && f.Subject != "":
+		return capitalize(strings.ReplaceAll(f.Subject, "_", " ")) + " " + words[0]
+	case name != "" && d.File != "":
+		title := strings.TrimSpace(runtimeName(f.Format)+" "+name) + " at " + d.File
+		if d.Line > 0 {
+			title += fmt.Sprintf(":%d", d.Line)
+		}
+		return title
 	case f.Phase == investigation.PhaseStartup:
 		return with("Application startup failed")
 	case f.Kind == investigation.KindPanic:
@@ -182,6 +198,23 @@ func failureTitle(d investigation.Detail) string {
 		return "Application reported " + name
 	}
 	return "Application reported an error"
+}
+
+// runtimeName names the runtime whose report format was read.
+func runtimeName(f investigation.FailureFormat) string {
+	switch f {
+	case investigation.FormatPython:
+		return "Python"
+	case investigation.FormatJVM:
+		return "Java"
+	case investigation.FormatDotNet:
+		return ".NET"
+	case investigation.FormatGo:
+		return "Go"
+	case investigation.FormatNode:
+		return "Node.js"
+	}
+	return ""
 }
 
 // simpleTypeName drops a type's package or namespace.

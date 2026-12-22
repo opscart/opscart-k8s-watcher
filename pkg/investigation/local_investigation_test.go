@@ -88,15 +88,22 @@ func TestDiagnoseLocalSameRun(t *testing.T) {
 			if !strings.Contains(s.Summary, "does not establish that one caused the other") {
 				t.Errorf("statement %q", s.Summary)
 			}
-			next := action(t, l.Result, ActionNextCheck)
-			if next.Code != ActionCheckExitRelation || !reflect.DeepEqual(next.Findings, []string{k.ID, a.ID, s.ID}) {
-				t.Errorf("next check %+v", next)
+			relation := recommendationFor(t, l.Result, ActionCheckExitRelation)
+			if !reflect.DeepEqual(relation.Findings, []string{k.ID, a.ID, s.ID}) {
+				t.Errorf("relationship check %+v", relation)
 			}
 			if slices.ContainsFunc(l.Result.Recommendations, func(r Recommendation) bool { return r.Code == ActionInspectRunLogs }) {
 				t.Error("the inspect-logs check survived a read that answered it")
 			}
-			if l.Result.Findings[0].ID != k.ID || a.Strength != StrengthReported {
-				t.Errorf("priority or strength changed: %+v", l.Result.Findings)
+			// The reported failure is more specific than the exit code: it is
+			// primary, and its own check comes first. No strength changes.
+			if l.Result.Findings[0].ID != a.ID || a.Strength != StrengthReported || k.Strength != StrengthObserved {
+				t.Errorf("priority or strength: %+v", l.Result.Findings)
+			}
+			dec := l.Decision
+			if dec.Finding != a.ID || l.Result.Recommendations[dec.Action].Code != ActionCode(CheckIdentityProvider) ||
+				!slices.Contains(dec.Impact, k.ID) || slices.Contains(dec.Impact, s.ID) {
+				t.Errorf("decision %+v", dec)
 			}
 		})
 	}
@@ -158,9 +165,12 @@ func TestDiagnoseLocalReadiness(t *testing.T) {
 	if rel := onlyRelation(t, l); rel.Kind != RelationPossible {
 		t.Fatalf("relation %+v", rel)
 	}
-	next := action(t, l.Result, ActionNextCheck)
-	if next.Code != ActionCode(CheckReadinessDep) || !strings.Contains(next.Summary, "/ready") {
-		t.Errorf("next check %+v", next)
+	if next := recommendationFor(t, l.Result, ActionCode(CheckReadinessDep)); !strings.Contains(next.Summary, "/ready") {
+		t.Errorf("readiness check %+v", next)
+	}
+	if primary := l.Result.Findings[0]; primary.Code != FindingTokenRejected ||
+		l.Result.Recommendations[l.Decision.Action].Code != ActionCode(CheckIdentityProvider) {
+		t.Errorf("primary %s, decision %+v", primary.Code, l.Decision)
 	}
 	if slices.ContainsFunc(l.Result.Recommendations, func(r Recommendation) bool { return r.Code == ActionCheckProbeHealth }) {
 		t.Error("the probe check was not superseded")

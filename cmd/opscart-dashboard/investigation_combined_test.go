@@ -84,8 +84,21 @@ func TestCombinedInvestigationWithoutAI(t *testing.T) {
 func checkScenario(t *testing.T, s combinedScenario, l investigation.Local) {
 	t.Helper()
 	r := l.Result
-	if r.Findings[0].Code != s.primary {
-		t.Fatalf("primary %s, want %s", r.Findings[0].Code, s.primary)
+	want, kube := s.primary, r.Findings[0].ID
+	if s.analyzed != "" && slices.ContainsFunc(r.Findings, func(f investigation.Finding) bool { return f.Code == s.analyzed }) {
+		want = s.analyzed
+		// The Kubernetes-only primary stays, as supporting evidence.
+		i := slices.IndexFunc(r.Findings, func(f investigation.Finding) bool { return f.Code == s.primary })
+		if i < 1 {
+			t.Fatalf("Kubernetes finding %s missing from %v", s.primary, findingCodesOf(r))
+		}
+		kube = r.Findings[i].ID
+	}
+	if r.Findings[0].Code != want {
+		t.Fatalf("primary %s, want %s", r.Findings[0].Code, want)
+	}
+	if l.Decision.Finding != r.Findings[0].ID {
+		t.Fatalf("decision %+v for primary %s", l.Decision, r.Findings[0].ID)
 	}
 	for _, code := range s.findings {
 		if !slices.ContainsFunc(r.Findings, func(f investigation.Finding) bool { return f.Code == code }) {
@@ -122,7 +135,7 @@ func checkScenario(t *testing.T, s combinedScenario, l investigation.Local) {
 	}
 	got := investigation.Relationship("")
 	for _, rel := range l.Relations {
-		if rel.Kubernetes == r.Findings[0].ID {
+		if rel.Kubernetes == kube {
 			got = rel.Kind
 		}
 	}

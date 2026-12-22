@@ -21,27 +21,35 @@ import (
 // titles and labels for engine codes and structured values, and never reads
 // the engine's sentences to decide anything.
 
-// intelligencePanel is one rendering of the panel body.
+// intelligencePanel is one rendering of the panel body. The default view
+// is the engine's decision: the primary finding (Headline, Summary,
+// Caveat), the one action that addresses it, its Kubernetes impact and the
+// recovery check. Everything else the engine concluded is kept for the
+// supporting evidence the operator can expand.
 type intelligencePanel struct {
 	State        string // diagnosed, undiagnosed or unavailable
 	Outcome      string // the engine outcome, for styling
 	OutcomeLabel string
 	Coverage     string
-	Analyzed     string // which run's log was examined, and how much
+	Analyzed     string // the analyzed execution, named as the log viewer names it
+	LogStats     string // what the analysis examined and recognized
 	LogNotice    string // a requested read that yielded nothing to interpret
 	LogNoticeBad bool   // the read failed rather than yielded nothing
 	Headline     string
-	Summary      string
+	Summary      string // one or two sentences about the primary finding
+	Detail       string // the engine's full statement, when Summary condenses it
+	Caveat       string // what the evidence leaves open that the summary must not hide
 	FromLogs     bool
 	Observed     string   // undiagnosed: what Kubernetes reports for the focus container
 	Facts        []string // and the observation's own statements
+	Action       *intelAction
+	ActionLabel  string // Recommended action for an established remediation, else Next check
+	Impact       []string
+	Verify       string
 	Supporting   []intelFinding
-	More         []intelFinding
 	Relations    []intelRelation
-	Next         *intelAction
-	MoreNext     []intelAction
-	Fixes        []intelAction
-	Verify       []intelAction
+	OtherChecks  []intelAction
+	OtherVerify  []string
 	Limits       []string
 	Refs         []intelRef
 	Analysis     intelAnalysis
@@ -89,10 +97,7 @@ type intelTarget struct {
 	Selected                           bool
 }
 
-const (
-	intelVisibleFindings = 2
-	intelMaxRefs         = 8
-)
+const intelMaxRefs = 8
 
 // newIntelligencePanel presents v for the investigation of issueType.
 // focus describes the focus container from the same pod read; its headline
@@ -106,7 +111,7 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 		return p
 	}
 	p.Analysis = newIntelAnalysis(v, issueType, active)
-	p.Coverage, p.Analyzed = coverageOf(v)
+	p.Coverage, p.Analyzed, p.LogStats = coverageOf(v)
 	p.LogNotice, p.LogNoticeBad = logNotice(v.Logs, logFindings(v))
 	switch {
 	case !v.Available:
@@ -126,7 +131,9 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 	return p
 }
 
-// present fills the findings, relations and actions of a matched diagnosis.
+// present fills the decision and the supporting evidence of a matched
+// diagnosis. The engine chose the primary finding, its action, impact and
+// recovery check; this only words them.
 func (p *intelligencePanel) present(v *localDiagnosisView) {
 	ix := newIntelIndex(v.Result)
 	statements := map[string]bool{}
@@ -135,55 +142,49 @@ func (p *intelligencePanel) present(v *localDiagnosisView) {
 			statements[rel.Statement] = true
 		}
 	}
-	var shown []investigation.Finding
-	var items []intelFinding
-	for i, f := range v.Result.Findings {
+	findings := v.Result.Findings
+	primary := findings[0]
+	p.Headline, p.FromLogs = ix.title(primary), ix.fromLogs(primary)
+	p.Summary = ix.brief(primary)
+	if p.Summary != primary.Summary {
+		p.Detail = primary.Summary
+	}
+	shown := []investigation.Finding{primary}
+	for _, f := range findings[1:] {
 		if statements[f.ID] {
 			continue // the relation presents it
 		}
 		shown = append(shown, f)
-		if i == 0 {
-			p.Headline, p.Summary, p.FromLogs = ix.title(f), f.Summary, ix.fromLogs(f)
-			continue
-		}
-		items = append(items, intelFinding{Title: ix.title(f), Summary: f.Summary, Tag: strengthTag(f.Strength), FromLogs: ix.fromLogs(f)})
-	}
-	// What the logs revealed leads the additional findings; the engine's
-	// order holds within each source.
-	slices.SortStableFunc(items, func(a, b intelFinding) int {
-		switch {
-		case a.FromLogs == b.FromLogs:
-			return 0
-		case a.FromLogs:
-			return -1
-		}
-		return 1
-	})
-	for _, item := range items {
-		if len(p.Supporting) < intelVisibleFindings {
-			p.Supporting = append(p.Supporting, item)
-		} else {
-			p.More = append(p.More, item)
-		}
+		p.Supporting = append(p.Supporting, intelFinding{Title: ix.title(f), Summary: f.Summary, Tag: strengthTag(f.Strength), FromLogs: ix.fromLogs(f)})
 	}
 	for _, rel := range v.Relations {
 		if r, ok := ix.relation(rel); ok {
 			p.Relations = append(p.Relations, r)
 		}
 	}
-	if len(v.Next) > 0 {
-		first := intelActionOf(v.Next[0])
-		p.Next = &first
-		for _, a := range v.Next[1:] {
-			p.MoreNext = append(p.MoreNext, intelActionOf(a))
+	var chosen, verified string
+	if dec := v.Decision; dec != nil {
+		p.Impact = ix.impact(primary, dec.Impact)
+		p.Caveat = ix.caveat(primary, dec.Impact, v.Relations)
+		if a := dec.Action; a != nil {
+			action := intelActionOf(*a)
+			p.Action, p.ActionLabel, chosen = &action, "Next check", a.Summary
+			if dec.ActionKind == string(investigation.ActionRemediation) {
+				p.ActionLabel = "Recommended action"
+			}
+		}
+		if dec.Verify != nil {
+			p.Verify, verified = dec.Verify.Summary, dec.Verify.Summary
 		}
 	}
-	for _, a := range v.Remedy {
-		p.Fixes = append(p.Fixes, intelActionOf(a))
+	for _, a := range append(slices.Clone(v.Next), v.Remedy...) {
+		if a.Summary != chosen {
+			p.OtherChecks = append(p.OtherChecks, intelActionOf(a))
+		}
 	}
 	for _, a := range v.Verify {
-		if !slices.ContainsFunc(p.Verify, func(x intelAction) bool { return x.Summary == a.Summary }) {
-			p.Verify = append(p.Verify, intelActionOf(a))
+		if a.Summary != verified && !slices.Contains(p.OtherVerify, a.Summary) {
+			p.OtherVerify = append(p.OtherVerify, a.Summary)
 		}
 	}
 	p.Refs = ix.refs(shown, v.Logs)
@@ -205,22 +206,26 @@ func outcomeLabel(o string) string {
 	return "Diagnosis"
 }
 
-// coverageOf says which evidence the diagnosis rests on, and which run's
-// log was examined. A read that was not examined adds nothing.
-func coverageOf(v *localDiagnosisView) (string, string) {
+// coverageOf says which evidence the diagnosis rests on, which execution's
+// log was examined, and what the examination found. A read that was not
+// examined adds nothing.
+func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
 	if !v.Logs.Analyzed {
 		if !v.Available || v.Collect.Status != "complete" {
-			return "Limited available evidence", ""
+			return "Limited available evidence", "", ""
 		}
-		return "Kubernetes evidence only", ""
+		return "Kubernetes evidence only", "", ""
 	}
 	init := slices.ContainsFunc(v.Targets, func(t diagLogTarget) bool { return t.Init && t.Container == v.Logs.Container })
-	coverage := "Kubernetes + " + v.Logs.Run + " run logs"
+	coverage = "Kubernetes + " + v.Logs.Run + " run logs"
 	if init {
 		coverage = "Kubernetes + init container logs"
 	}
-	analyzed := capitalize(v.Logs.Run) + " run of " + containerNoun(v.Logs.Container, init) + " · " +
-		countNoun(v.Logs.Lines, "line", "lines") + " examined"
+	analyzed = capitalize(v.Logs.Run) + " run of " + containerNoun(v.Logs.Container, init)
+	if _, when, ok := strings.Cut(v.Logs.RunLabel, " · "); ok {
+		analyzed += " · " + when
+	}
+	stats = countNoun(v.Logs.Lines, "line", "lines") + " examined"
 	if v.Logs.Lines > 0 {
 		// A recognized line is a classifier signal; a log finding is what a
 		// rule concluded from signals. They are counted apart.
@@ -232,12 +237,12 @@ func coverageOf(v *localDiagnosisView) (string, string) {
 		if n := logFindings(v); n > 0 {
 			findings = countNoun(n, "log finding", "log findings")
 		}
-		analyzed += ", " + signals + " · " + findings
+		stats += ", " + signals + " · " + findings
 	}
 	if v.Logs.Truncated {
-		analyzed += " · bounded read"
+		stats += " · bounded read"
 	}
-	return coverage, analyzed
+	return coverage, analyzed, stats
 }
 
 // logFindings counts the findings the panel shows that cite application

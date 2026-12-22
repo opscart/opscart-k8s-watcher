@@ -21,9 +21,10 @@ type combinedScenario struct {
 	events  []corev1.Event
 	read    *localLogRead // the run an operator would select; nil when none can be read
 
-	primary   investigation.FindingCode
+	primary   investigation.FindingCode   // of the Kubernetes-only diagnosis
+	analyzed  investigation.FindingCode   // primary once logs are analyzed; "" when it stays primary
 	findings  []investigation.FindingCode // also present once logs are analyzed
-	relation  investigation.Relationship  // of the application finding to the primary; "" for none
+	relation  investigation.Relationship  // of the application finding to the Kubernetes-only primary; "" for none
 	next      []investigation.ActionCode  // present once logs are analyzed
 	forbidden []investigation.ActionCode
 	limits    []investigation.GapCode
@@ -81,7 +82,7 @@ func combinedScenarios() []combinedScenario {
 			events: []corev1.Event{podEventFor(pod, "ev-ready-"+tc.name, "Warning", "Unhealthy", "kubelet", "spec.containers{app}",
 				"Readiness probe failed: HTTP probe failed with statuscode: 503", 120, 10*time.Second)},
 			read:    fixtureRead("app", "app-now", investigation.RecencyCurrent, "INFO starting service", tc.record),
-			primary: investigation.FindingReadinessFailing, relation: investigation.RelationPossible,
+			primary: investigation.FindingReadinessFailing, analyzed: tc.found, relation: investigation.RelationPossible,
 			findings:  []investigation.FindingCode{tc.found, investigation.FindingSameRun},
 			next:      []investigation.ActionCode{tc.next, investigation.ActionCode(investigation.CheckReadinessDep)},
 			forbidden: append(tc.forbidden, investigation.ActionCheckProbeHealth, investigation.ActionInspectRunLogs),
@@ -97,7 +98,7 @@ func combinedScenarios() []combinedScenario {
 	initPod.Status.ContainerStatuses = []corev1.ContainerStatus{waitingStatus("app", "PodInitializing", 0, nil)}
 	out = append(out, combinedScenario{name: "init-identity-401-lab", subject: standalone("opscart", initPod), pod: initPod,
 		read:    fixtureRead("setup", "setup-30", investigation.RecencyPrevious, "fetching token", tokenUnexplained),
-		primary: investigation.FindingExitNonZero, relation: investigation.RelationPossible,
+		primary: investigation.FindingExitNonZero, analyzed: investigation.FindingTokenRejected, relation: investigation.RelationPossible,
 		findings: []investigation.FindingCode{investigation.FindingTokenRejected, investigation.FindingWaitingOnInit,
 			investigation.FindingSameRun},
 		next:      []investigation.ActionCode{investigation.ActionCode(investigation.CheckIdentityProvider), investigation.ActionCheckExitRelation},
@@ -116,7 +117,7 @@ func combinedScenarios() []combinedScenario {
 	drill.Status.ContainerStatuses = []corev1.ContainerStatus{waitingStatus("app", "PodInitializing", 0, nil)}
 	out = append(out, combinedScenario{name: "init-identity-lab", subject: standalone("opscart", drill), pod: drill,
 		read:    fixtureRead("setup", "setup-0", investigation.RecencyCurrent, tokenSimulated),
-		primary: investigation.FindingExitNonZero, relation: investigation.RelationPossible,
+		primary: investigation.FindingExitNonZero, analyzed: investigation.FindingTokenRejected, relation: investigation.RelationPossible,
 		findings: []investigation.FindingCode{investigation.FindingTokenRejected, investigation.FindingWaitingOnInit,
 			investigation.FindingSameRun},
 		next:      []investigation.ActionCode{investigation.ActionCode(investigation.CheckIdentityProvider), investigation.ActionCheckExitRelation},
@@ -134,7 +135,7 @@ func combinedScenarios() []combinedScenario {
 		events: []corev1.Event{podEventFor(trace, "ev-backoff", "Warning", "BackOff", "kubelet",
 			"spec.containers{trace}", "Back-off restarting failed container trace", 22000, time.Minute)},
 		read:    fixtureRead("trace", "trace-4711", investigation.RecencyPrevious, pythonTrace...),
-		primary: investigation.FindingExitNonZero, relation: investigation.RelationPossible,
+		primary: investigation.FindingExitNonZero, analyzed: investigation.FindingApplicationFailure, relation: investigation.RelationPossible,
 		findings: []investigation.FindingCode{investigation.FindingRestartBackoff, investigation.FindingApplicationFailure,
 			investigation.FindingSameRun},
 		next: []investigation.ActionCode{investigation.ActionCheckExitRelation, investigation.ActionReviewReportedFailure},

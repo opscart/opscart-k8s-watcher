@@ -55,20 +55,6 @@
     var root = $('inv-intel-body');
     if (!root) return;
     root.querySelectorAll('[data-needs-script]').forEach(function (el) { el.hidden = false; });
-    var text = $('inv-intel-next-text'), more = root.querySelector('.inv-intel-expand');
-    if (text && more) {
-      text.dataset.clamped = 'true';
-      // Only a check longer than the clamp offers expansion.
-      if (text.scrollHeight - text.clientHeight > 2) more.hidden = false;
-      else delete text.dataset.clamped;
-    }
-  }
-
-  function expand(button) {
-    var text = $('inv-intel-next-text'), open = button.getAttribute('aria-expanded') !== 'true';
-    if (open) delete text.dataset.clamped; else text.dataset.clamped = 'true';
-    button.setAttribute('aria-expanded', open ? 'true' : 'false');
-    button.textContent = open ? 'Show less' : 'Show full check';
   }
 
   function selected() {
@@ -217,8 +203,6 @@
 
   panel.addEventListener('click', function (event) {
     if (event.target.closest('#inv-intel-run')) { analyze(); return; }
-    var toggle = event.target.closest('.inv-intel-expand');
-    if (toggle) { expand(toggle); return; }
     var link = event.target.closest('.inv-intel-refs a, .inv-intel-action a[href^="#"]');
     if (link && follow(link)) event.preventDefault();
   });

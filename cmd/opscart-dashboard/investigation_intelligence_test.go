@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,73 +58,85 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 		"java-identity": {
 			before: state{headline: "Running but failing readiness (HTTP 503)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes evidence only", action: "Analyze current logs locally",
-				want: []string{"Readiness HTTP 503", "The cause is not verified"}},
-			after: state{headline: "Running but failing readiness (HTTP 503)", outcome: "Partial diagnosis",
+				want: []string{"Readiness HTTP 503", "The cause is not verified", "Impact Running but not ready"}},
+			after: state{headline: "Token acquisition rejected (HTTP 401)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + current run logs", action: "Analyze again",
-				want: []string{"Current run of container app · 2 lines examined, 1 signal recognized · 1 log finding",
-					"Token request rejected (HTTP 401) From logs", "simulated client secret expiry",
+				want: []string{"Current run of container app · running since", "2 lines examined, 1 signal recognized · 1 log finding",
+					"Token acquisition rejected (HTTP 401) From logs", "simulated by a fault drill, not an observed expiry",
+					"Not established: whether this failure caused the readiness failure.",
+					"Next check Check the identity provider's diagnostic", "whether the simulated expiry is still being injected",
+					"Impact Readiness probe HTTP 503",
+					"Verify recovery Confirm the acquire_token request to mock-identity succeeds and the container becomes Ready.",
 					"Possible relationship Both failures were observed in the current run of container app. Whether one caused the other is not verified.",
-					"Check whether the readiness endpoint /ready", "whether the simulated expiry is still being injected",
-					"acquire_token HTTP 401"},
-				forbid: []string{"Recommended fix", "Failures in the same run", "the evidence does not establish that one caused the other",
+					"Running but failing readiness (HTTP 503)", "Check whether the readiness endpoint /ready", "acquire_token HTTP 401"},
+				forbid: []string{"Recommended action", "Failures in the same run", "the evidence does not establish that one caused the other",
 					"credential expired.", "Rotate"}},
 		},
 		"java-downstream-404": {
 			before: state{headline: "Running but failing readiness (HTTP 503)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes evidence only", action: "Analyze current logs locally"},
-			after: state{headline: "Running but failing readiness (HTTP 503)", outcome: "Partial diagnosis",
+			after: state{headline: "Outbound GET /v1/catalog returned HTTP 404", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + current run logs", action: "Analyze again",
 				want: []string{"Outbound GET /v1/catalog returned HTTP 404 From logs", "mock-catalog",
-					"Compare the observed dependency route GET /v1/catalog", "Possible relationship"},
-				forbid: []string{"Recommended fix", "/v2", "Token"}},
+					"Next check Compare the observed dependency route GET /v1/catalog", "with the deployed mock-catalog API",
+					"Impact Readiness probe HTTP 503", "Confirm the GET /v1/catalog request to mock-catalog succeeds", "Possible relationship"},
+				forbid: []string{"Recommended action", "/v2", "Token"}},
 		},
 		"init-identity-401-lab": {
 			before: state{headline: "Init container setup exits with code 1", outcome: "Partial diagnosis",
 				coverage: "Kubernetes evidence only", action: "Analyze init container logs locally",
 				want: []string{"Application containers wait for an init container", "setup (init) · previous run"}},
-			after: state{headline: "Init container setup exits with code 1", outcome: "Partial diagnosis",
+			after: state{headline: "Token acquisition rejected (HTTP 401)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + init container logs", action: "Analyze again",
-				want: []string{"Previous run of init container setup", "Token request rejected (HTTP 401)",
-					"the rejection reason is unknown", "previous run of init container setup. Whether one caused the other is not verified.",
+				want: []string{"Previous run of init container setup · exited", "the rejection reason is unknown",
+					"Impact Exit code 1 · Application containers not started · CrashLoopBackOff · 31 restarts",
+					"the init container exits 0 so the application containers can start",
+					"previous run of init container setup. Whether one caused the other is not verified.",
 					"Token acquisition from mock-identity succeeds, init container setup exits 0, and the app starts.",
-					"1 more finding", "Part of the log was not examined"},
-				forbid: []string{"Recommended fix", "Container app exits", "simulated"}},
+					"Init container setup exits with code 1", "Part of the log was not examined"},
+				forbid: []string{"Recommended action", "Container app exits", "simulated"}},
 		},
 		"init-identity-lab": {
 			before: state{headline: "Init container setup exits with code 1", outcome: "Partial diagnosis",
 				coverage: "Kubernetes evidence only", action: "Analyze init container logs locally"},
-			after: state{headline: "Init container setup exits with code 1", outcome: "Partial diagnosis",
+			after: state{headline: "Token acquisition rejected (HTTP 401)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + init container logs", action: "Analyze again",
 				want: []string{"Current run of init container setup", "simulated client secret expiry",
 					"do not rotate the credential on the strength of a simulated expiry"},
-				forbid: []string{"Recommended fix"}},
+				forbid: []string{"Recommended action"}},
 		},
 		"trace-lab-1796224596": {
 			before: state{headline: "Container trace exits with code 1", outcome: "Partial diagnosis",
 				coverage: "Kubernetes evidence only", action: "Analyze previous logs locally",
-				want: []string{"Exit code 1", "Container trace in CrashLoopBackOff", "--previous"}},
-			after: state{headline: "Container trace exits with code 1", outcome: "Partial diagnosis",
+				want: []string{"Exit code 1", "Impact CrashLoopBackOff · 4,712 restarts", "--previous"}},
+			after: state{headline: "Python TypeError at main.py:8", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + previous run logs", action: "Analyze again",
-				want: []string{"6 lines examined, 1 signal recognized · 1 log finding", "Unhandled TypeError",
-					"TypeError at main.py line 8", "TypeError at main.py:8", "Possible relationship", "Previous container log"},
-				forbid: []string{"NoneType", "Recommended fix", "Logs were examined, but"}},
+				want: []string{"6 lines examined, 1 signal recognized · 1 log finding", "Python TypeError at main.py:8 From logs",
+					"The application used a None value where a value was required.",
+					"Next check Inspect how the value used at main.py line 8 is populated",
+					"Impact Exit code 1 · CrashLoopBackOff · 4,712 restarts",
+					"Verify recovery Confirm a new run no longer reports TypeError at main.py line 8 and the container keeps running without new restarts.",
+					"Not established: whether this failure caused the restarts.",
+					"Container trace exits with code 1", "Possible relationship", "Previous container log"},
+				forbid: []string{"NoneType", "Recommended action", "Logs were examined, but", "Secret", "ConfigMap", "environment variable"}},
 		},
 		"missing-pvc-lab": {
-			before: state{headline: "Pod cannot be scheduled", outcome: "Supported finding", coverage: "Kubernetes evidence only",
+			before: state{headline: "Referenced PersistentVolumeClaim not found (scheduler report)", outcome: "Supported finding", coverage: "Kubernetes evidence only",
 				want: []string{"FailedScheduling", "PersistentVolumeClaim opscart-lab-absent-data",
+					"Next check Ask an operator with existing read access to verify whether claim opscart-lab-absent-data exists",
 					"Kubernetes reports no container run with logs yet, so there is nothing to analyze.", "OpsCart did not read the related configuration",
 					"kubectl describe pvc 'opscart-lab-absent-data' -n 'opscart-ai-lab' --context 'opscart'"},
-				forbid: []string{"Analyze", "kubectl logs", "Recommended fix", "volume_claim"}},
+				forbid: []string{"Analyze", "kubectl logs", "Recommended action", "volume_claim", "From logs"}},
 		},
 		"checkout-api": {
 			before: state{headline: "Container nginx exits with code 0 under restartPolicy Always", outcome: "Partial diagnosis",
 				coverage: "Kubernetes evidence only", action: "Analyze previous logs locally",
 				want:   []string{"Earlier liveness probe failure (HTTP 404), before the latest run", "historical", "Liveness HTTP 404"},
-				forbid: []string{"Outbound", "outbound", "Recommended fix", "Liveness probe failing"}},
+				forbid: []string{"Outbound", "outbound", "Recommended action", "Liveness probe failing"}},
 			after: state{headline: "Container nginx exits with code 0 under restartPolicy Always", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + previous run logs", action: "Analyze again",
 				want:   []string{"4 lines examined, no signal recognized · no log finding", "Earlier liveness probe failure"},
-				forbid: []string{"Outbound", "outbound", "dependency route", "is healthy."}},
+				forbid: []string{"Outbound", "outbound", "dependency route", "is healthy.", "From logs"}},
 		},
 	}
 	internal := regexp.MustCompile(`\b(F\d|log1\.\d|status\.\d|event\.\d|spec\.\d|cause_not_verified|diagnosis_partial|readiness_probe_failing)\b`)
@@ -156,8 +169,10 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 				if m := internal.FindString(text); m != "" {
 					t.Errorf("logs=%v: internal identifier %q shown to the operator", withLogs, m)
 				}
-				// The primary finding and the first check are each shown once.
-				if n := strings.Count(text, want.headline); n < 1 || strings.Count(section(text, "Next check", "Verify recovery"), want.headline) > 0 {
+				// The default view names the primary finding once; the
+				// supporting evidence does not list it as an additional finding.
+				if n := strings.Count(section(text, "", "View supporting evidence"), want.headline); n != 1 ||
+					strings.Contains(section(text, "Additional findings", "Possible relationship"), want.headline) {
 					t.Errorf("logs=%v: headline count %d", withLogs, n)
 				}
 			}
@@ -172,8 +187,8 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 	}
 }
 
-// A validated remediation from the engine is shown as the recommended fix
-// with its preconditions; without one there is no fix section.
+// A validated remediation from the engine is the recommended action, with
+// its preconditions; without one there is no recommended action.
 func TestIntelligenceRemediation(t *testing.T) {
 	pod := fixturePod("apps", "api-1", "uid-api-1", nil, corev1.Container{Name: "api", Image: "registry.example.com/api:1"})
 	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "api", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{
@@ -190,18 +205,18 @@ func TestIntelligenceRemediation(t *testing.T) {
 		t.Fatal("the engine supplied no remediation for a missing ConfigMap")
 	}
 	text := panelText(renderPanel(t, newIntelligencePanel(v, "crash_loop", investigationPageData{}, true)))
-	fix := section(text, "Recommended fix", "Application logs")
+	fix := section(text, "Recommended action", "Verify recovery")
 	if !strings.Contains(fix, "Create or restore ConfigMap app-settings in namespace apps from its approved source") {
-		t.Fatalf("remediation not shown as the recommended fix:\n%s", text)
+		t.Fatalf("remediation not shown as the recommended action:\n%s", text)
 	}
-	if !strings.Contains(text, "Configuration reference missing") || !strings.Contains(section(text, "Next check", "Recommended fix"), "Verify that ConfigMap app-settings exists") {
+	if !strings.Contains(text, "Configuration reference missing") || !strings.Contains(section(text, "Other checks", ""), "Verify that ConfigMap app-settings exists") {
 		t.Fatalf("finding or next check missing:\n%s", text)
 	}
 
 	without := *v
-	without.Remedy = nil
-	if text := panelText(renderPanel(t, newIntelligencePanel(&without, "crash_loop", investigationPageData{}, true))); strings.Contains(text, "Recommended fix") {
-		t.Fatal("a fix section without an engine remediation")
+	without.Remedy, without.Decision = nil, nil
+	if text := panelText(renderPanel(t, newIntelligencePanel(&without, "crash_loop", investigationPageData{}, true))); strings.Contains(text, "Recommended action") {
+		t.Fatal("a recommended action without an engine remediation")
 	}
 }
 
@@ -239,8 +254,8 @@ func TestIntelligenceFallback(t *testing.T) {
 	}
 }
 
-// Additional findings beyond two are folded, every finding is listed once,
-// and verification criteria are listed once each.
+// The default view is one decision; every other finding, check and
+// recovery criterion stays in the supporting evidence, each listed once.
 func TestIntelligenceFindingsAndVerification(t *testing.T) {
 	for _, s := range combinedScenarios() {
 		if s.name != "init-identity-401-lab" {
@@ -249,21 +264,24 @@ func TestIntelligenceFindingsAndVerification(t *testing.T) {
 		_, v := combine(t, s, true)
 		v.Verify = append(v.Verify, v.Verify[0])
 		p := newIntelligencePanel(v, "crash_loop", investigationPageData{}, true)
-		if len(p.Supporting) != intelVisibleFindings || len(p.More) != 1 {
-			t.Fatalf("supporting %d, more %d", len(p.Supporting), len(p.More))
+		if p.Action == nil || p.Verify == "" || len(p.Impact) == 0 {
+			t.Fatalf("decision %+v %q %v", p.Action, p.Verify, p.Impact)
 		}
-		if len(p.Verify) != 2 || p.Verify[0].Summary == p.Verify[1].Summary {
-			t.Fatalf("verification %+v", p.Verify)
+		if len(p.Supporting) != len(v.Result.Findings)-2 { // less the primary and the relation's statement
+			t.Fatalf("supporting %d of %d findings", len(p.Supporting), len(v.Result.Findings))
 		}
-		if p.Next == nil || len(p.MoreNext) != 1 {
-			t.Fatalf("next checks %+v %+v", p.Next, p.MoreNext)
+		if slices.Contains(p.OtherVerify, p.Verify) || len(p.OtherVerify) != len(slices.Compact(slices.Clone(p.OtherVerify))) {
+			t.Fatalf("verification %q %+v", p.Verify, p.OtherVerify)
+		}
+		if slices.ContainsFunc(p.OtherChecks, func(a intelAction) bool { return a.Summary == p.Action.Summary }) {
+			t.Fatal("the chosen action is repeated among the other checks")
 		}
 		body := renderPanel(t, p)
-		if !strings.Contains(body, `<details class="inv-intel-more"><summary>1 more finding</summary>`) {
-			t.Fatal("extra findings are not folded")
+		if !strings.Contains(body, `<details class="inv-intel-evidence" id="inv-intel-evidence">`) {
+			t.Fatal("supporting evidence is not behind a disclosure")
 		}
 		titles := map[string]int{}
-		for _, f := range append(append([]intelFinding{{Title: p.Headline}}, p.Supporting...), p.More...) {
+		for _, f := range append([]intelFinding{{Title: p.Headline}}, p.Supporting...) {
 			titles[f.Title]++
 		}
 		for title, n := range titles {
@@ -316,8 +334,8 @@ func TestIntelligenceLogNotices(t *testing.T) {
 	// Recognized signals that support no finding are not a finding either.
 	p := newIntelligencePanel(base("lines", true, 2), "crash_loop", investigationPageData{}, true)
 	if p.LogNotice != "OpsCart recognized 2 signals in the log, but none supports a finding it can interpret. That is not evidence of a healthy application." ||
-		p.Analyzed != "Previous run of container app · 3 lines examined, 2 signals recognized · no log finding" {
-		t.Errorf("recognized signals without a finding: %q %q", p.LogNotice, p.Analyzed)
+		p.Analyzed != "Previous run of container app" || p.LogStats != "3 lines examined, 2 signals recognized · no log finding" {
+		t.Errorf("recognized signals without a finding: %q %q %q", p.LogNotice, p.Analyzed, p.LogStats)
 	}
 }
 
@@ -402,7 +420,7 @@ func TestIntelligencePanelEndpoint(t *testing.T) {
 			t.Errorf("panel missing %s", want)
 		}
 	}
-	for _, want := range []string{"Kubernetes + previous run logs", "Container trace exits with code 1", "Token request rejected (HTTP 401)", "Analyze again"} {
+	for _, want := range []string{"Kubernetes + previous run logs", "Token acquisition rejected (HTTP 401)", "Container trace exits with code 1", "Analyze again"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("panel text missing %q:\n%s", want, text)
 		}

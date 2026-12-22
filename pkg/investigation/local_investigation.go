@@ -103,12 +103,15 @@ type Relation struct {
 }
 
 // Local is the result of one local investigation. Result is authoritative
-// and passes Validate; Findings[0] is the primary finding. Matched is false
-// when no rule applies, and Result is then zero.
+// and passes Validate; Findings[0] is the primary finding (see
+// prioritization.go) and Decision names the action, impact and recovery
+// check that go with it. Matched is false when no rule applies, and Result
+// is then zero.
 type Local struct {
 	Result    Result
 	Matched   bool
 	Relations []Relation
+	Decision  Decision
 }
 
 // localRules interpret application log observations; Kubernetes families
@@ -131,6 +134,9 @@ var localRules = []func(Case) (Result, bool, error){DiagnoseRoute, DiagnoseToken
 //     covered is dropped when the read yielded a finding, and otherwise says
 //     that the read was examined and its cause not recognized.
 //   - Each read that was not examined, or that was bounded, is a gap.
+//   - The most specific finding is primary (prioritization.go). When it is
+//     an application failure, a recovery check names its operation and its
+//     Kubernetes impact (Decision).
 //
 // No combination raises a finding's strength. IDs, ordering and bounds are
 // those of DiagnoseKubernetes. See Case for the contract.
@@ -162,11 +168,16 @@ func DiagnoseLocal(in LocalInput) (Local, error) {
 	if d.empty() {
 		return Local{}, nil
 	}
+	var impact []int
+	if order := d.order(); len(order) > 0 {
+		impact = l.impacts(order, order[0])
+		l.verifyRecovery(order[0], impact)
+	}
 	r, ids, err := d.assemble()
 	if err != nil {
 		return Local{}, err
 	}
-	out := Local{Result: r, Matched: true}
+	out := Local{Result: r, Matched: true, Decision: l.decide(r, ids, impact)}
 	for _, rel := range l.relations {
 		k, kok := ids[rel.k]
 		a, aok := ids[rel.a]
