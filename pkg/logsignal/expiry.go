@@ -15,6 +15,11 @@ import (
 // that form match it, never the original wording.
 const SecretExpiredDetail = "detail=invalid_client: client secret expired"
 
+// SimulatedExpiryDetail is the form of an expiry a fault drill simulated. It
+// is never written as SecretExpiredDetail: a reader could not tell it from a
+// real one.
+const SimulatedExpiryDetail = "detail=invalid_client: simulated client secret expired"
+
 // secretExpired matches the identity provider error for an expired client
 // secret in a request record's detail field, optionally marked simulated.
 var secretExpired = regexp.MustCompile(`^invalid_client:\s+(simulated\s+)?client secret (?:has )?expired[.!]?\s*$`)

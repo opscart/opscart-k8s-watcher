@@ -153,9 +153,8 @@ func TestEvidencePreviewIsExactlyWhatTheProviderReceives(t *testing.T) {
 		}, []string{"FAKE-PW-0001", "FAKE.TOKEN.0002", "FAKE-KEY-0003"}},
 		{"python type error", pythonTypeError, []string{
 			`File "worker.py", line 31, in handle`,
-			"total = base_price + quantity",
 			"TypeError: unsupported operand type(s) for +: 'float' and 'str'",
-		}, []string{"FAKE-TOKEN-0004", "/srv/app"}},
+		}, []string{"FAKE-TOKEN-0004", "/srv/app", "base_price"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newEvidenceHarness(t, stampedLog(tc.log))

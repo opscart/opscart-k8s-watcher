@@ -94,8 +94,8 @@ func NewRequest(fields map[string]string) (Request, bool) {
 	return r, true
 }
 
-// String is the request's sanitized key=value form. A recognized expiry,
-// simulated or not, is written as SecretExpiredDetail.
+// String is the request's sanitized key=value form. A recognized expiry is
+// written as SecretExpiredDetail, a simulated one as SimulatedExpiryDetail.
 func (r Request) String() string {
 	var result []string
 	if r.Operation != "" {
@@ -114,8 +114,11 @@ func (r Request) String() string {
 		result = append(result, "route="+r.Route)
 	}
 	result = append(result, "status="+strconv.Itoa(r.Status))
-	if r.Expiry != investigation.ExpiryNone {
+	switch r.Expiry {
+	case investigation.ExpiryReported:
 		result = append(result, SecretExpiredDetail)
+	case investigation.ExpirySimulated:
+		result = append(result, SimulatedExpiryDetail)
 	}
 	return strings.Join(result, " ")
 }

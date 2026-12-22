@@ -16,7 +16,7 @@ func TestSanitizedLogExcerpt(t *testing.T) {
 		{"same error different direction", `{"direction":"inbound","method":"GET","route":"/v1/users/alice?token=abc","status":503,"body":"alice@example.org"}`, "direction=inbound method=GET route=/v1/users/[redacted] status=503"},
 		{"nested exception", "INFO starting\nException in thread \"user-private\" com.example.CatalogFetchException: private data\n   at org.example.App.run(App.java:100)\n2026-11-29T20:07:51Z Caused by: java.sql.SQLTimeoutException: private query", "CatalogFetchException\nCaused by: SQLTimeoutException"},
 		{"json error", `{"message":"org.example.CustomException: hello Jane\nCaused by: java.net.SocketException: Jane Doe"}`, "CustomException\nCaused by: SocketException"},
-		{"identity", "ERROR operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired", "operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: client secret expired"},
+		{"identity", "ERROR operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired", "operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired"},
 		{"identity unknown", "ERROR operation=acquire_token status=401 detail=invalid_client: xyz", "operation=acquire_token status=401"},
 		{"deduplicates", "ERROR operation=load_part status=410\nERROR operation=load_part status=410", "operation=load_part status=410"},
 		{"secret fields excluded", "ERROR secret=abc user=user@example.org request_body=abc operation=check status=499", "operation=check status=499"},
@@ -152,7 +152,12 @@ func legacySanitizedLogEntry(line string) excerptEntry {
 	}
 	result = append(result, "status="+fields["status"])
 	if legacyIdentityError.MatchString(fields["detail"]) {
-		result = append(result, "detail=invalid_client: client secret expired")
+		// The former sanitizer wrote a simulated expiry as a real one.
+		simulated := ""
+		if strings.Contains(fields["detail"], "simulated") {
+			simulated = "simulated "
+		}
+		result = append(result, "detail=invalid_client: "+simulated+"client secret expired")
 	}
 	return excerptEntry{text: strings.Join(result, " ")}
 }

@@ -127,7 +127,7 @@ try {
     const q = s => p.querySelector(s), all = s => [...p.querySelectorAll(s)];
     return { present: !!p, state: b?.dataset.state, analyzed: b?.dataset.analyzed,
       headline: [...(document.getElementById('inv-intel-headline')?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g, ' ').trim(), outcome: t(q('.inv-intel-outcome')),
-      coverage: t(q('.inv-intel-coverage')), note: t(q('.inv-intel-run-note')), stats: t(q('.inv-intel-stats')), notice: t(q('.inv-intel-notice')),
+      reason: t(q('.inv-intel-reason blockquote')), coverage: t(q('.inv-intel-coverage')), note: t(q('.inv-intel-run-note')), stats: t(q('.inv-intel-stats')), notice: t(q('.inv-intel-notice')),
       src: t(q('.inv-intel-headline .inv-intel-src')), summary: t(q('.inv-intel-body > .inv-intel-summary')), caveat: t(q('.inv-intel-caveat')),
       supporting: all('.inv-intel-evidence .inv-intel-list > li > b').map(t),
       relations: all('.inv-intel-relation').map(r => ({ kind: r.dataset.relationship, label: t(r.querySelector('h4')), text: t(r.querySelector('p')) })),
@@ -209,7 +209,9 @@ try {
           'Exit code 1 · 4,990 restarts', /^Confirm a new run no longer reports TypeError at check\.py line 3 and the container keeps running without new restarts\.$/) &&
         s.summary === 'The application used a None value where a value was required. The runtime reported it as unhandled.' &&
         s.refs.includes('TypeError at check.py:3') && s.supporting.includes('Container trace exits with code 1') &&
-        !/NoneType|can only concatenate|required_value|TEST-SENTINEL|password|Traceback|probe|memory|Secret|ConfigMap|caused the exit/.test(s.text),
+        // The interpreter's own words appear once, quoted as the application's reason.
+        s.reason === 'can only concatenate str (not "NoneType") to str' && s.text.split(s.reason).length === 2 &&
+        !/NoneType|can only concatenate|required_value|TEST-SENTINEL|password|Traceback|probe|memory|Secret|ConfigMap|caused the exit/.test(s.text.replace(s.reason, '')),
     },
     spring: {
       before: SPRING_BEFORE, run: 'Analyze previous logs locally', target: 'relay · previous run',

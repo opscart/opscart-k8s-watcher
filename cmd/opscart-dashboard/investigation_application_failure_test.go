@@ -231,12 +231,33 @@ func TestApplicationFailureSecretsNeverLeave(t *testing.T) {
 		}
 	}
 	for i, out := range outputs {
-		for _, leak := range []string{"PLANTED", "eyJhbGci", "k3Yp9QzR7mW2xV5nL8sT4uJ6", "T00000000", "Bearer", "client_secret",
-			"password=", "Password=", "api_key", "svc:", "session = login"} {
+		for _, leak := range []string{"PLANTED", "eyJhbGci", "k3Yp9QzR7mW2xV5nL8sT4uJ6", "T00000000", "svc:", "session = login"} {
 			if strings.Contains(out, leak) {
 				t.Errorf("output %d carries %q", i, leak)
 			}
 		}
+		// The analysis response alone may quote a sanitized reason, which
+		// keeps the name of a masked credential. The page, the server log and
+		// the incident database hold no message at all.
+		labels := []string{"Bearer", "client_secret", "password=", "Password=", "api_key"}
+		if i < 2 {
+			for _, label := range labels {
+				for _, after := range strings.Split(out, label)[1:] {
+					if after = strings.TrimLeft(after, " ="); !strings.HasPrefix(after, "[REDACTED]") && !strings.HasPrefix(after, "[WITHHELD]") {
+						t.Errorf("output %d shows %q without masking its value", i, label)
+					}
+				}
+			}
+			continue
+		}
+		for _, text := range append(labels, "[REDACTED]", "[WITHHELD]", "is invalid", "is unavailable", "rejected by") {
+			if strings.Contains(out, text) {
+				t.Errorf("output %d carries message text %q", i, text)
+			}
+		}
+	}
+	if !strings.Contains(outputs[1], "OpsCart withheld it because it could not be shown safely") {
+		t.Error("the operator is not told that the reason was withheld")
 	}
 }
 
@@ -254,7 +275,8 @@ func TestFailureTitle(t *testing.T) {
 		{investigation.Detail{Exception: "TypeError", Failure: investigation.FailureDetail{Uncaught: true}}, "Unhandled TypeError"},
 		{investigation.Detail{Failure: investigation.FailureDetail{Kind: investigation.KindPanic}}, "Application panicked"},
 		{investigation.Detail{Exception: "a.PoolInitException"}, "Application reported PoolInitException"},
-		{investigation.Detail{Operation: "initialize_connection_pool"}, "Application reported an error"},
+		{investigation.Detail{Operation: "initialize_connection_pool"}, "Application failed to initialize connection pool"},
+		{investigation.Detail{Failure: investigation.FailureDetail{Kind: investigation.KindErrorRecord}}, "Application reported an error"},
 	} {
 		if got := failureTitle(tc.d); got != tc.want {
 			t.Errorf("%q, want %q", got, tc.want)

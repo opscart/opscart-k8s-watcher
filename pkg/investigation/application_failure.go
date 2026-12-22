@@ -73,6 +73,7 @@ const (
 	ConditionNullValue       Condition = "null_value"
 	ConditionExists          Condition = "already_exists"
 	ConditionExhausted       Condition = "exhausted"
+	ConditionExpired         Condition = "expired"
 )
 
 // FailureDetail is the structure of one application failure report. Empty
@@ -92,6 +93,10 @@ type FailureDetail struct {
 	Warning     bool // logged below error severity only
 	Partial     bool // part of the report was cut by a bound or the start of the read
 	Disposition FailureDisposition
+	Vague       bool   // an error record that names neither an operation nor a known condition
+	Named       string // the first resource, setting or file the reported reason names
+
+	Reported ReportedReason `json:"-"`
 }
 
 func (f FailureDetail) valid() bool {
@@ -118,11 +123,11 @@ func (f FailureDetail) valid() bool {
 	switch f.Condition {
 	case ConditionNone, ConditionNotFound, ConditionMissing, ConditionUnavailable, ConditionTimedOut,
 		ConditionRefused, ConditionDenied, ConditionUnauthenticated, ConditionInvalid, ConditionNullValue,
-		ConditionExists, ConditionExhausted:
+		ConditionExists, ConditionExhausted, ConditionExpired:
 	default:
 		return false
 	}
-	return f.Chain >= 0 && validToken(f.Outer) && validToken(f.Subject) && validToken(f.Entity) &&
+	return f.Chain >= 0 && f.Reported.valid() && validToken(f.Named) && validToken(f.Outer) && validToken(f.Subject) && validToken(f.Entity) &&
 		(f.Entity == "" || (f.Entity[0] == '/' && !strings.ContainsAny(f.Entity, "?#@")))
 }
 
@@ -148,8 +153,9 @@ const maxOtherFailures = 2
 // failure precedes a simulated one; a failure reported while the
 // application stopped is never preferred over an earlier one; a startup
 // failure precedes runtime failures; an unhandled report precedes a handled
-// one; an error precedes a warning; and an earlier report precedes a later
-// one. A warning is a candidate only when it reports a startup failure, and
+// one; an error precedes a warning; a report that names an operation, a
+// condition or an exception precedes a vague one; and an earlier report
+// precedes a later one. A warning is a candidate only when it reports a startup failure, and
 // a failure the log reports recovered, expected or ignored is never one.
 // Equally ranked independent failures, and earlier lower-ranked ones, are
 // named and recorded as GapMultipleFailures. Frequency never ranks a
@@ -202,7 +208,7 @@ func DiagnoseApplicationFailure(c Case) (Result, bool, error) {
 
 // failureRank orders candidates; lower ranks first. The order of the
 // fields is the documented ranking.
-func failureRank(o Observation) [5]int {
+func failureRank(o Observation) [6]int {
 	f := o.Detail.Failure
 	flag := func(b bool) int {
 		if b {
@@ -210,8 +216,8 @@ func failureRank(o Observation) [5]int {
 		}
 		return 0
 	}
-	return [5]int{flag(f.Disposition == DispositionSimulated), flag(f.Phase == PhaseShutdown),
-		flag(f.Phase != PhaseStartup), flag(!f.Uncaught), flag(f.Warning)}
+	return [6]int{flag(f.Disposition == DispositionSimulated), flag(f.Phase == PhaseShutdown),
+		flag(f.Phase != PhaseStartup), flag(!f.Uncaught), flag(f.Warning), flag(f.Vague)}
 }
 
 // ranking is the result of ranking one read's failures: the first-ranked
@@ -265,7 +271,7 @@ func rankFailures(obs []Observation) (ranking, bool) {
 	return r, true
 }
 
-func rankLess(a, b [5]int) bool {
+func rankLess(a, b [6]int) bool {
 	for i := range a {
 		if a[i] != b[i] {
 			return a[i] < b[i]
@@ -380,104 +386,6 @@ func failureNames(obs []Observation) string {
 	return strings.Join(names, " and ")
 }
 
-// failureCheck is the next check for a reported failure, chosen by the
-// generic failure family its structure states and filled with the
-// operation, resource, dependency, code location and error code the
-// application reported. The log was already examined, so it never asks for
-// that log again; it says what to compare, identify or inspect, and asserts
-// nothing about the resource: a reported missing entity is not shown to be
-// missing.
-func failureCheck(o Observation) string {
-	d, f := o.Detail, o.Detail.Failure
-	where, during, code := "", "", ""
-	if d.File != "" {
-		where = " at " + d.File
-		if d.Line > 0 {
-			where += " line " + itoa(d.Line)
-		}
-	}
-	if verb, object := operationWords(d.Operation); verb != "" {
-		during = " while " + strings.TrimSpace(gerund(verb)+" "+words(object))
-	}
-	if d.Reason != "" {
-		code = " (error code " + d.Reason + ")"
-	}
-	named := d.Host + f.Entity
-	thing := words(f.Subject)
-	dependency := named
-	if dependency == "" {
-		dependency = d.Dependency
-	}
-	or := func(s, fallback string) string {
-		if s != "" {
-			return s
-		}
-		return fallback
-	}
-	none := "null"
-	if f.Format == FormatPython {
-		none = "None"
-	}
-	var s string
-	switch {
-	case f.Disposition == DispositionSimulated:
-		s = "Confirm whether a fault drill or fault injection was running when the application reported " + failureName(o) + during +
-			"; treat it as simulated until the same failure appears without one."
-	case (f.Condition == ConditionNotFound || f.Condition == ConditionUnavailable) && d.Host != "" &&
-		(d.Reason == "ENOTFOUND" || d.Reason == "EAI_AGAIN"):
-		s = "Verify that " + d.Host + " resolves from the pod, and compare it with the host name configured for the intended environment" + during + "."
-	case (f.Condition == ConditionNotFound || f.Condition == ConditionMissing) && named != "":
-		s = "Compare the " + or(thing, "resource") + " the application names, " + named +
-			", and its parent scope with the resources deployed in the intended environment and the configuration the application uses."
-	case f.Condition == ConditionNotFound || f.Condition == ConditionMissing:
-		s = "Identify which " + or(thing, "resource or setting") + " the application could not find" + during + where + code +
-			", and compare it with the configuration for the intended environment."
-	case f.Condition == ConditionUnauthenticated:
-		s = "Identify the credential the application uses" + or(prefixed(" for ", dependency), during) + where +
-			" and inspect the identity provider's rejection reason" + code + "."
-	case f.Condition == ConditionDenied:
-		s = "Identify the identity the application uses" + or(prefixed(" for ", dependency), during) +
-			" and check which permission " + or(named, "the resource") + " denies it" + code + "."
-	case f.Condition == ConditionRefused:
-		s = "Verify that " + or(dependency, "the dependency the application connects to") +
-			" is accepting connections on the host and port the application is configured to use" + during + "."
-	case f.Condition == ConditionTimedOut:
-		s = "Check whether " + or(dependency, "the dependency the application calls") +
-			" is reachable from the pod and answers within the application's timeout" + during + code + "."
-	case f.Condition == ConditionUnavailable:
-		s = "Check the availability of " + or(dependency, "the "+or(thing, "dependency")+" the application reports unavailable") +
-			" from the pod" + during + code + ", then the configuration the application uses for it."
-	case f.Condition == ConditionInvalid:
-		s = "Find where the " + or(thing, "value or setting") + " the application reports as invalid" + during + where +
-			" is set, and compare it with what that operation expects" + code + "."
-	case f.Condition == ConditionExists:
-		s = "Check what else creates the " + or(thing, "resource") + " the application reports as already existing" +
-			prefixed(", ", named) + during + code + "."
-	case f.Condition == ConditionExhausted:
-		s = "Compare the use of the " + or(thing, "resource or limit") + " the application reports exhausted" + during +
-			" with its quota or limit" + code + "."
-	case f.Condition == ConditionNullValue && where != "":
-		s = "Inspect how the value used" + where + " is populated, and handle a missing (" + none + ") value before that operation" + during + "."
-	case f.Condition == ConditionNullValue:
-		s = "Find which value the application received as " + none + during + ", and handle a missing value before it is used."
-	default:
-		s = "Inspect the code" + where + during + " for the condition that raises " + failureName(o) + code +
-			"; the report does not say why it failed."
-	}
-	if len(s) > maxSummaryLength {
-		s = "Inspect the reported " + failureName(o) + where + " and the operation it interrupted" + code + "."
-	}
-	return s
-}
-
-// prefixed is prefix+s, or "" when s is empty.
-func prefixed(prefix, s string) string {
-	if s == "" {
-		return ""
-	}
-	return prefix + s
-}
-
 func failureSubject(t Target) string {
 	s := "Container " + t.Container
 	if t.Container == "" {
@@ -581,6 +489,8 @@ func conditionSentence(f FailureDetail, format FailureFormat) string {
 		return about("already exists", "something it creates already exists")
 	case ConditionExhausted:
 		return about("is exhausted", "a resource or limit is exhausted")
+	case ConditionExpired:
+		return about("has expired", "something it uses has expired")
 	case ConditionNullValue:
 		if format == FormatPython {
 			return "The exception message reports that a None value was used where a value was required."

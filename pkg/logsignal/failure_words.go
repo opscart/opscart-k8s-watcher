@@ -2,6 +2,7 @@ package logsignal
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -65,7 +66,6 @@ var (
 	hostName  = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*(?::\d{1,5})?$`)
 	typeName  = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:[.+][A-Za-z_$][\w$]*)*$`)
 	fileName  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.[A-Za-z0-9]{1,8}$`)
-	errorCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,63}$`)
 	longDigit = regexp.MustCompile(`[0-9]{8,}`)
 )
 
@@ -162,6 +162,8 @@ var conditionWords = []struct {
 	{[]string{"out", "of"}, true, investigation.ConditionExhausted},
 	{[]string{"exhausted"}, false, investigation.ConditionExhausted},
 	{[]string{"exceeded"}, false, investigation.ConditionExhausted},
+	{[]string{"expired"}, false, investigation.ConditionExpired},
+	{[]string{"expired"}, true, investigation.ConditionExpired},
 	{[]string{"invalid"}, true, investigation.ConditionInvalid},
 	{[]string{"illegal"}, true, investigation.ConditionInvalid},
 }
@@ -189,6 +191,9 @@ func typeCondition(typ string) (investigation.Condition, string) {
 		default:
 			continue
 		}
+		if cw.c == investigation.ConditionRefused && (len(rest) == 0 || rest[len(rest)-1] != "connection") {
+			continue // a refusal by a rule, not by a peer
+		}
 		if cw.c == investigation.ConditionNullValue || len(rest) > 4 {
 			return cw.c, ""
 		}
@@ -203,38 +208,60 @@ func typeCondition(typ string) (investigation.Condition, string) {
 }
 
 // messageConditions are fixed phrases, tested in order on a message with
-// quoted values removed.
+// quoted values removed. A pattern matches nothing without one of its needs,
+// and a plain search for those is much cheaper on a long message.
 var messageConditions = []struct {
-	re *regexp.Regexp
-	c  investigation.Condition
+	needs []string
+	re    *regexp.Regexp
+	c     investigation.Condition
 }{
+	{[]string{"expired"}, expiredText, investigation.ConditionExpired},
+	{[]string{"found", "exist", "no such"}, regexp.MustCompile(`\b(?:could not|cannot|can't) be found\b|\b(?:was|were|is|are) not found\b|\bnot found\b|\bdoes not exist\b|\bdo not exist\b|\bno such\b`), investigation.ConditionNotFound},
+	{[]string{"missing", "not set"}, regexp.MustCompile(`\b(?:is|are|was) (?:missing|not set)\b|\bmissing required\b`), investigation.ConditionMissing},
+	{[]string{"available"}, regexp.MustCompile(`\bunavailable\b|\bnot available\b`), investigation.ConditionUnavailable},
+	{[]string{"timed out", "timeout", "deadline"}, regexp.MustCompile(`\btimed out\b|\btimeout\b|\bdeadline exceeded\b`), investigation.ConditionTimedOut},
+	{[]string{"refused"}, regexp.MustCompile(`\brefused (?:the |our |a )?connections?\b|\bconnections? (?:was |were |is |to \S+ )?(?:actively )?refused\b|\bactively refused\b`), investigation.ConditionRefused},
+	{[]string{"denied", "forbidden", "authorized", "permitted"}, regexp.MustCompile(`\bpermission denied\b|\baccess (?:is )?denied\b|\bforbidden\b|\bnot authorized\b|\bnot permitted\b`), investigation.ConditionDenied},
+	{[]string{"unauth", "authentication failed", "invalid credentials", "login failed"}, regexp.MustCompile(`\bunauthorized\b|\bunauthenticated\b|\bauthentication failed\b|\binvalid credentials\b|\blogin failed\b`), investigation.ConditionUnauthenticated},
+	{[]string{"already exists"}, regexp.MustCompile(`\balready exists\b`), investigation.ConditionExists},
+	{[]string{"memory", "space", "exceeded", "exhausted", "open files"}, regexp.MustCompile(`\bout of memory\b|\bno space left\b|\bquota exceeded\b|\blimit exceeded\b|\bexhausted\b|\btoo many open files\b`), investigation.ConditionExhausted},
+	{[]string{"invalid", "malformed"}, regexp.MustCompile(`\binvalid\b|\bmalformed\b`), investigation.ConditionInvalid},
+}
 
-	{regexp.MustCompile(`\b(?:could not|cannot|can't) be found\b|\b(?:was|were|is|are) not found\b|\bnot found\b|\bdoes not exist\b|\bdo not exist\b|\bno such\b`), investigation.ConditionNotFound},
-	{regexp.MustCompile(`\b(?:is|are) missing\b|\bmissing required\b`), investigation.ConditionMissing},
-	{regexp.MustCompile(`\bunavailable\b|\bnot available\b`), investigation.ConditionUnavailable},
-	{regexp.MustCompile(`\btimed out\b|\btimeout\b|\bdeadline exceeded\b`), investigation.ConditionTimedOut},
-	{regexp.MustCompile(`\bconnection refused\b|\brefused\b`), investigation.ConditionRefused},
-	{regexp.MustCompile(`\bpermission denied\b|\baccess (?:is )?denied\b|\bforbidden\b|\bnot authorized\b|\bnot permitted\b`), investigation.ConditionDenied},
-	{regexp.MustCompile(`\bunauthorized\b|\bunauthenticated\b|\bauthentication failed\b|\binvalid credentials\b|\blogin failed\b`), investigation.ConditionUnauthenticated},
-	{regexp.MustCompile(`\balready exists\b`), investigation.ConditionExists},
-	{regexp.MustCompile(`\bout of memory\b|\bno space left\b|\bquota exceeded\b|\blimit exceeded\b|\bexhausted\b|\btoo many open files\b`), investigation.ConditionExhausted},
-	{regexp.MustCompile(`\binvalid\b|\bmalformed\b`), investigation.ConditionInvalid},
+var (
+	// expiredText is a statement that something expired; a message that only
+	// speaks of expiry, or denies it, does not match.
+	expiredText = regexp.MustCompile(`\b(?:is|are|has|have|was|were|been|secrets?|tokens?|certificates?|credentials?|passwords?|licen[sc]es?|sessions?|keys?)\s+expired\b`)
+	// expiredThing is what the statement says expired, as a fixed label.
+	expiredThing = regexp.MustCompile(`\b(client secret|certificate|token|password|licen[sc]e|session|credential|key|secret)s?\b[^.;]{0,120}\bexpired\b`)
+)
+
+func expiredSubject(msg string) string {
+	m := expiredThing.FindStringSubmatch(strings.ToLower(quoted.ReplaceAllString(msg, " ")))
+	if m == nil {
+		return ""
+	}
+	return strings.ReplaceAll(m[1], " ", "_")
 }
 
 // nullValue is tested on the whole message: Python quotes the type name.
 var nullValue = regexp.MustCompile(`\bnonetype\b|null ?pointer|\bnil pointer\b|null reference|cannot read propert(?:y|ies) of (?:undefined|null)|\bundefined is not\b`)
 
 func messageCondition(msg string) investigation.Condition {
-	if nullValue.MatchString(strings.ToLower(msg)) {
+	if lower := strings.ToLower(msg); containsAny(lower, "none", "null", "nil", "undefined") && nullValue.MatchString(lower) {
 		return investigation.ConditionNullValue
 	}
 	text := strings.ToLower(quoted.ReplaceAllString(msg, " "))
 	for _, mc := range messageConditions {
-		if mc.re.MatchString(text) {
+		if containsAny(text, mc.needs...) && mc.re.MatchString(text) {
 			return mc.c
 		}
 	}
 	return investigation.ConditionNone
+}
+
+func containsAny(text string, parts ...string) bool {
+	return slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(text, p) })
 }
 
 // codeConditions are operating-system error names.
@@ -251,6 +278,9 @@ var codeConditions = map[string]investigation.Condition{
 // fragment are dropped; a path segment that is not a safe label is
 // redacted.
 func reference(msg string) (host, path string) {
+	if !strings.Contains(msg, "://") {
+		return "", ""
+	}
 	m := uriRef.FindStringSubmatch(msg)
 	if m == nil {
 		return "", ""
@@ -318,13 +348,6 @@ func sourceFile(path, line string) (string, int) {
 	return path, n
 }
 
-func safeCode(c string) string {
-	if errorCode.MatchString(c) && SafeLabel(strings.ToLower(c)) && nameLike(c) {
-		return c
-	}
-	return ""
-}
-
 // credentialShaped reports an identifier that looks generated rather than
 // named: a long run of digits, or letters and digits alternating. Such a
 // value may be a key, token or signature, so it is never kept even where
@@ -373,7 +396,7 @@ func shape(s string) (digits, letters, switches, humps int) {
 // later record is related to a failure.
 func contentWords(text string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return r < 'a' || r > 'z' }) {
+	for w := range strings.FieldsFuncSeq(strings.ToLower(text), func(r rune) bool { return r < 'a' || r > 'z' }) {
 		if len(w) >= 4 && !genericWords[w] && !stopWords[w] {
 			out[w] = true
 		}

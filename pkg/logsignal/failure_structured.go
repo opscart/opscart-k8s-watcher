@@ -3,7 +3,9 @@ package logsignal
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
@@ -23,6 +25,9 @@ var (
 	errorKeys = []string{"error.message", "exception.message", "err.message", "error_message", "err", "error", "exception"}
 	stackKeys = []string{"error.stack_trace", "error.stack", "exception.stacktrace", "exception.stack_trace",
 		"err.stack", "stack_trace", "stacktrace", "stack", "exc_info", "traceback"}
+	// reasonKeys hold an explanation beside a general message.
+	reasonKeys = []string{"reason", "cause", "error.reason", "error.cause", "error.detail", "exception.cause", "err.cause",
+		"error_description", "error_reason", "failure_reason", "error.cause.message", "detail", "details"}
 	codeKeys = []string{"error.code", "exception.code", "err.code", "error_code", "errorcode", "code"}
 )
 
@@ -48,22 +53,21 @@ func structuredFailure(header string) (f failure, ok, structured bool) {
 	if !structured {
 		return failure{}, false, false
 	}
-	get := func(keys []string) string {
-		for _, k := range keys {
-			if v := strings.TrimSpace(fields[k]); v != "" {
-				return v
-			}
-		}
-		return ""
-	}
+	get := func(keys []string) string { return firstField(fields, keys) }
 	sev := severityUnknown
 	if level := get(levelKeys); level != "" {
-		sev = knownSeverity([]byte(level))
+		sev = failureLevel(level)
 	}
-	typ, errText, stack, message := get(typeKeys), get(errorKeys), get(stackKeys), get(recordMessageKeys)
-	code := safeCode(get(codeKeys))
+	text := func(keys []string) string { return maskMessage(get(keys)) }
+	typ, errText, stack, message := get(typeKeys), text(errorKeys), text(stackKeys), text(recordMessageKeys)
+	code, reason := errorLabel(get(codeKeys)), text(reasonKeys)
+	if !explains(errText, typ) && explains(reason, "") {
+		errText = reason
+	}
+	printed := ""
 	if stack == "" && strings.Contains(errText, "\n") {
 		stack, errText = errText, "" // an exception field holding a printed trace
+		printed = stack
 	}
 	if sev == severityInformational || typ == "" && errText == "" && stack == "" && sev != severityError {
 		return failure{}, false, true // an informational record is never a failure, stack or not
@@ -77,15 +81,29 @@ func structuredFailure(header string) (f failure, ok, structured bool) {
 	case len(splitHeads(errText)) > 0:
 		f, ok = chainFailure([]string{errText})
 	}
+	if !ok && errText == "" {
+		errText = printed // a message of several lines, not a trace
+	}
 	if !ok {
 		// The error field, else the message, must state the failure.
 		if f, ok = recordFailure(errText, sev == severityError); !ok {
-			f, ok = recordFailure(message, sev == severityError)
+			explicit := f.kind != "" && explains(errText, "") // the error field itself says what failed
+			if g, stated := recordFailure(message, sev == severityError); stated && !(explicit && g.vague) {
+				f, ok = g, true
+			} else {
+				ok = explicit
+			}
 		}
 		if !ok {
 			return failure{}, false, true
 		}
+		f.stated = message
+		if explains(errText, "") {
+			f.stated, f.wrapper = errText, message
+		}
 		f.selected = strings.TrimSpace(errText + " " + message)
+	} else if f.wrapper == "" {
+		f.wrapper = message
 	}
 	if f.operation == "" {
 		f.operation = operation(message)
@@ -101,8 +119,33 @@ func structuredFailure(header string) (f failure, ok, structured bool) {
 	return f, true, true
 }
 
+// failureLevel reads a level name or number. It accepts the syslog, Python
+// and numeric names the shared reader takes for informational ones.
+func failureLevel(level string) severity {
+	switch strings.ToLower(level) {
+	case "err", "severe", "crit", "emerg", "emergency", "alert", "panic", "dpanic", "critical", "50", "60":
+		return severityError
+	case "40":
+		return severityWarning
+	}
+	return knownSeverity([]byte(level))
+}
+
+func firstField(fields map[string]string, keys []string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(fields[k]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// maxFields bounds the fields one record contributes.
+const maxFields = 256
+
 // flatJSON reads one JSON object into lower-case keys: top-level scalars
-// as they are, and the scalars of a nested object as "parent.key".
+// as they are, and nested scalars, up to three levels deep, as
+// "parent.key".
 func flatJSON(line string) (map[string]string, bool) {
 	dec := json.NewDecoder(bytes.NewReader([]byte(line)))
 	dec.UseNumber()
@@ -111,21 +154,26 @@ func flatJSON(line string) (map[string]string, bool) {
 		return nil, false
 	}
 	out := map[string]string{}
-	for k, v := range record {
-		k = strings.ToLower(k)
-		if nested, ok := v.(map[string]any); ok {
-			for nk, nv := range nested {
-				if s, ok := scalar(nv); ok {
-					out[k+"."+strings.ToLower(nk)] = s
-				}
+	flatten(out, "", record, 0)
+	return out, true
+}
+
+func flatten(out map[string]string, prefix string, record map[string]any, depth int) {
+	for _, key := range slices.Sorted(maps.Keys(record)) {
+		if len(out) >= maxFields {
+			return
+		}
+		k := prefix + strings.ToLower(key)
+		if nested, ok := record[key].(map[string]any); ok {
+			if depth < 2 {
+				flatten(out, k+".", nested, depth+1)
 			}
 			continue
 		}
-		if s, ok := scalar(v); ok {
+		if s, ok := scalar(record[key]); ok {
 			out[k] = s
 		}
 	}
-	return out, true
 }
 
 func scalar(v any) (string, bool) {

@@ -18,12 +18,19 @@ import (
 // a longer report is consumed and marks it partial.
 const maxReportLines = 400
 
+const (
+	maxBannerLines = 24 // of a record whose message follows on plain lines
+	maxTailLines   = 4  // plain lines after a traceback's exception line
+)
+
 // logLine is one examined line of a read.
 type logLine struct {
 	text    string // the record without the kubelet timestamp, indentation kept
 	at      time.Time
 	dated   bool // at is the kubelet time of the line
-	claimed bool // a request record or an unclassifiable line: never part of a report
+	claimed bool // a request record: never part of a report
+	unclear bool // might report a token request, but cannot be read as one
+	read    bool // part of a report that was read as a failure
 	cut     bool // over-long or cut by the read limit: not examined
 }
 
@@ -39,13 +46,16 @@ type report struct {
 	python          bool // inside a Python traceback, before its exception line
 	pythonChain     bool // after a Python chain marker, awaiting the next traceback
 	goStack         bool
-	braces          int // open object literal after a Node error
+	braces          int  // open object literal after a Node error
+	banner          bool // an error record without a message, which follows on plain lines
+	message         bool // the last line was an exception's message, before its frames
+	tail            int  // plain lines that may still belong to a traceback's message
 }
 
 var (
 	// appPrefix is a line's own log prefix: a date or time, a level word, a
 	// klog header, a JSON object or leading logfmt metadata.
-	appPrefix    = regexp.MustCompile(`^(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s|[IWEF]\d{4} \d{2}:\d{2}:\d{2}|\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|SEVERE|FATAL|CRITICAL|PANIC)\]?(?:[\s:]|$)|(?i:(?:level|lvl|severity|time|ts|timestamp)=)|\{)`)
+	appPrefix    = regexp.MustCompile(`^(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s|[IWEF]\d{4} \d{2}:\d{2}:\d{2}|\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|SEVERE|FATAL|CRITICAL|PANIC|ABORT)\]?(?:[\s:]|$)|(?i:(?:level|lvl|severity|time|ts|timestamp)=)|\{|(?:fail|crit|warn|info|dbug|trce): [\w.\x60+]+\[\d+\]$)`)
 	frameStart   = regexp.MustCompile(`^(?:at\s+\S|\.\.\. \d+ (?:more|common frames omitted)$|created by \S)`)
 	chainMarker  = regexp.MustCompile(`^(?:Caused by:|Suppressed:|nested exception is\b|---> |--- End of inner exception stack trace ---|\[CIRCULAR REFERENCE)`)
 	pythonMarker = regexp.MustCompile(`^(?:During handling of the above exception|The above exception was the direct cause)`)
@@ -56,8 +66,12 @@ var (
 	crashLocation = regexp.MustCompile(`^(?:node:[\w/]+|(?:file://)?/\S+|[A-Za-z]:\\\S+):\d+$`)
 	// throwableHead is an exception at the start of a line: a type whose
 	// name ends with a conventional suffix, optionally qualified, then a
-	// colon, a bracketed code or the end of the line.
-	throwableHead = regexp.MustCompile(`^\[?((?:[A-Za-z_$][\w$]*[.+])*(?:[A-Z][\w$]*)?(?:Exception|Error|Failure|Fault|Rejection))(?:\s\[([A-Z][A-Z0-9_]+)\])?(?::\s|:$|\]|$)`)
+	// colon, a bracketed or numeric code or the end of the line.
+	throwableHead = regexp.MustCompile(`^\[?((?:[\w$]+[.+])*(?:[A-Z][\w$]*)?(?:Exception|Error|Failure|Fault|Rejection))(?:\s\[([A-Z][A-Z0-9_]+)\])?(?:\s\((?:0x[0-9A-Fa-f]{1,8}|\d{1,6})\))?(?:\s?:\s|:$|\]|$)`)
+	// typeHead is a qualified type without a conventional suffix. It is an
+	// exception only where the structure expects one: after a cause marker,
+	// under an error record or above a stack frame.
+	typeHead = regexp.MustCompile(`^((?:[A-Za-z_$][\w$]*[.+])+[A-Z][\w$]*)(?::\s|:$|$)`)
 	// qualifiedHead is an exception inside a log message: a qualified type,
 	// or any type followed by a colon.
 	qualifiedHead = regexp.MustCompile(`(?:^|[\s:;(\[])((?:[a-zA-Z_$][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error|Failure|Fault))(?::\s|:$|;|$)`)
@@ -67,7 +81,7 @@ var (
 // runtimeStart reports a line that the runtime itself starts a report with.
 func runtimeStart(t string) bool {
 	for _, p := range []string{"Traceback (most recent call last):", "panic: ", "fatal error: ", `Exception in thread "`,
-		"Unhandled exception.", "Unhandled Exception:", "Uncaught "} {
+		"Unhandled exception.", "Unhandled Exception:", "Uncaught ", "PHP Fatal error: ", "thread '"} {
 		if strings.HasPrefix(t, p) {
 			return true
 		}
@@ -116,7 +130,7 @@ func segment(lines []logLine) []*report {
 			}
 			continue
 		}
-		if cur != nil && cur.continues(l.text, t) {
+		if cur != nil && (cur.continues(l.text, t) || cur.message && messageLine(lines[i:])) {
 			cur.add(i, l.text, t)
 			continue
 		}
@@ -128,11 +142,28 @@ func segment(lines []logLine) []*report {
 		_, inline := inlineThrowable(t)
 		// A JSON record carries its exception in its own fields.
 		cur.expectThrowable = (appPrefix.MatchString(t) && !inline && t[0] != '{') || crashLocation.MatchString(t)
-		cur.informational = reportSeverity(t) == severityInformational
+		sev := reportSeverity(t)
+		cur.informational = sev == severityInformational
+		cur.banner = sev == severityError && t[0] != '{' && recordBody(t) == ""
 		cur.add(i, l.text, t)
 		out = append(out, cur)
 	}
 	return out
+}
+
+// messageLine reports a line that continues an exception's message: plain
+// text with the stack frames of the same exception a few lines below.
+func messageLine(lines []logLine) bool {
+	for i, l := range lines[:min(len(lines), maxTailLines+1)] {
+		t := strings.TrimSpace(l.text)
+		switch {
+		case l.claimed || l.cut || appPrefix.MatchString(t) || runtimeStart(t) || throwableHead.MatchString(t):
+			return false
+		case frameStart.MatchString(t):
+			return i > 0
+		}
+	}
+	return false
 }
 
 // headless reports a line that can only continue a report: a frame, a
@@ -182,11 +213,12 @@ func (r *report) continues(raw, t string) bool {
 		return true
 	case r.braces > 0 && strings.HasPrefix(t, "}"):
 		return true
-	case r.awaiting:
+	case r.awaiting, r.banner && len(r.lines) < maxBannerLines,
+		r.tail > 0 && !throwableHead.MatchString(t) && !typeHead.MatchString(t):
 		return true
 	case r.python && pythonExcept.MatchString(t):
 		return true
-	case r.expectThrowable && throwableHead.MatchString(t):
+	case r.expectThrowable && (throwableHead.MatchString(t) || !r.informational && typeHead.MatchString(t)):
 		return true
 	}
 	return false
@@ -194,6 +226,8 @@ func (r *report) continues(raw, t string) bool {
 
 func (r *report) add(i int, raw, t string) {
 	r.last = i
+	r.tail = max(r.tail-1, 0)
+	r.message = throwableHead.MatchString(t) || chainMarker.MatchString(t) || r.message && !frameStart.MatchString(t)
 	if len(r.lines) < maxReportLines {
 		r.lines = append(r.lines, raw)
 	} else {
@@ -205,10 +239,10 @@ func (r *report) add(i int, raw, t string) {
 	case pythonMarker.MatchString(t):
 		r.pythonChain = true
 	case r.python && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t):
-		r.python = false
+		r.python, r.tail = false, maxTailLines
 	case strings.HasPrefix(t, "panic: ") || strings.HasPrefix(t, "fatal error: ") || goroutine.MatchString(t):
 		r.goStack = true
-	case throwableHead.MatchString(t):
+	case throwableHead.MatchString(t), r.expectThrowable && r.last > r.first && typeHead.MatchString(t):
 		r.expectThrowable = false
 	}
 	r.braces += strings.Count(t, "{") - strings.Count(t, "}")

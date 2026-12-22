@@ -31,6 +31,7 @@
   </p>
   <h3 class="inv-intel-headline" id="inv-intel-headline">{{.Headline}}{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}</h3>
   {{with .Summary}}<p class="inv-intel-summary">{{.}}</p>{{end}}
+  {{with .Reported}}{{template "inv-intel-reported" .}}{{end}}
   {{with .Caveat}}<p class="inv-intel-caveat">{{.}}</p>{{end}}
   {{if ne .State "diagnosed"}}
   {{with .Observed}}<p class="inv-intel-observed"><span>Kubernetes reports</span> {{.}}</p>{{end}}
@@ -62,7 +63,7 @@
 
   {{template "inv-intel-analyze" .Analysis}}
 
-  {{if or .Detail .Supporting .Relations .OtherChecks .OtherVerify .Limits .Refs .LogStats}}
+  {{if or .Detail .Supporting .OtherReports .Relations .OtherChecks .OtherVerify .Limits .Refs .LogStats}}
   <details class="inv-intel-evidence" id="inv-intel-evidence">
     <summary>View supporting evidence</summary>
     <div class="inv-intel-evidence-body">
@@ -70,6 +71,10 @@
       {{if .Supporting}}
       <h4>Additional findings</h4>
       <ul class="inv-intel-list">{{range .Supporting}}{{template "inv-intel-finding" .}}{{end}}</ul>
+      {{end}}
+      {{if .OtherReports}}
+      <h4>Other failures in this log</h4>
+      <ul class="inv-intel-list">{{range .OtherReports}}{{template "inv-intel-finding" .}}{{end}}</ul>
       {{end}}
       {{range .Relations}}
       <div class="inv-intel-relation" data-relationship="{{.Kind}}">
@@ -101,7 +106,16 @@
 </div>
 {{end}}
 
-{{define "inv-intel-finding"}}<li{{if .FromLogs}} data-source="logs"{{end}}><b>{{.Title}}</b>{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}{{with .Tag}} <span class="inv-intel-tag">{{.}}</span>{{end}}<p>{{.Summary}}</p></li>{{end}}
+{{define "inv-intel-finding"}}<li{{if .FromLogs}} data-source="logs"{{end}}><b>{{.Title}}</b>{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}{{with .Tag}} <span class="inv-intel-tag">{{.}}</span>{{end}}<p>{{.Summary}}</p>{{with .Reported}}{{template "inv-intel-reported" .}}{{end}}</li>{{end}}
+
+{{/* The application's own words, quoted as text; receives an intelReported.
+     Its note is OpsCart's. */}}
+{{define "inv-intel-reported"}}<div class="inv-intel-reason" data-state="{{.State}}">
+{{if .Text}}<p class="inv-intel-reason-label">Reason reported by the application</p>
+<blockquote class="inv-intel-reported">{{.Text}}</blockquote>{{end}}
+{{with .Context}}<p class="inv-intel-reported inv-intel-reason-context"><span>Logged with</span> {{.}}</p>{{end}}
+{{with .Note}}<p class="inv-intel-reason-note">{{.}}</p>{{end}}
+</div>{{end}}
 
 {{define "inv-intel-action"}}<p>{{.Summary}}</p>{{with .Command}}{{template "inv-command" .}}{{end}}{{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}{{end}}
 

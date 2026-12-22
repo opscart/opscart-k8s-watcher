@@ -46,8 +46,8 @@ type Reading struct {
 // application failure observation (investigation.CodeApplicationFailure) is
 // each distinct exception, traceback, panic or failure-stating error record
 // the read's structure reveals (see extractFailures), whether or not its
-// type has been seen before; request records are never also read as
-// failures. Each observation cites the read. Its time is the kubelet line
+// type has been seen before; a recognized request record is never also read
+// as a failure. Each observation cites the read. Its time is the kubelet line
 // time of its first line when that is at or before CollectedAt, and unknown
 // otherwise.
 func Observe(data []byte, r Read) Reading {
@@ -78,10 +78,7 @@ func Observe(data []byte, r Read) Reading {
 			msg = line
 		}
 		o, v := recognize(msg)
-		if v == Omitted {
-			out.Omitted++
-		}
-		lines = append(lines, logLine{text: string(msg), at: at, dated: dated, claimed: v != Unrelated})
+		lines = append(lines, logLine{text: string(msg), at: at, dated: dated, claimed: v == Signal, unclear: v == Omitted})
 		if v != Signal {
 			continue
 		}
@@ -97,6 +94,12 @@ func Observe(data []byte, r Read) Reading {
 		requests = append(requests, request{o, len(lines) - 1})
 	}
 	failures, omitted := extractFailures(lines)
+	for _, l := range lines {
+		if l.unclear && !l.read {
+			out.Omitted++ // neither a request nor part of a failure
+		}
+	}
+	sanitizer := NewSanitizer()
 	out.Recognized += len(failures) + omitted
 	out.Omitted += omitted
 	if keep := MaxObservations - len(failures); len(requests) > keep {
@@ -105,7 +108,7 @@ func Observe(data []byte, r Read) Reading {
 	}
 	// Merge both kinds in line order.
 	for i, f := range failures {
-		o := failureObservation(f, r, i+1)
+		o := failureObservation(f, r, i+1, sanitizer)
 		if o.EvidenceAt.IsZero() {
 			out.Undated++
 		}

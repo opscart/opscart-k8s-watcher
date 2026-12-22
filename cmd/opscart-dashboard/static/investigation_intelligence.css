@@ -21,6 +21,10 @@
 .inv-intel h3.inv-intel-headline {font-size:1.22rem;line-height:1.3;margin:0 0 .2rem;overflow-wrap:anywhere}
 .inv-intel-summary {color:#d4def0;max-width:96ch;overflow-wrap:anywhere}
 .inv-intel-summary+.inv-intel-summary {margin-top:.4rem!important}
+.inv-intel-reason {margin:.35rem 0 .2rem;max-width:96ch}
+.inv-intel-reason-label {color:var(--quiet);font-size:.7rem;line-height:1.3;font-weight:700;text-transform:uppercase;letter-spacing:.08em}
+.inv-intel-reason blockquote {margin:.15rem 0 0;padding:.25rem .65rem;line-height:1.4;border-left:3px solid var(--link);border-radius:0 7px 7px 0;background:#0a1626;color:var(--ink);font-size:.95rem;overflow-wrap:anywhere}
+.inv-intel-reason-context,.inv-intel-reason-note {margin-top:.15rem!important;color:var(--quiet);font-size:.82rem;line-height:1.4;overflow-wrap:anywhere}
 .inv-intel-caveat {margin-top:.2rem!important;color:var(--quiet);font-size:.86rem;max-width:96ch}
 .inv-intel-observed {margin:.35rem 0!important;font-weight:650;overflow-wrap:anywhere}
 .inv-intel-observed span {color:var(--quiet);font-weight:500;margin-right:.25rem}

@@ -36,9 +36,10 @@ type intelligencePanel struct {
 	LogNotice    string // a requested read that yielded nothing to interpret
 	LogNoticeBad bool   // the read failed rather than yielded nothing
 	Headline     string
-	Summary      string // one or two sentences about the primary finding
-	Detail       string // the engine's full statement, when Summary condenses it
-	Caveat       string // what the evidence leaves open that the summary must not hide
+	Summary      string         // one or two sentences about the primary finding
+	Detail       string         // the engine's full statement, when Summary condenses it
+	Caveat       string         // what the evidence leaves open that the summary must not hide
+	Reported     *intelReported // the application's own explanation, or why none is shown
 	FromLogs     bool
 	Observed     string   // undiagnosed: what Kubernetes reports for the focus container
 	Facts        []string // and the observation's own statements
@@ -48,6 +49,7 @@ type intelligencePanel struct {
 	Verify       string
 	Supporting   []intelFinding
 	Relations    []intelRelation
+	OtherReports []intelFinding // other failures the log reports, with their reasons
 	OtherChecks  []intelAction
 	OtherVerify  []string
 	Limits       []string
@@ -60,6 +62,7 @@ type intelFinding struct {
 	Summary  string
 	Tag      string // how the evidence stands, when not simply observed
 	FromLogs bool
+	Reported *intelReported
 }
 
 type intelRelation struct {
@@ -149,13 +152,14 @@ func (p *intelligencePanel) present(v *localDiagnosisView) {
 	if p.Summary != primary.Summary {
 		p.Detail = primary.Summary
 	}
+	p.Reported, p.OtherReports = ix.reported(primary), ix.otherReports(primary)
 	shown := []investigation.Finding{primary}
 	for _, f := range findings[1:] {
 		if statements[f.ID] {
 			continue // the relation presents it
 		}
 		shown = append(shown, f)
-		p.Supporting = append(p.Supporting, intelFinding{Title: ix.title(f), Summary: f.Summary, Tag: strengthTag(f.Strength), FromLogs: ix.fromLogs(f)})
+		p.Supporting = append(p.Supporting, intelFinding{Title: ix.title(f), Summary: f.Summary, Tag: strengthTag(f.Strength), FromLogs: ix.fromLogs(f), Reported: ix.reported(f)})
 	}
 	for _, rel := range v.Relations {
 		if r, ok := ix.relation(rel); ok {

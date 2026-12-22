@@ -61,6 +61,27 @@ func TestFailurePrivacy(t *testing.T) {
 			t.Errorf("%q leaked into the result", leak)
 		}
 	}
+	// The reported reasons do not serialize with the result. They keep the
+	// name of a masked credential, never its value or a source line.
+	stated := 0
+	for _, o := range reading.Observations {
+		x := o.Detail.Failure.Reported
+		if x.State == investigation.ReasonStated {
+			stated++
+		}
+		if x.Text != "" && strings.Contains(text, x.Text) {
+			t.Errorf("the reason %q serialized with the result", x.Text)
+		}
+		for _, leak := range []string{"SECRET", "eyJ", "c2lnbmF0dXJl", "AKIA", "k3Yp9QzR7mW2xV5nL8sT4uJ6", "Z9q8W7e6R5t4Y3u2I1o0",
+			"T00000000", "k9X2m4P7q1R8s5T3", "svc:", "session = login"} {
+			if strings.Contains(x.Text+"\n"+x.Context, leak) {
+				t.Errorf("reason carries %q: %+v", leak, x)
+			}
+		}
+	}
+	if stated < 6 {
+		t.Errorf("%d reasons stated: too few were exercised", stated)
+	}
 	// What is kept is useful: types, files, operations, hosts and safe paths.
 	for _, kept := range []string{"AuthTokenRejectedException", "Auth.java", "send_AlertBatch", "hooks.example.test",
 		"/services/[redacted]/[redacted]/[redacted]", "/vault/[redacted]", "LoginRejectedError", "client.py",

@@ -304,7 +304,8 @@ func TestFailureUnseenExceptions(t *testing.T) {
 }
 
 // The trace-lab acceptance case: the traceback is read, and neither its
-// source line nor the credential planted in it reaches any field.
+// source line nor the credential planted in it reaches any field. The
+// exception's own message is the reported reason and stands nowhere else.
 func TestFailureTraceLab(t *testing.T) {
 	got := failures(t, "Traceback (most recent call last):",
 		`  File "/tmp/check.py", line 3, in <module>`,
@@ -315,7 +316,19 @@ func TestFailureTraceLab(t *testing.T) {
 	}
 	want{exception: "TypeError", file: "check.py", line: 3, format: investigation.FormatPython,
 		condition: investigation.ConditionNullValue, uncaught: true}.check(t, got[0])
+	if reason := got[0].Detail.Failure.Reported; reason != (investigation.ReportedReason{State: investigation.ReasonStated,
+		Text: `can only concatenate str (not "NoneType") to str`}) {
+		t.Errorf("reported reason %+v", reason)
+	}
 	r := diagnose(t, got)
+	for _, s := range []string{"TEST-SENTINEL", sentinel, "password", "required_value", "/tmp/"} {
+		if strings.Contains(fmt.Sprintf("%+v", r), s) {
+			t.Errorf("result carries %q", s)
+		}
+	}
+	for i := range r.Evidence {
+		r.Evidence[i].Detail.Failure.Reported = investigation.ReportedReason{}
+	}
 	text := fmt.Sprintf("%+v", r)
 	for _, s := range []string{"TEST-SENTINEL", sentinel, "password", "required_value", "/tmp/", "concatenate"} {
 		if strings.Contains(text, s) {

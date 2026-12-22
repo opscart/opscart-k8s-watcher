@@ -197,6 +197,9 @@ func failureTitle(d investigation.Detail) string {
 	case name != "":
 		return "Application reported " + name
 	}
+	if verb, object, _ := strings.Cut(d.Operation, "_"); verb != "" {
+		return strings.TrimSpace("Application failed to " + verb + " " + strings.ReplaceAll(object, "_", " "))
+	}
 	return "Application reported an error"
 }
 

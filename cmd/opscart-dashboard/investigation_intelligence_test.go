@@ -52,6 +52,7 @@ func section(text, from, to string) string {
 func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 	type state struct {
 		headline, outcome, coverage, action string
+		reason                              string // the reported reason, quoted once
 		want, forbid                        []string
 	}
 	cases := map[string]struct{ before, after state }{
@@ -118,6 +119,7 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 					"Verify recovery Confirm a new run no longer reports TypeError at main.py line 8 and the container keeps running without new restarts.",
 					"Not established: whether this failure caused the restarts.",
 					"Container trace exits with code 1", "Possible relationship", "Previous container log"},
+				reason: `unsupported operand type(s) for +: 'NoneType' and 'int'`,
 				forbid: []string{"NoneType", "Recommended action", "Logs were examined, but", "Secret", "ConfigMap", "environment variable"}},
 		},
 		"missing-pvc-lab": {
@@ -161,6 +163,10 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 						t.Errorf("logs=%v: missing %q in\n%s", withLogs, w, text)
 					}
 				}
+				if want.reason != "" && strings.Count(text, want.reason) != 1 {
+					t.Errorf("logs=%v: the reported reason is not quoted once in\n%s", withLogs, text)
+				}
+				text = strings.ReplaceAll(text, want.reason, "") // the application's words, not OpsCart's
 				for _, f := range append(want.forbid, s.noText...) {
 					if strings.Contains(text, f) {
 						t.Errorf("logs=%v: shows %q", withLogs, f)

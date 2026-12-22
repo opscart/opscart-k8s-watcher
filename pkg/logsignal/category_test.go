@@ -17,11 +17,12 @@ import (
 // SecretExpiry's expression. legacyCategories is the dashboard
 // implementation as it stood before the move (ai_log_signals.go and
 // ai_log_signal_lifecycle.go at 74cd3fc), kept to prove the counts are
-// identical.
+// identical. One count differs on purpose: a simulated expiry used to be
+// counted, and so sent, as a reported one.
 var (
 	legacyTokenOperation      = regexp.MustCompile(`(?:^|\s)operation=acquire_token(?:\s|$)`)
 	legacyTokenUnauthorized   = regexp.MustCompile(`(?:^|\s)status=401(?:\s|$)`)
-	legacyExpiredClientSecret = regexp.MustCompile(`(?:^|\s)detail=invalid_client:\s+(?:simulated\s+)?client secret (?:has )?expired(?:[.!]?)(?:\s*$)`)
+	legacyExpiredClientSecret = regexp.MustCompile(`(?:^|\s)detail=invalid_client:\s+client secret (?:has )?expired(?:[.!]?)(?:\s*$)`)
 	legacyGenericErrorMarker  = regexp.MustCompile(`(?:^|[\s:([{])(?:error|exception|failure|failed)(?:$|[\s:,;!?)}\]])`)
 )
 

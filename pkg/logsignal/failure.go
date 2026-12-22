@@ -1,7 +1,9 @@
 package logsignal
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +18,9 @@ import (
 // failure are merged; and each is converted into one
 // investigation.CodeApplicationFailure observation. No exception, library
 // or service is known by name: an unseen exception is read exactly like a
-// familiar one. Message text is matched for generic features and dropped.
+// familiar one. Message text is matched for generic features; the selected
+// exception's own message is sanitized into the bounded reported reason
+// (sanitize.go) and otherwise dropped.
 
 // MaxFailures bounds the distinct failures one read yields: the earliest
 // and the latest half are kept, and the rest are counted as omitted.
@@ -24,7 +28,7 @@ const MaxFailures = 8
 
 // failure is one report being read. selected is the message of the
 // selected exception and context the messages of the whole report; both
-// are discarded once its features are read.
+// are discarded once its features and its reason are read.
 type failure struct {
 	format    investigation.FailureFormat
 	kind      investigation.FailureKind
@@ -40,6 +44,9 @@ type failure struct {
 	partial   bool
 	selected  string
 	context   []string
+	stated    string // the message that explains the failure, when it is more than selected
+	wrapper   string // the message of the exception or record that reported it
+	vague     bool   // an error record that names no operation and no known condition
 
 	first, end  int // first line of its first report; line after its latest report
 	at          time.Time
@@ -81,24 +88,35 @@ func extractFailures(lines []logLine) (out []failure, omitted int) {
 			}
 			continue
 		}
+		if f.code == "" {
+			f.code = messageCode(f.message())
+		}
 		text := strings.ToLower(strings.TrimSpace(r.lines[0]) + " " + strings.Join(f.context, " "))
+		// Each phrase holds one of the words searched for first.
 		switch {
-		case stopping || shutdownText.MatchString(text):
+		case stopping || containsAny(text, "destr", "shut", "while ", "closed") && shutdownText.MatchString(text):
 			f.phase = investigation.PhaseShutdown
-		case !started && (startupStatement.MatchString(text) || starting):
+		case !started && (starting || containsAny(text, "start", "boot", "launch", "initializ", "run failed") && startupStatement.MatchString(text)):
 			f.phase = investigation.PhaseStartup
 		}
 		switch {
-		case simulatedRE.MatchString(text):
+		case containsAny(text, "simulat", "fault", "chaos", "drill") && simulatedRE.MatchString(text):
 			f.disposition = investigation.DispositionSimulated
-		case handledText.MatchString(text):
+		case containsAny(text, "ignor", "expected", "handled", "without") && handledText.MatchString(text):
 			f.disposition = investigation.DispositionHandled
+		}
+		for i := r.first; i <= r.last; i++ {
+			lines[i].read = true
 		}
 		f.first, f.end, f.count, f.partial = r.first, r.last+1, 1, f.partial || r.partial
 		f.at, f.dated = lines[r.first].at, lines[r.first].dated
 		f.words = contentWords(text)
 		key := f.key()
-		if i, seen := index[key]; seen {
+		i, seen := index[key]
+		if !seen {
+			i, seen = sameCode(out, f)
+		}
+		if seen {
 			out[i].merge(f)
 			continue
 		}
@@ -127,6 +145,7 @@ func readReport(lines []string) (failure, bool) {
 	if sev == severityInformational {
 		return failure{}, false
 	}
+	lines = maskReport(lines)
 	f, ok := textFailure(lines)
 	if !ok {
 		return failure{}, false
@@ -171,10 +190,49 @@ func textFailure(lines []string) (failure, bool) {
 	if f, ok := chainFailure(lines); ok {
 		return f, true
 	}
-	return recordFailure(header, reportSeverity(header) == severityError)
+	if f, ok := rustFailure(lines); ok {
+		return f, true
+	}
+	if m := shellError.FindStringSubmatch(header); m != nil {
+		return recordFailure(m[1], true)
+	}
+	if reportSeverity(header) != severityError {
+		return failure{}, false
+	}
+	body := recordBody(header)
+	if body == "" || netConsole.MatchString(header) {
+		body = bannerText(lines[1:])
+	}
+	if i := strings.Index(body, "{\""); i > 0 && strings.HasSuffix(body, "}") {
+		// A console logger's fields follow the message as one JSON object.
+		if fields, ok := flatJSON(body[i:]); ok {
+			if stated := firstField(fields, append(errorKeys, reasonKeys...)); stated != "" {
+				f, ok := recordFailure(stated, true)
+				f.wrapper = strings.TrimSpace(body[:i])
+				f.context = append(f.context, f.wrapper)
+				if f.operation == "" {
+					f.operation = operation(f.wrapper)
+				}
+				return f, ok
+			}
+			body = strings.TrimSpace(body[:i])
+		}
+	}
+	f, ok := recordFailure(body, true)
+	return f, ok || fatalRecord.MatchString(header) && explains(body, "")
 }
 
 var (
+	// netConsole is the header line of .NET's console logger; its message
+	// follows on indented lines.
+	netConsole = regexp.MustCompile(`^(fail|crit|warn|info|dbug|trce): [\w.\x60+]+\[\d+\]$`)
+	// alarm is a syslog-style severity in brackets or a leading abort word.
+	alarm = regexp.MustCompile(`^(?:\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\s+)?(?:\[(?:emerg|alert|crit|error|fatal)\]|(?i:abort(?:ed)?|fatal|panic):)\s`)
+	// fatalRecord is a record of the severity that ends a program: whatever
+	// it says is why.
+	fatalRecord = regexp.MustCompile(`^(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?\s+)?\[?(?i:fatal|panic|emerg|abort(?:ed)?)\b`)
+	// shellError is a shell's report about one line of a script.
+	shellError = regexp.MustCompile(`^(?:\S+\.sh|(?:/\S+/)?(?:ba|da|a|z)?sh): (?:line )?\d+: (.+)$`)
 	// klogHeader is a klog record header; its first letter is the severity.
 	klogHeader = regexp.MustCompile(`^([IWEF])\d{4} \d{2}:\d{2}:\d{2}`)
 	// slashDate is the date and time Go's standard logger prints.
@@ -184,6 +242,12 @@ var (
 // reportSeverity is the severity a report's header declares, including the
 // klog and Go standard logger headers the shared reader does not parse.
 func reportSeverity(header string) severity {
+	if m := netConsole.FindStringSubmatch(header); m != nil {
+		return failureLevel(map[string]string{"fail": "error", "crit": "fatal", "warn": "warn"}[m[1]])
+	}
+	if alarm.MatchString(header) {
+		return severityError
+	}
 	if m := klogHeader.FindStringSubmatch(header); m != nil {
 		switch m[1] {
 		case "E", "F":
@@ -208,7 +272,7 @@ func chainFailure(lines []string) (failure, bool) {
 	header := strings.TrimSpace(lines[0])
 	root := links[len(links)-1]
 	f := failure{format: c.format, kind: investigation.KindException, exception: safeType(root.typ),
-		chain: len(links), file: root.file, line: root.line, selected: root.msg, code: safeCode(root.code)}
+		chain: len(links), file: root.file, line: root.line, selected: root.msg, code: errorLabel(root.code)}
 	if f.exception == "" {
 		return failure{}, false
 	}
@@ -224,8 +288,26 @@ func chainFailure(lines []string) (failure, bool) {
 	for _, l := range links {
 		f.context = append(f.context, l.msg)
 	}
+	for i := len(links) - 2; i >= 0 && f.wrapper == ""; i-- {
+		if adds(links[i].msg, root.msg) {
+			f.wrapper = links[i].msg
+		}
+	}
+	if appPrefix.MatchString(header) {
+		body := recordBody(header)
+		if start, ok := inlineThrowable(body); ok {
+			body = strings.TrimRight(body[:start], " :;[(-")
+		}
+		if netConsole.MatchString(header) && len(lines) > 1 && !throwableHead.MatchString(strings.TrimSpace(lines[1])) {
+			body = strings.TrimSpace(lines[1])
+		}
+		f.context = append(f.context, body)
+		if f.wrapper == "" {
+			f.wrapper = body
+		}
+	}
 	if f.code == "" {
-		f.code = safeCode(c.code)
+		f.code = errorLabel(c.code)
 	}
 	if f.format == investigation.FormatUnknown && strings.HasPrefix(f.exception, "System.") && strings.Contains(f.exception, "Exception") {
 		f.format = investigation.FormatDotNet
@@ -249,14 +331,16 @@ func chainFailure(lines []string) (failure, bool) {
 }
 
 // recordFailure reads an error-severity record without an exception. The
-// severity alone is not a failure: the message must state one.
+// severity alone is not a failure: the message must state one, by an
+// operation that failed, a known condition or a stated problem.
 func recordFailure(msg string, isError bool) (failure, bool) {
 	if !isError {
 		return failure{}, false
 	}
 	f := failure{kind: investigation.KindErrorRecord, operation: operation(msg), selected: msg, context: []string{msg}}
 	if f.operation == "" && messageCondition(msg) == investigation.ConditionNone {
-		return failure{}, false
+		f.vague = !attempt.MatchString(msg)
+		return f, statesProblem(msg)
 	}
 	return f, true
 }
@@ -266,16 +350,48 @@ func recordFailure(msg string, isError bool) (failure, bool) {
 // that another omits.
 func (f failure) key() string {
 	cond, subject := f.condition()
-	host, entity := reference(f.selected)
+	host, entity := failingHost(f.selected)
 	k := []string{string(f.kind), f.exception, string(cond), subject, host, entity, f.code}
 	if f.exception == "" {
 		k = append(k, f.operation)
 	}
+	if f.vague {
+		// Only its words tell one such record from another. Values in them
+		// (times, counts, ids) hold digits and are not among its words.
+		words := slices.Sorted(maps.Keys(contentWords(f.selected)))
+		k = append(k, words[:min(len(words), 12)]...)
+	}
 	return strings.Join(k, "|")
+}
+
+// sameCode finds an earlier failure that states the same specific error
+// code about the same or an unnamed peer: a client library and the code
+// that uses it often log one failure under different exceptions.
+func sameCode(out []failure, f failure) (int, bool) {
+	if !specificCode(f.code) {
+		return 0, false
+	}
+	host, _ := failingHost(f.selected)
+	for i := range min(len(out), MaxFailures) {
+		if out[i].code != f.code {
+			continue
+		}
+		if h, _ := failingHost(out[i].selected); h == "" || host == "" || h == host {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 func (f *failure) merge(g failure) {
 	f.count++
+	if !explains(f.message(), f.exception) && explains(g.message(), g.exception) {
+		f.stated, f.wrapper = g.message(), g.wrapper
+	}
+	if len(f.context) < 8 {
+		f.context = append(f.context, g.selected)
+	}
+	f.vague = f.vague && g.vague
 	f.end = g.end
 	f.uncaught = f.uncaught || g.uncaught
 	if f.disposition != g.disposition {
@@ -310,15 +426,35 @@ func (f failure) condition() (investigation.Condition, string) {
 		return c, subject
 	}
 	if c := messageCondition(f.selected); c != investigation.ConditionNone {
+		if c == investigation.ConditionExpired {
+			return c, expiredSubject(f.selected)
+		}
 		return c, ""
 	}
 	return codeConditions[f.code], ""
 }
 
-// detail is the observation detail of a failure; only validated values.
-func (f failure) detail() investigation.Detail {
+// message is the text that explains the failure.
+func (f failure) message() string {
+	if f.stated != "" {
+		return f.stated
+	}
+	return f.selected
+}
+
+// detail is the observation detail of a failure: validated values, and its
+// reason as s sanitizes it.
+func (f failure) detail(s *Sanitizer) investigation.Detail {
 	cond, subject := f.condition()
-	host, entity := reference(f.selected)
+	host, entity := failingHost(f.selected)
+	for i := 0; i < len(f.context) && host == ""; i++ {
+		host, entity = failingHost(f.context[i]) // the report names the peer elsewhere
+	}
+	reason := s.reportedReason(f.message(), f.wrapper, f.exception)
+	named := namedResource(reason.Text)
+	if named == host {
+		named = ""
+	}
 	if f.outer == f.exception {
 		f.outer = ""
 	}
@@ -326,14 +462,15 @@ func (f failure) detail() investigation.Detail {
 		Reason: f.code, Host: host, Count: f.count,
 		Failure: investigation.FailureDetail{Format: f.format, Kind: f.kind, Outer: f.outer, Chain: f.chain,
 			Phase: f.phase, Condition: cond, Subject: subject, Entity: entity, Uncaught: f.uncaught,
-			Warning: f.warning, Partial: f.partial, Disposition: f.disposition}}
+			Warning: f.warning, Partial: f.partial, Disposition: f.disposition, Vague: f.vague,
+			Reported: reason, Named: named}}
 }
 
 // failureObservation is the observation of one failure of read r.
-func failureObservation(f failure, r Read, n int) investigation.Observation {
+func failureObservation(f failure, r Read, n int, s *Sanitizer) investigation.Observation {
 	o := investigation.Observation{ID: r.Evidence + ".failure" + strconv.Itoa(n), Code: investigation.CodeApplicationFailure,
 		Source: investigation.SourceContainerLog, Strength: investigation.StrengthReported,
-		Support: []string{r.Evidence}, Target: r.Target, CollectedAt: r.CollectedAt, Detail: f.detail()}
+		Support: []string{r.Evidence}, Target: r.Target, CollectedAt: r.CollectedAt, Detail: f.detail(s)}
 	if f.dated && (r.CollectedAt.IsZero() || !f.at.After(r.CollectedAt)) {
 		o.EvidenceAt = f.at
 	}

@@ -40,11 +40,16 @@ func TestTraceLabDecision(t *testing.T) {
 			t.Errorf("default view lacks %q:\n%s", want, view)
 		}
 	}
-	for _, banned := range []string{traceCredential, "password", "required_value", "prefix +", "NoneType", "Secret", "ConfigMap",
+	for _, banned := range []string{traceCredential, "password", "required_value", "prefix +", "Secret", "ConfigMap",
 		"environment variable", "Recommended action", "Read the"} {
 		if strings.Contains(body, banned) {
 			t.Errorf("panel shows %q", banned)
 		}
+	}
+	// The interpreter's words appear once, as the quoted reason only.
+	if n := strings.Count(body, "NoneType"); n != 1 || !strings.Contains(body,
+		`<blockquote class="inv-intel-reported">can only concatenate str (not &#34;NoneType&#34;) to str</blockquote>`) {
+		t.Errorf("the reported reason is not quoted exactly once (%d)", n)
 	}
 	// The default view leaves the supporting evidence closed.
 	if !strings.Contains(body, `<details class="inv-intel-evidence" id="inv-intel-evidence">`) {

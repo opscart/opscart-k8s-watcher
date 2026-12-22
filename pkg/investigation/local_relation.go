@@ -126,6 +126,8 @@ func requestRelation(lo Observation, mechanism string, check ActionCode, noun, p
 func reportedRelation(lo Observation, mechanism string, check ActionCode, noun, path string) (finding, action string) {
 	report := "failure"
 	switch f := lo.Detail.Failure; {
+	case f.Disposition == DispositionSimulated:
+		report = "simulated failure"
 	case f.Phase == PhaseStartup:
 		report = "startup failure"
 	case f.Kind == KindPanic:

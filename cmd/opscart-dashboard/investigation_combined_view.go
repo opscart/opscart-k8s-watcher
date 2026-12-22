@@ -105,6 +105,9 @@ type diagFinding struct {
 	Run       string   `json:"run,omitempty"`
 	Support   []string `json:"support"`
 	Limits    []string `json:"limits,omitempty"`
+	// Reported is the application's own explanation of the failure the
+	// finding restates. It exists only in this response.
+	Reported *diagReported `json:"reported_reason,omitempty"`
 }
 
 type diagRelation struct {
@@ -204,6 +207,7 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 		if family, ok := investigation.FindingFamily(f.Code); ok {
 			lf.Family = string(family)
 		}
+		lf.Reported = reportedReason(r, f)
 		if i == 0 {
 			v.Primary = &lf
 		} else {

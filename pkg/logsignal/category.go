@@ -140,7 +140,8 @@ func Categories(data []byte, limit int) (map[Category]int, int) {
 
 // lineSecretExpiry reports a detail field, at the line start or after
 // whitespace, whose value through the end of the line is the expiry error
-// SecretExpiry recognizes, simulated or not.
+// SecretExpiry recognizes as real. A simulated one is not counted: the
+// category says that the application reported an expiry.
 func lineSecretExpiry(line []byte) bool {
 	const key = "detail="
 	for i := 0; ; {
@@ -150,7 +151,7 @@ func lineSecretExpiry(line []byte) bool {
 		}
 		j += i
 		if j == 0 || isSpace(line[j-1]) {
-			if secretExpired.Match(line[j+len(key):]) {
+			if m := secretExpired.FindSubmatch(line[j+len(key):]); m != nil && m[1] == nil {
 				return true
 			}
 		}

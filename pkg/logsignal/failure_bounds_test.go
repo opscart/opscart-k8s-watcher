@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -83,21 +84,29 @@ func TestFailureBounds(t *testing.T) {
 				t.Errorf("%d failures, recognized %d, omitted %d", len(fs), r.Recognized, r.Omitted)
 			}
 		}},
+		{"messages near the line limit", []byte(benchLogs()["7-long-malformed"]), func(t *testing.T, r Reading, fs []investigation.Observation) {
+			if len(fs) == 0 || len(fs) > MaxFailures {
+				t.Errorf("%d failures", len(fs))
+			}
+		}},
+		{"many credentials", []byte(benchLogs()["8-many-redactions"]), func(t *testing.T, r Reading, fs []investigation.Observation) {
+			if len(fs) != 1 || fs[0].Detail.Count < 500 {
+				t.Errorf("%+v", fs)
+			}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rd := read("app", investigation.RecencyPrevious)
-			var first Reading
-			full := allocated(func() { first = Observe(tc.data, rd) })
+			first := Observe(tc.data, rd)
 			if second := Observe(tc.data, rd); !reflect.DeepEqual(first, second) {
 				t.Fatal("two reads of the same log differ")
 			}
-			// Memory grows linearly with the log, with or without the race
-			// detector's instrumentation: twice the log, at most about twice
-			// the allocation.
-			if half := allocated(func() { Observe(tc.data[:len(tc.data)/2], rd) }); full > 3*half+(1<<20) {
-				t.Errorf("allocated %d bytes for the log and %d for its first half", full, half)
+			perByte := uint64(maxPerByte)
+			if tc.name == "malformed JSON" {
+				perByte *= 2 // most of it is the JSON decoder's own
 			}
+			checkAllocation(t, tc.data, rd, perByte)
 			var fs []investigation.Observation
 			last := -1
 			for i, o := range first.Observations {
@@ -127,12 +136,40 @@ func TestFailureBounds(t *testing.T) {
 	}
 }
 
-// allocated is the memory f allocates.
-func allocated(f func()) uint64 {
+// maxPerByte bounds the memory allocated per byte of log, over and above a
+// fixed megabyte. It catches what the comparison with half the log cannot:
+// a cost that is linear but many times too high.
+const maxPerByte = 48
+
+// checkAllocation checks that memory grows linearly with the log (twice the
+// log, at most about twice the allocation) and stays within maxPerByte.
+//
+// Allocation is a property of the code only while the regexp package can
+// reuse its pooled state. A collection empties the pools, and the race
+// detector empties them at random on purpose. So the measurement warms the
+// pools and holds collection off, which makes one measurement enough, and
+// it is not made under the race detector, whose run checks everything else.
+func checkAllocation(t *testing.T, data []byte, rd Read, perByte uint64) {
+	if raceDetector {
+		return
+	}
+	full, half := allocated(data, rd), allocated(data[:len(data)/2], rd)
+	if full > 3*half+(1<<20) {
+		t.Errorf("allocated %d bytes for the log and %d for its first half", full, half)
+	}
+	if limit := uint64(len(data))*perByte + 1<<20; full > limit {
+		t.Errorf("allocated %d bytes for a log of %d, at most %d expected", full, len(data), limit)
+	}
+	t.Logf("%.1f bytes per byte of log, %.2f of its first half", float64(full)/float64(len(data)), float64(full)/float64(half))
+}
+
+// allocated is the memory one extraction allocates with warm pools.
+func allocated(data []byte, rd Read) uint64 {
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	Observe(data, rd)
 	var before, after runtime.MemStats
-	runtime.GC()
 	runtime.ReadMemStats(&before)
-	f()
+	Observe(data, rd)
 	runtime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc
 }

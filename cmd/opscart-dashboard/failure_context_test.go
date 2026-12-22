@@ -36,10 +36,8 @@ func TestFailureContextKeepsTheFailureAndRedactsCredentials(t *testing.T) {
 			"TypeError: unsupported operand type(s) for +: 'float' and 'str' (api_key=FAKE-KEY-0005)",
 		}, []string{
 			`File "worker.py", line 31, in handle`,
-			"total = base_price + quantity",
-			"~~~~~~~~~~~^~~~~~~~~~",
 			"TypeError: unsupported operand type(s) for +: 'float' and 'str' (api_key=[REDACTED])",
-		}, []string{"FAKE-KEY-0005", "/srv/app"}},
+		}, []string{"FAKE-KEY-0005", "/srv/app", "base_price", "~~~"}},
 		{"connection string and signed url", []string{
 			"ERROR sync failed",
 			"example.db.ConnectException: cannot open amqp://svcuser:FAKE-PASS-0004@broker.example.test:5672/vh and https://files.example.test/o?X-Signature=FAKESIG0003&name=report.csv",
@@ -51,6 +49,11 @@ func TestFailureContextKeepsTheFailureAndRedactsCredentials(t *testing.T) {
 			"RuntimeError: queue is closed",
 			"[ERROR] Worker (pid:23) exited with code 3",
 		}, []string{"RuntimeError: queue is closed", "Worker (pid:23) exited with code 3"}, nil},
+		{"dumped argument list", []string{
+			"Traceback (most recent call last):",
+			`  File "/srv/app/worker.py", line 9, in run`,
+			"RuntimeError: command failed args: ['orders', 'FAKE-PASS-0006']",
+		}, []string{"RuntimeError: command failed args: [arguments omitted]"}, []string{"FAKE-PASS-0006"}},
 		{"private key beside the failing sentence", []string{
 			"ERROR Failed to load signing key -----BEGIN PRIVATE KEY-----",
 			"MIIFAKEKEYMATERIAL",
@@ -112,7 +115,7 @@ func TestFailureContextTruncationIsExplicit(t *testing.T) {
 
 func TestFailureContextKeepsStructuredRequestFailures(t *testing.T) {
 	got := failureContextExcerpt([]byte(stamped("ERROR operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired")))
-	if want := "operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: client secret expired"; got.Text != want {
+	if want := "operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired"; got.Text != want {
 		t.Errorf("excerpt = %q, want %q", got.Text, want)
 	}
 	if got := failureContextExcerpt([]byte(stamped("ERROR operation=acquire_token dependency=mock-identity status=401 token=FAKE-TOKEN-1"))); strings.Contains(got.Text, "FAKE-TOKEN-1") {

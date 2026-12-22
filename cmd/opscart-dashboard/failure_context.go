@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
 // The excerpt sent to the provider is built from the selected failure blocks: each
@@ -12,13 +13,13 @@ import (
 // request failures keep the sanitizer's fixed fields. Repeated frames, duplicate
 // causes and unrelated chatter are dropped first; if more must go, whatever was
 // cut is marked, and a block's innermost cause is the last thing to be dropped.
+// Source code a trace prints is never part of it: a frame is reduced to its call,
+// file name and line.
 
 const (
 	maxFailureContextBytes = 1536
 	maxContextLineBytes    = 320
 )
-
-var pythonFileLine = regexp.MustCompile(`^File "([^"]*)", line (\d+)(?:, in (.+))?$`)
 
 type failureContext struct {
 	Text      string
@@ -39,6 +40,7 @@ func failureContextExcerpt(data []byte) failureContext {
 	}
 	selection := selectFailureBlocks(data)
 	source := strings.Split(string(data), "\n")
+	identifiers := logsignal.NewSanitizer() // consistent within this one excerpt
 	var out failureContext
 	reasons := map[string]bool{}
 	note := func(found []string) {
@@ -55,6 +57,9 @@ func failureContextExcerpt(data []byte) failureContext {
 	var lines []contextLine
 	for _, block := range selection.Blocks {
 		lines = append(lines, blockContext(block, source, note)...)
+	}
+	for i := range lines {
+		lines[i].text = identifiers.Identifiers(lines[i].text)
 	}
 	lines = fitContext(lines, &out)
 	for _, line := range lines {
@@ -82,8 +87,8 @@ func blockContext(block failureBlock, source []string, note func([]string)) []co
 		essential := i == 0 || i == last || terminationEnd.MatchString(raw)
 		lines = append(lines, contextLine{text, essential})
 		if frame := block.After[i]; frame != "" {
-			for _, frameLine := range strings.Split(frame, "\n") {
-				lines = append(lines, contextLine{"  " + contextFrame(frameLine, note), i == 0 || i == last})
+			if at := logsignal.ExcerptFrame(frame); at != "" {
+				lines = append(lines, contextLine{"  " + at, i == 0 || i == last})
 			}
 		}
 	}
@@ -97,13 +102,26 @@ func blockContext(block failureBlock, source []string, note func([]string)) []co
 // sanitizer's fixed fields; any other line keeps its words with credentials removed.
 func contextText(raw string, block failureBlock, index int, source []string, note func([]string)) string {
 	if _, _, _, isCause := parseJavaCause(raw); !isCause {
-		if entry := sanitizedLogEntry(raw).String(); entry != "" {
+		entry := sanitizedLogEntry(raw).String()
+		if trace := strings.HasPrefix(raw, "{") && !strings.Contains(entry, "status="); entry != "" && !trace {
 			return entry
 		}
 	}
-	text, withheld := redactDiagnosticText(raw)
+	if block.Truncated {
+		// The selection is cut for length, perhaps inside a credential. The
+		// whole line is sanitized before it is bounded.
+		raw, _ = recordText(source[block.Positions[index]])
+	}
+	text, withheld := logsignal.ExcerptLine(raw)
 	note(withheld)
-	if _, _, diag, isCause := parseJavaCause(raw); isCause && !diag.known() {
+	if text, _ = boundLine(text); text == "" {
+		return ""
+	}
+	_, _, diag, isCause := parseJavaCause(raw)
+	if isCause && diag.known() && !strings.Contains(text, diag.symbol) {
+		text += " [" + diag.fields() + "]" // stated after a value that withheld the rest of the line
+	}
+	if isCause && !diag.known() {
 		// A native status after this exception's native block is part of its
 		// diagnostic even though the message does not repeat it.
 		segment := strings.Split(sanitizedLogExcerpt([]byte(strings.Join(exceptionSegment(source, block.Positions[index], block.End), "\n"))), "\n")
@@ -136,20 +154,6 @@ func exceptionSegment(source []string, from, end int) []string {
 		}
 	}
 	return source[from:to]
-}
-
-// contextFrame keeps a Python frame's file name but not its directories.
-func contextFrame(frame string, note func([]string)) string {
-	if m := pythonFileLine.FindStringSubmatch(frame); m != nil {
-		file := m[1][strings.LastIndex(m[1], "/")+1:]
-		frame = fmt.Sprintf("File %q, line %s", file, m[2])
-		if m[3] != "" {
-			frame += ", in " + m[3]
-		}
-	}
-	text, withheld := redactDiagnosticText(frame)
-	note(withheld)
-	return text
 }
 
 // fitContext applies the byte budget: long lines are cut with an explicit marker,

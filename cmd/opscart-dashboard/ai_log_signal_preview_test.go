@@ -368,7 +368,7 @@ func TestHandleAILogSignalsPreviewCooldownRejectsRapidRepeat(t *testing.T) {
 }
 
 func TestCurrentContainerTokenFailure(t *testing.T) {
-	for _, detail := range []string{"invalid_client: simulated client secret expired", "invalid_client", "invalid_client: client secret expired yesterday? no"} {
+	for _, detail := range []string{"invalid_client: client secret expired", "invalid_client: simulated client secret expired", "invalid_client", "invalid_client: client secret expired yesterday? no"} {
 		t.Run(detail, func(t *testing.T) {
 			scan, db, pod := aiLogSignalsCrashFixture("prod", 0, false, false, 0)
 			pod.Status.ContainerStatuses[0].Ready = false
@@ -406,7 +406,7 @@ func TestCurrentContainerTokenFailure(t *testing.T) {
 			if !containsAll(item.Details, "source=current_container", "token_acquisition_http_401=1", "raw_lines_included=0") || strings.Contains(item.Details, "private-sentinel") || !strings.Contains(item.Summary, "current container") {
 				t.Fatal(item)
 			}
-			if got := strings.Contains(item.Details, "credential_expired_reported=1"); got != (detail == "invalid_client: simulated client secret expired") {
+			if got := strings.Contains(item.Details, "credential_expired_reported=1"); got != (detail == "invalid_client: client secret expired") {
 				t.Fatal(item)
 			}
 		})

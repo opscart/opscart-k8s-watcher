@@ -145,7 +145,7 @@ func TestFirstInvestigationJavaDiagnosticSecondSDKWithSensitiveText(t *testing.T
 		item := firstInvestigationExcerpt(t, previous, stamped(lines...))
 		_, body, _ := strings.Cut(item.Details, "\n")
 		assertDiagnosticOnce(t, body, "1042", "PAY_ERR_TOKEN_REJECTED")
-		for _, want := range []string{"Unable to create SessionFactory", "tenant=acme", "token=[REDACTED]", "Bearer [REDACTED]", "Boot failed password=[REDACTED]", "UncheckedIOException: disk unavailable"} {
+		for _, want := range []string{"Unable to create SessionFactory", "tenant=acme", "token=[WITHHELD]", "Boot failed password=[REDACTED]", "UncheckedIOException: disk unavailable"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("previous=%v excerpt lacks %q: %q", previous, want, body)
 			}

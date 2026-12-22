@@ -200,10 +200,15 @@ type intelServer struct {
 
 func newIntelServer(t *testing.T, name string, logs bool, provider string, transmission aianalysis.LogTransmission) *intelServer {
 	t.Helper()
+	return newIntelServerFor(t, name, intelPods(), logs, provider, transmission)
+}
+
+func newIntelServerFor(t *testing.T, name string, pods []intelPod, logs bool, provider string, transmission aianalysis.LogTransmission) *intelServer {
+	t.Helper()
 	t.Setenv("OPSCART_AUTH_USER", "review")
 	t.Setenv("OPSCART_AUTH_PASS", "synthetic")
 	srv, fx := newIncidentFixture(t, "opscart", "minikube")
-	s := &intelServer{Name: name, srv: srv, pods: intelPods()}
+	s := &intelServer{Name: name, srv: srv, pods: pods}
 	// Incidents are keyed as a scan keys them: standalone pods by pod.
 	for _, p := range s.pods {
 		inc := podIncident(p.pod.Namespace, p.pod.Name, p.issue, "high")

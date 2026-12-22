@@ -57,6 +57,7 @@ var conditionWords = map[investigation.Condition][2]string{
 	investigation.ConditionUnauthenticated: {"rejected authentication", "authentication failed"},
 	investigation.ConditionInvalid:         {"is invalid", "a value or setting is invalid"},
 	investigation.ConditionExists:          {"already exists", "something it creates already exists"},
+	investigation.ConditionExpired:         {"has expired", "something it uses has expired"},
 	investigation.ConditionExhausted:       {"is exhausted", "a resource or limit is exhausted"},
 }
 
@@ -77,6 +78,8 @@ func failureBrief(d investigation.Detail) string {
 			none = "None"
 		}
 		s = "The application used a " + none + " value where a value was required" + during + "."
+	case f.Condition == investigation.ConditionExpired && subject != "" && d.Host != "":
+		s = "The application reported that the " + subject + " it uses for " + d.Host + " " + words[0] + during + "."
 	case ok && named != "":
 		s = "The application reported that the " + orText(subject, "resource") + " " + named + " " + words[0] + during + "."
 	case ok && subject != "":

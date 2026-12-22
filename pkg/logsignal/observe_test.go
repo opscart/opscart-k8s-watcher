@@ -273,7 +273,8 @@ func TestObserveRedaction(t *testing.T) {
 // The package interprets bytes it is given and reaches nothing else: no
 // network, provider, Kubernetes client, file system or settings.
 func TestPackageImports(t *testing.T) {
-	allowed := []string{"bufio", "bytes", "encoding/json", "errors", "io", "regexp", "strconv", "strings", "time",
+	allowed := []string{"bufio", "bytes", "encoding/json", "errors", "io", "maps", "regexp", "slices", "strconv", "strings", "time",
+		"unicode", "unicode/utf8",
 		"github.com/opscart/opscart-k8s-watcher/pkg/investigation"}
 	entries, err := os.ReadDir(".")
 	if err != nil {

@@ -31,11 +31,12 @@ type traceback struct {
 func parsePython(lines []string) ([]traceback, bool) {
 	var out []traceback
 	var cur *traceback
+	open := false // cur's message may continue
 	for _, raw := range lines {
 		t := strings.TrimSpace(raw)
 		switch {
 		case strings.HasPrefix(t, "Traceback (most recent call last):"):
-			out = append(out, traceback{})
+			out, open = append(out, traceback{}), false
 			cur = &out[len(out)-1]
 		case cur == nil:
 		case pythonFrame.MatchString(t):
@@ -43,7 +44,9 @@ func parsePython(lines []string) ([]traceback, bool) {
 			cur.file, cur.line = sourceFile(m[1], m[2])
 		case cur.typ == "" && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t):
 			typ, msg, _ := strings.Cut(t, ":")
-			cur.typ, cur.msg = safeType(typ), bound(msg)
+			cur.typ, cur.msg, open = safeType(typ), bound(msg), true
+		case open && t != "" && !pythonMarker.MatchString(t):
+			cur.msg = bound(cur.msg + " " + t) // a message of several lines
 		}
 	}
 	var done []traceback
@@ -65,6 +68,11 @@ func pythonFailure(lines []string) (failure, bool) {
 		exception: first.typ, file: first.file, line: first.line, chain: len(tbs), selected: first.msg}
 	if len(tbs) > 1 && last.typ != first.typ {
 		f.outer = last.typ
+	}
+	if len(tbs) > 1 {
+		f.wrapper = last.msg
+	} else if header := strings.TrimSpace(lines[0]); appPrefix.MatchString(header) {
+		f.wrapper = recordBody(header)
 	}
 	for _, tb := range tbs {
 		f.context = append(f.context, tb.msg)
@@ -97,7 +105,7 @@ func goFailure(lines []string) (failure, bool) {
 		f.exception = "runtime.Error"
 	}
 	parts := strings.Split(msg, ": ")
-	f.selected, f.context = parts[len(parts)-1], []string{msg}
+	f.selected, f.stated, f.context = parts[len(parts)-1], msg, []string{msg}
 	f.operation = operation(msg)
 	if f.operation == "" {
 		if words := strings.Fields(parts[0]); len(parts) > 1 && len(words) <= 2 && verbForm(words[0]) == words[0] {
@@ -120,3 +128,47 @@ func goFailure(lines []string) (failure, bool) {
 	}
 	return f, true
 }
+
+// rustPanic is the header of a Rust panic; newer runtimes print the message
+// on the next line, older ones inside the header.
+var rustPanic = regexp.MustCompile(`^thread '[^']*'(?: \(\d+\))? panicked at (?:'(.*)', )?(\S+?):(\d+):\d+:?$`)
+
+func rustFailure(lines []string) (failure, bool) {
+	m := rustPanic.FindStringSubmatch(strings.TrimSpace(lines[0]))
+	if m == nil {
+		return failure{}, false
+	}
+	msg := m[1]
+	if msg == "" && len(lines) > 1 {
+		msg = strings.TrimSpace(lines[1])
+	}
+	f := failure{kind: investigation.KindPanic, uncaught: true, selected: bound(msg), operation: operation(msg), context: []string{msg}}
+	f.file, f.line = sourceFile(m[2], m[3])
+	return f, true
+}
+
+// bannerText is the message of a record that prints it below its header: the
+// paragraph a "Description:" or "Reason:" line introduces, else the first
+// lines that are not decoration.
+func bannerText(lines []string) string {
+	var plain []string
+	labelled := false
+	for _, raw := range lines {
+		t := strings.TrimSpace(raw)
+		switch {
+		case strings.Trim(t, "*=-#+ ") == "":
+			continue
+		case bannerLabel.MatchString(t):
+			labelled, plain = true, nil
+			continue
+		case labelled && strings.HasSuffix(t, ":"), frameStart.MatchString(t):
+			return bound(strings.Join(plain, " "))
+		}
+		if plain = append(plain, t); len(plain) == 6 {
+			break
+		}
+	}
+	return bound(strings.Join(plain, " "))
+}
+
+var bannerLabel = regexp.MustCompile(`(?i)^(?:description|reason|cause|details?|problem):$`)

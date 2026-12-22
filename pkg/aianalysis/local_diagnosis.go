@@ -122,8 +122,11 @@ func (lc *localCase) addRequests(n int, details string) {
 		if strings.HasPrefix(fields["route"], "/") {
 			d.Path = fields["route"]
 		}
-		if strings.Contains(line, logsignal.SecretExpiredDetail) {
+		switch {
+		case strings.Contains(line, logsignal.SecretExpiredDetail):
 			d.Expiry = investigation.ExpiryReported
+		case strings.Contains(line, logsignal.SimulatedExpiryDetail):
+			d.Expiry = investigation.ExpirySimulated
 		}
 		lc.add(n, investigation.Observation{Code: investigation.CodeRequestFailed,
 			Source: investigation.SourceContainerLog, Strength: investigation.StrengthReported,
