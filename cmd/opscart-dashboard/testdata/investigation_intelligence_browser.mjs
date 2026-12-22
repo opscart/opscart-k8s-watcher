@@ -602,6 +602,71 @@ try {
       String((await providerCalls()) - calls0));
   }
 
+  // ── Multi-container pods: the incident container, wherever it sits ──
+  // A healthy service-mesh proxy first in the specification and an OOMKilled
+  // application, then the inverse. Every section describes the container
+  // the OOM kill happened in; the other stays one choice away.
+  for (const [name, pod, failing, well] of [['application', 'order-engine-v2-59df9bdc78-abcde', 'order-engine-v2', 'istio-proxy'],
+    ['proxy', 'order-gateway-7c4d9f8b6-fghij', 'istio-proxy', 'order-engine-v2']]) {
+    await control('reset', 'local');
+    await open(page('opscart', 'orders', pod, 'oomkilled'), 'local');
+    const mesh = () => js(`const t = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';
+      const rows = Object.fromEntries([...document.querySelectorAll('.inv-observe > .inv-rows > .inv-row, section[aria-labelledby=inv-spec-title] .inv-row')]
+        .map(r => [t(r.children[0]), t(r.children[1])]));
+      return { focus: t(document.querySelector('[title="Focus container"]')), rows, configured: t(document.querySelector('#inv-spec-title + .inv-muted')),
+        container: document.getElementById('inv-log-container').value, source: document.getElementById('inv-log-source').value,
+        target: document.getElementById('inv-intel-target')?.selectedOptions[0]?.dataset.container || '',
+        targetRun: document.getElementById('inv-intel-target')?.selectedOptions[0]?.dataset.run || '',
+        headline: t(document.getElementById('inv-intel-headline')), main: t(document.querySelector('main')),
+        commands: [...document.querySelectorAll('[data-copy]')].map(b => b.dataset.copy),
+        note: t(document.querySelector('[data-focus-note]')), output: t(document.getElementById('inv-log-output')) };`);
+    let m = await mesh();
+    check(`mesh ${name}: header, observation and resources describe ${failing}`, m.focus === failing && m.rows['Container'] === failing &&
+      m.rows['Restarts'] === '3' && m.rows['Last termination'] === 'OOMKilled · exit code 137' && m.rows['Container state'] === 'Running' &&
+      (failing !== 'order-engine-v2' || (m.configured === 'Configured on order-engine-v2' && m.rows['Memory request / limit'] === '4Gi / 4Gi')) && !m.note,
+      JSON.stringify([m.focus, m.rows, m.configured, m.note]));
+    check(`mesh ${name}: raw logs and local analysis default to ${failing}'s previous run`, m.container === failing && m.source === 'previous' &&
+      m.target === failing && m.targetRun === 'previous', JSON.stringify([m.container, m.source, m.target, m.targetRun]));
+    check(`mesh ${name}: no OOMKilled statement about the healthy ${well}`, !new RegExp('OOMKilled termination for ' + well).test(m.main) &&
+      !new RegExp(well + ' (was|is) OOMKilled').test(m.main), m.main.slice(0, 400));
+    check(`mesh ${name}: commands name the cluster context and never the healthy container`, m.commands.length > 0 &&
+      m.commands.every(c => /--context 'opscart'$/.test(c) && !c.includes(`-c '${well}'`)), JSON.stringify(m.commands));
+    check(`mesh ${name}: opening the page read no log`, (await reads('opscart', 'local')) === 0);
+    await shot(name === 'application' ? '20-mesh-application-oom' : '21-mesh-proxy-oom');
+    // The operator reads the healthy container; nothing else changes.
+    await js(`const c = document.getElementById('inv-log-container'); c.value = ${JSON.stringify(well)}; c.dispatchEvent(new Event('change', { bubbles: true }));
+      const s = document.getElementById('inv-log-source'); s.value = 'current'; s.dispatchEvent(new Event('change', { bubbles: true }));
+      document.getElementById('inv-log-load').click();`);
+    await until(`document.getElementById('inv-log-status').dataset.state === 'loaded'`);
+    m = await mesh();
+    check(`mesh ${name}: the healthy ${well} logs load on request and nothing is reattributed`, m.output.includes(`${well} ready`) &&
+      !m.output.includes('warming order cache') && m.focus === failing && m.rows['Container'] === failing && m.target === failing &&
+      (await reads('opscart', 'local')) === 1, JSON.stringify([m.output.slice(0, 200), m.focus, m.target]));
+    if (name === 'application') {
+      await js(`document.getElementById('inv-log-container').scrollIntoView({ block: 'center' });`);
+      await shot('22-mesh-sidecar-logs-selected', false);
+    }
+    await js(`const c = document.getElementById('inv-log-container'); c.value = ${JSON.stringify(failing)}; c.dispatchEvent(new Event('change', { bubbles: true }));
+      const s = document.getElementById('inv-log-source'); s.value = 'previous'; s.dispatchEvent(new Event('change', { bubbles: true }));`);
+    m = await mesh();
+    check(`mesh ${name}: switching back clears the other container's lines`, !m.output.includes(`${well} ready`), m.output.slice(0, 200));
+    await js(`document.getElementById('inv-log-load').click();`);
+    await until(`document.getElementById('inv-log-status').dataset.state === 'loaded'`);
+    m = await mesh();
+    check(`mesh ${name}: the previous run of ${failing} loads its own lines`, m.output.includes('warming order cache') && !m.output.includes(`${well} ready`),
+      m.output.slice(0, 200));
+    const after = await analyze();
+    check(`mesh ${name}: local analysis reads ${failing}'s previous run`, /^Previous run of container /.test(after.note) && after.note.includes(failing) &&
+      (await reads('opscart', 'local')) === 3, JSON.stringify([after.note, after.headline]));
+  }
+  for (const server of ['ai-signals', 'nologs']) {
+    await open(page('opscart', 'orders', 'order-engine-v2-59df9bdc78-abcde', 'oomkilled'), server);
+    const f = await js(`return document.querySelector('[title="Focus container"]')?.textContent.trim();`);
+    const p = await panel();
+    check(`mesh application on ${server}: same focus, AI link ${server === 'ai-signals' ? 'offered' : 'absent'}`, f === 'order-engine-v2' &&
+      (server === 'ai-signals' ? p.ai !== '' : p.ai === ''), JSON.stringify([f, p.ai]));
+  }
+
   // ── Without JavaScript the Kubernetes diagnosis is complete ──
   await send('Emulation.setScriptExecutionDisabled', { value: true });
   await open(work.javaIdentity, 'local');

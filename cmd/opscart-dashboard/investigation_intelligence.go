@@ -110,7 +110,7 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 		p.Headline = "Local analysis is not available for this pod"
 		return p
 	}
-	p.Analysis = newIntelAnalysis(v, issueType, active)
+	p.Analysis = newIntelAnalysis(v, issueType, focus.ContainerName, active)
 	p.Coverage, p.Analyzed, p.LogStats = coverageOf(v)
 	p.LogNotice, p.LogNoticeBad = logNotice(v.Logs, logFindings(v))
 	switch {
@@ -292,8 +292,9 @@ func logNotice(l diagLogStatus, findings int) (string, bool) {
 // finding. The default selection is the analyzed run, else the primary
 // finding's own run, else the run that best investigates the latest failure
 // of the primary finding's container, else any run of that container, else
+// the best run of the page's focus container (investigation_focus.go), else
 // the best run of any container; the operator can choose any listed run.
-func newIntelAnalysis(v *localDiagnosisView, issueType string, active bool) intelAnalysis {
+func newIntelAnalysis(v *localDiagnosisView, issueType, focus string, active bool) intelAnalysis {
 	a := intelAnalysis{Permitted: v.Logs.Permitted, Again: v.Logs.Analyzed, Type: issueType, Namespace: v.Namespace,
 		Pod: v.Pod.Name, PodUID: v.Pod.UID, Work: v.Workload.Label}
 	switch {
@@ -320,6 +321,9 @@ func newIntelAnalysis(v *localDiagnosisView, issueType string, active bool) inte
 		find(func(t diagLogTarget) bool { return t.Container == p.Container && t.Run == p.Run })
 		find(func(t diagLogTarget) bool { return t.Container == p.Container && t.preferred })
 		find(func(t diagLogTarget) bool { return t.Container == p.Container })
+	}
+	if focus != "" {
+		find(func(t diagLogTarget) bool { return t.Container == focus && t.preferred })
 	}
 	find(func(t diagLogTarget) bool { return t.preferred })
 	selected = max(selected, 0)

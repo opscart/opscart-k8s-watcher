@@ -32,6 +32,7 @@
       {{if .FirstDetected}}{{template "inv-row" (rowOf "First detected" .FirstDetected)}}{{end}}
       {{with .LegacyIdentity}}{{template "inv-legacy-row" .}}{{end}}
     </div>
+    {{with .FocusNote}}<p class="inv-note" data-focus-note>{{.}}</p>{{end}}
     {{with .FailureEvidence}}
     <div class="inv-evidence" role="group" aria-labelledby="inv-evidence-title">
       <h3 id="inv-evidence-title">{{.Title}}</h3>

@@ -18,6 +18,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -95,7 +96,8 @@ func intelPods() []intelPod {
 	running := kubeRunningStatus("app", false, 5*time.Minute, 2)
 	running.LastTerminationState.Terminated = endedRun("Error", 1, 7*time.Minute, 6*time.Minute, "multi-1")
 	multi.Status.ContainerStatuses = []corev1.ContainerStatus{running}
-	out = append(out, twin,
+	out = append(out, twin, intelMeshPod("order-engine-v2-59df9bdc78-abcde", "order-engine-v2", "istio-proxy"),
+		intelMeshPod("order-gateway-7c4d9f8b6-fghij", "istio-proxy", "order-engine-v2"),
 		intelPod{cluster: "opscart", issue: "crash_loop", pod: hostile, logs: map[string][]byte{"app/previous": localLog("starting", intelHostileLog)}},
 		intelPod{cluster: "opscart", issue: "crash_loop", pod: multi, logs: map[string][]byte{
 			"app/previous": localLog("starting", routeRejected), "app/current": localLog("INFO serving")}})
@@ -117,6 +119,24 @@ func intelPods() []intelPod {
 		}
 	}
 	return out
+}
+
+// intelMeshPod is the production-shaped multi-container OOM incident: a
+// service-mesh proxy first in the specification, the application with a 4Gi
+// memory limit, both running, and failing's previous run OOMKilled after
+// three restarts; well stays healthy. Each container has its own readable logs.
+func intelMeshPod(name, failing, well string) intelPod {
+	memory := resource.MustParse("4Gi")
+	app := corev1.Container{Name: "order-engine-v2", Image: "registry.example/order-engine:2", Resources: corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceMemory: memory}, Limits: corev1.ResourceList{corev1.ResourceMemory: memory}}}
+	pod := fixturePod("orders", name, "uid-"+name, nil, corev1.Container{Name: "istio-proxy", Image: "registry.example/proxyv2:1"}, app)
+	pod.Status.Phase = corev1.PodRunning
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{healthy(well), recovered(failing, 3, "OOMKilled", 137)}
+	return intelPod{cluster: "opscart", issue: "oomkilled", pod: pod, logs: map[string][]byte{
+		failing + "/previous": localLog("INFO "+failing+" warming order cache", "INFO "+failing+" cache entries 1840000"),
+		failing + "/current":  localLog("INFO " + failing + " started after restart"),
+		well + "/current":     localLog("INFO " + well + " ready"),
+	}}
 }
 
 // classifiedIssue is the War Room issue type the dashboard's classifier
@@ -260,7 +280,7 @@ func (s *intelServer) reset() {
 				continue
 			}
 			status := map[string]string{"crash_loop": "CrashLoopBackOff", "probe_failure": "ProbeFailure",
-				"pod_startup_blocked": "PodStartupBlocked"}[p.issue]
+				"pod_startup_blocked": "PodStartupBlocked", "oomkilled": "OOMKilled"}[p.issue]
 			stale = append(stale, analyzer.StalePod{Name: pod.Name, Namespace: pod.Namespace, Kind: analyzer.StalePodZombie,
 				Status: status, Severity: "high", RestartCount: 3})
 		}

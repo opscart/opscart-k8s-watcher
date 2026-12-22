@@ -109,7 +109,10 @@ type investigationPageData struct {
 	Severity      string
 	OwnerKind     string // Deployment / StatefulSet / Job / (none)
 	OwnerName     string
-	ContainerName string // set when the finding is container-scoped (e.g. privileged_container); empty otherwis
+	ContainerName string // the focus container (investigation_focus.go)
+	// FocusNote says when the focus container is not established by the
+	// evidence alone (investigation_focus.go).
+	FocusNote     string
 	LogContainers []investigationLogContainer
 	LogsAvailable bool
 	// EvidencePreviewAvailable shows "Evidence to send" in Container Logs: logs and AI
@@ -1142,22 +1145,12 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// For a probe finding prefer an unambiguous target from the live status over the
-	// log viewer's default (the first container in the pod spec).
-	probeTarget := ""
-	if issueType == store.IssueProbeFailure {
-		probeTarget = probeInvestigationContainer(pod, data.ContainerName)
-		if probeTarget != "" {
-			data.ContainerName = probeTarget
-		}
-	}
-	// An init container that has not completed is why the app cannot start; its
-	// status outranks the app's PodInitializing placeholder as the default focus.
-	if data.ContainerName == "" {
-		if blocking, _ := blockingInitContainer(pod); blocking != nil {
-			data.ContainerName = blocking.Name
-		}
-	}
+	// The page's evidence describes one focus container, chosen from this pod
+	// and its events (investigation_focus.go). The events are the page's one
+	// events read, used again below.
+	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName, string(pod.UID))
+	focus := selectInvestigationFocus(pod, issueType, data.ContainerName, rawEvents)
+	data.ContainerName, data.FocusNote = focus.Container, focusNote(pod, focus)
 	// Status
 	data.Phase = string(pod.Status.Phase)
 	data.AgeDays = int(time.Since(pod.CreationTimestamp.Time).Hours() / 24)
@@ -1168,13 +1161,12 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	if issue, ok := activeInvestigationIssue(scan, namespace, podName, issueType); ok {
 		data.Severity = issue.Severity
 	}
+	// Restarts counts every application container, the pod-wide figure;
+	// StateReason is the focus container's own state.
 	for _, cs := range pod.Status.ContainerStatuses {
 		data.Restarts += cs.RestartCount
-		if state := effectiveContainerState(cs); state != "" && data.StateReason == "" && (issueType != store.IssueProbeFailure || cs.Name == probeTarget) {
-			data.StateReason = state
-			if data.ContainerName == "" {
-				data.ContainerName = cs.Name
-			}
+		if cs.Name == data.ContainerName {
+			data.StateReason = effectiveContainerState(cs)
 		}
 	}
 	// Current Observation describes one container. When that container is an init
@@ -1214,7 +1206,6 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.OwnerKind, data.OwnerName = ownerResolver.resolve(pod)
 	data.WorkloadLabel, data.TrackingLabel = investigationIdentityLabels(podOwnership, podName)
 	data.DescribeCommand = "kubectl describe pod " + shellQuote(podName) + " -n " + shellQuote(namespace)
-	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName, string(pod.UID))
 	data.Events = recentPodEvents(rawEvents, 10, time.Now())
 	if eventsErr != nil {
 		data.EventsUnavailable = true
