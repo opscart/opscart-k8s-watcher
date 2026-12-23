@@ -77,7 +77,7 @@ func (srv *server) isFleetRequest(r *http.Request) bool {
 // through untouched, without buffering.
 func (srv *server) withStaleNotice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || srv.isFleetRequest(r) || srv.isAggregatedNodesRequest(r) ||
+		if r.Method != http.MethodGet || srv.isFleetRequest(r) || (r.URL.Path == "/warroom" && r.URL.Query().Get("scope") == "all") || srv.isAggregatedNodesRequest(r) ||
 			srv.isAggregatedIncidentsRequest(r) || strings.HasPrefix(r.URL.Path, "/static/") {
 			next.ServeHTTP(w, r)
 			return

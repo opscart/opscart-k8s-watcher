@@ -1,6 +1,14 @@
 # Multi-cluster setup
 
-One dashboard watches the contexts selected at startup. Use **Current Cluster** in the sidebar to switch the Overview and War Room. AI is optional and configured once per dashboard. See [AI investigation](AI-Investigation.md).
+One dashboard watches the contexts selected at startup. Use **Current Cluster** in the sidebar to switch the Overview and War Room. On War Room, selecting **All clusters** opens `/warroom?scope=all`; on Fleet Overview it continues to open Fleet Overview. The scope parameter is explicit, so a real context named `all` remains available at `/warroom?cluster=all`. A missing cluster parameter keeps the existing single-cluster default. AI is optional and configured once per dashboard. See [AI investigation](AI-Investigation.md).
+
+## All Clusters War Room
+
+The consolidated War Room reads each configured cluster's published scan. It does not start a scan or make Kubernetes requests. Rows retain their originating cluster for investigation, AI selection, incident history and kubectl commands. Only commands with a known cluster-to-context mapping are shown. Filters include cluster, namespace, severity, classification and text search; search also matches cluster names. The selected filters, tab and page remain in the URL, so reload and browser Back/Forward restore the view. Investigation links carry a validated internal return route.
+
+Only **Reporting** clusters contribute current findings and severity counters. Stale last-known findings are excluded, while the coverage disclosure identifies stale clusters and their last successful scan time. Connecting and Unavailable clusters likewise contribute no finding count; this means “unknown,” not “healthy.” Counts describe the complete current scope, before search, severity and classification filters or pagination. A cluster or namespace filter narrows that scope and its counters. The page preserves the existing live-finding definitions: pod and namespace findings plus observed node conditions. Open node incidents can remain in the priority queue while pending resolution, without increasing live counters.
+
+The dashboard currently uses one Basic Auth gate for all configured clusters; it has no per-operator cluster authorization list. The aggregate view therefore covers every configured cluster visible to that authenticated dashboard user.
 
 ## Workstation
 

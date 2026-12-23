@@ -228,6 +228,10 @@ func (srv *server) handleInvestigationAIPage(w http.ResponseWriter, r *http.Requ
 	state.mu.RUnlock()
 
 	data := srv.buildInvestigationAIPageData(scan, cluster, selector, from)
+	if returned := srv.warRoomReturn(r.URL.Query().Get("return")); returned != "" && from != "incidents" {
+		data.BackURL = returned
+		data.investigationTabs = withInvestigationReturn(data.investigationTabs, returned)
+	}
 	if id := r.URL.Query().Get("snapshot"); id != "" && data.CanGenerate {
 		// A snapshot the shown result was generated from is listed with that result,
 		// not offered again as a preview; nor is one captured before that result

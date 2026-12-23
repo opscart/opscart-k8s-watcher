@@ -41,6 +41,7 @@
     });
   });
   const clock = document.getElementById('room-clock');
+  if (!clock) return;
   const bar = document.querySelector('.fleetbar');
   if (bar && matchMedia('(min-width:1100px)').matches) bar.append(clock);
   const stamp = Number(clock.dataset.time);
