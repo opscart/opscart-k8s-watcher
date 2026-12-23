@@ -105,10 +105,14 @@ func evalPod(profile string, now time.Time) (*corev1.Pod, []corev1.Event, bool) 
 		pod.Spec.Containers = []corev1.Container{{Name: healthy, Image: "registry.example.test/a:1"}, {Name: failing, Image: "registry.example.test/b:1"}}
 		pod.Status.ContainerStatuses = []corev1.ContainerStatus{running(healthy, true), crashed(failing, "Error", 1)}
 		return pod, nil, true
-	case "crash":
+	case "crash", "startup-kill":
 		pod.Spec.Containers[0].StartupProbe = httpProbe("/actuator/health", intstr.FromInt32(8080), 30)
 		pod.Status.ContainerStatuses = []corev1.ContainerStatus{crashed("app", "Error", 1)}
-		return pod, []corev1.Event{event("Unhealthy", "kubelet", probed, "Startup probe failed: HTTP probe failed with statuscode: 500", 60)}, true
+		events := []corev1.Event{event("Unhealthy", "kubelet", probed, "Startup probe failed: HTTP probe failed with statuscode: 500", 60)}
+		if profile == "startup-kill" {
+			events = append(events, event("Killing", "kubelet", probed, "Container app failed startup probe, will be restarted", 9))
+		}
+		return pod, events, true
 	}
 	panic("unknown Kubernetes profile " + profile)
 }

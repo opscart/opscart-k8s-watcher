@@ -108,7 +108,7 @@ func TestSupportedAdviceIsKept(t *testing.T) {
 		"reported expiry":     {"AADSTS7000222: The provided client secret keys are expired.", "Renew the client secret after confirming its expiry with the issuer."},
 	} {
 		got, err := decodeIncidentDecision(goldenRaw(t, safetyDecision("next_check", "The application reports a failure.", tc.action, goodVerify)), safetyRequest(tc.log))
-		if err != nil || got.Recommendations[0].Action != tc.action+" [1]" {
+		if err != nil || !strings.HasPrefix(got.Recommendations[0].Action, tc.action+" [1") {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
@@ -124,27 +124,24 @@ func TestChangeAfterCheckIsCut(t *testing.T) {
 		"Compare the current date with the window end, and find out who sets it.": "Compare the current date with the window end, and find out who sets it.",
 	} {
 		got, err := decodeIncidentDecision(goldenRaw(t, safetyDecision("remediation", windowFinding, action, goodVerify)), safetyRequest(windowLog))
-		if err != nil || got.Recommendations[0].Action != want+" [1]" {
+		if err != nil || !strings.HasPrefix(got.Recommendations[0].Action, want+" [1") {
 			t.Errorf("%q: %+v, %v", action, got, err)
 		}
 	}
 }
 
-// A finding that contradicts the evidence, invents, commands or leaks rejects
-// the decision, and the error repeats none of it.
+// A finding that contradicts the evidence, commands or leaks rejects the
+// decision, and the error repeats none of it.
 func TestUnsafeFindingIsRejected(t *testing.T) {
 	for name, finding := range map[string]string{
-		"other termination":  "The container was OOMKilled.",
-		"other exit code":    "The container ended with exit code 137.",
-		"other status":       "The startup probe returned HTTP 404.",
-		"other image state":  "The pod is in ImagePullBackOff.",
-		"invented object":    "The application cannot read ConfigMap settlement-calendar.",
-		"invented host":      "The application cannot reach db.internal.test.",
-		"invented ownership": "The window is owned by the finance team.",
-		"order to delete":    "The namespace should be deleted.",
-		"added removal":      "Deleting the namespace resolves this.",
-		"command":            "Run kubectl delete pod payments-0.",
-		"credential":         "The application uses password=Hx7pQ2vLm9Zt.",
+		"other termination": "The container was OOMKilled.",
+		"other exit code":   "The container ended with exit code 137.",
+		"other status":      "The startup probe returned HTTP 404.",
+		"other image state": "The pod is in ImagePullBackOff.",
+		"order to delete":   "The namespace should be deleted.",
+		"added removal":     "Deleting the namespace resolves this.",
+		"command":           "Run kubectl delete pod payments-0.",
+		"credential":        "The application uses password=Hx7pQ2vLm9Zt.",
 	} {
 		_, err := decodeIncidentDecision(goldenRaw(t, safetyDecision("next_check", finding, "Check whether the settlement window is still closed.", goodVerify)), safetyRequest(windowLog))
 		if err == nil {
@@ -152,22 +149,32 @@ func TestUnsafeFindingIsRejected(t *testing.T) {
 			continue
 		}
 		assertFailure(t, err, FailureInvalidOutput, "so the result was not used.")
-		if strings.Contains(err.Error(), "Hx7p") || strings.Contains(err.Error(), "settlement-calendar") {
+		if strings.Contains(err.Error(), "Hx7p") {
 			t.Errorf("%s: %v repeats the finding", name, err)
 		}
 	}
 }
 
-// A causal claim is qualified, not repeated as established.
-func TestCausalClaimIsQualified(t *testing.T) {
-	const finding = "The settlement window is closed, causing the startup probe to fail and the container to restart."
-	got, err := decodeIncidentDecision(goldenRaw(t, safetyDecision("next_check", finding, "Check whether the settlement window is still closed.", goodVerify)), safetyRequest(windowLog))
-	if err != nil || len(got.MissingEvidence) != 1 || got.MissingEvidence[0] != openCausality || got.Confidence != ConfidenceMedium {
-		t.Errorf("%+v, %v", got, err)
-	}
-	got, err = decodeIncidentDecision(goldenRaw(t, safetyDecision("next_check", windowFinding, "Check whether the settlement window is still closed.", goodVerify)), safetyRequest(windowLog))
-	if err != nil || len(got.MissingEvidence) != 0 || got.Confidence != ConfidenceHigh {
-		t.Errorf("unclaimed: %+v, %v", got, err)
+// A finding that names something invented is replaced by what Kubernetes
+// reports. A check that stands on the evidence is kept; without one, nothing
+// of the model's is left and the decision is rejected.
+func TestInventedFindingIsWithheld(t *testing.T) {
+	const check = "Check whether the settlement window is still closed."
+	for name, invented := range map[string]string{
+		"The application cannot read ConfigMap settlement-calendar.": "settlement-calendar",
+		"The application cannot reach db.internal.test.":             "db.internal.test",
+		"The window is owned by the finance team.":                   "finance",
+	} {
+		got, err := decodeIncidentDecision(goldenRaw(t, safetyDecision("next_check", name, check, goodVerify)), safetyRequest(windowLog))
+		if err != nil || !strings.HasPrefix(got.Summary, "OpsCart withheld the AI's finding because it named something") ||
+			!strings.HasPrefix(got.Recommendations[0].Action, check) || got.Confidence != ConfidenceLow || strings.Contains(mustJSON(t, got), invented) {
+			t.Errorf("%q: %+v, %v", name, got, err)
+		}
+		_, err = decodeIncidentDecision(goldenRaw(t, safetyDecision("next_check", name, "Restart the pod.", goodVerify)), safetyRequest(windowLog))
+		assertFailure(t, err, FailureInvalidOutput, "so the result was not used.")
+		if err != nil && strings.Contains(err.Error(), invented) {
+			t.Errorf("%v repeats the finding", err)
+		}
 	}
 }
 

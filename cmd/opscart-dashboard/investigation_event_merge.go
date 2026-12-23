@@ -15,6 +15,14 @@ func podEventKey(ev *corev1.Event, podUID string) string {
 	return podUID + "\x00" + string(ev.UID)
 }
 
+// namedContainer is the container a kubelet event refers to, or "".
+func namedContainer(ev *corev1.Event) string {
+	if name, scope := parseFieldPath(ev.InvolvedObject.FieldPath); scope == pathApplication {
+		return name
+	}
+	return ""
+}
+
 // Keep the richer live record in live order. Only suppress the corresponding
 // scan observation. Missing or capped live data leaves scan evidence intact.
 // Build a new slice so previews, citations and hashes share the same ordering

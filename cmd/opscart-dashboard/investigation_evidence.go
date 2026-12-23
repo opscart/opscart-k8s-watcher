@@ -399,7 +399,7 @@ func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, k
 		items = append(items, aianalysis.EvidenceItem{
 			Type: aianalysis.EvidenceEvent, Summary: kind + " event",
 			Details:     details + "; count=" + warRoomAIEventCount(&ev),
-			PodEventKey: podEventKey(&ev, uid),
+			PodEventKey: podEventKey(&ev, uid), EventContainer: namedContainer(&ev),
 		})
 		if len(items) == max {
 			break

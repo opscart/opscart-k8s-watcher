@@ -15,9 +15,10 @@ import (
 // what the parsed evidence means is decided in pkg/investigation. The excerpt
 // writes a recognized credential expiry as logsignal.SecretExpiredDetail.
 const (
-	targetConfigSummary = "Target container configuration"
-	pvcLookupSummary    = "Referenced persistent volume claim"
-	schedulingSummary   = "Pod scheduling"
+	targetConfigSummary  = "Target container configuration"
+	targetRuntimeSummary = "Target container runtime observation"
+	pvcLookupSummary     = "Referenced persistent volume claim"
+	schedulingSummary    = "Pod scheduling"
 )
 
 var (

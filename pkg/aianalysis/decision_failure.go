@@ -28,6 +28,7 @@ const (
 	reasonUnsafe       = "proposes a change, command or credential"
 	reasonInvented     = "names something outside the evidence"
 	reasonContradicts  = "states what the evidence does not show"
+	reasonCause        = "claims a cause the evidence does not record"
 	reasonDisplay      = "assembled result exceeds display contract"
 )
 
@@ -114,6 +115,8 @@ func (e *DecisionValidationError) OperatorMessage() string {
 		return prefix + "its " + name + " named something that is not in the evidence, so the result was not used."
 	case reasonContradicts:
 		return prefix + "its " + name + " stated a condition the evidence does not show, so the result was not used."
+	case reasonCause:
+		return prefix + "its " + name + " claimed a cause the evidence does not establish, so the result was not used."
 	case reasonTruncated:
 		return prefix + "its structured output was cut off before it was complete."
 	case reasonUnknownField:

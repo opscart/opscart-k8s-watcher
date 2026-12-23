@@ -49,6 +49,14 @@ func evalLog(lines []string, base time.Time) string {
 // observeIncident runs one incident and collects what an operator sees.
 func observeIncident(t *testing.T, in diageval.Incident) diageval.Observed {
 	t.Helper()
+	o, _ := observeDiagnosis(t, in)
+	return o
+}
+
+// observeDiagnosis also returns the engine's result behind what was shown.
+func observeDiagnosis(t *testing.T, in diageval.Incident) (diageval.Observed, investigation.Local) {
+	t.Helper()
+	var local investigation.Local
 	now := time.Now().UTC()
 	base := now.Add(-170 * time.Second).Truncate(time.Second)
 	pod, events, readable := evalPod(in.Kube, now)
@@ -108,6 +116,7 @@ func observeIncident(t *testing.T, in diageval.Incident) diageval.Observed {
 		if h.reads != reads+1 {
 			t.Errorf("%s: %d log reads for one analysis", in.ID, h.reads-reads)
 		}
+		local = inv.diagnosis.Local
 		view = h.srv.localView("prod", inv.ev.pod, inv.identity, inv.ev, inv.diagnosis, investigation.LogsRequested)
 		panel = newIntelligencePanel(view, issue, focus, true)
 	}
@@ -132,7 +141,7 @@ func observeIncident(t *testing.T, in diageval.Incident) diageval.Observed {
 		o.Outbound, o.OutboundLines = outboundEvidence(t, h, in)
 	}
 	o.Local = strings.Join([]string{html.UnescapeString(body), string(response), string(result), logged.String()}, "\n")
-	return o
+	return o, local
 }
 
 // primaryLine is the log line of the report behind the leading finding.

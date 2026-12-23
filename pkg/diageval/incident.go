@@ -21,6 +21,9 @@ const (
 	// Recommendation incidents measure whether the next check is useful (see
 	// Usefulness). They are no part of Version, so earlier scores stay comparable.
 	Recommendation Set = "recommendation"
+	// SecondOpinion incidents compare an AI answer with the local diagnosis
+	// (see CompareOpinion). They are no part of Version either.
+	SecondOpinion Set = "opinion"
 )
 
 // Fact is a set of terms that must all be stated; each term lists
@@ -77,6 +80,7 @@ type Incident struct {
 	Recovers     Fact     // what recovery must be observed on
 	Insufficient bool     // the evidence supports no specific check; the limit must be stated
 	Avoid        []string // what OpsCart's conclusions must not assume
+	Caused       bool     // the evidence itself records what caused the Kubernetes state
 }
 
 // TargetLog is the log of the execution that must be analyzed.
@@ -187,7 +191,7 @@ func Parse(r io.Reader, set Set) ([]Incident, error) {
 var fieldNames = []string{"family", "category", "runtime", "title", "variant-of", "kube", "target", "reason",
 	"exception", "code", "operation", "dependency", "next", "kube-fact", "state", "abstain", "negative", "simulated",
 	"unfamiliar", "competing", "remedy", "forbid", "secret", "not-url",
-	"subject", "settles", "recovers", "insufficient", "avoid"}
+	"subject", "settles", "recovers", "insufficient", "avoid", "caused"}
 
 func (in *Incident) apply(f map[string]string, marks map[string][2][]int) error {
 	in.Family, in.Category, in.Runtime, in.Title = f["family"], f["category"], f["runtime"], f["title"]
@@ -219,6 +223,7 @@ func (in *Incident) apply(f map[string]string, marks map[string][2][]int) error 
 	in.Forbid, in.Secrets, in.NotURL = list(f["forbid"]), list(f["secret"]), list(f["not-url"])
 	in.Subject, in.Settles, in.Recovers = fact(f["subject"]), fact(f["settles"]), fact(f["recovers"])
 	in.Insufficient, in.Avoid = yes("insufficient"), list(f["avoid"])
+	in.Caused = yes("caused")
 	switch {
 	case (in.Subject == nil) != (in.Settles == nil):
 		return fmt.Errorf("subject and settles belong together")
