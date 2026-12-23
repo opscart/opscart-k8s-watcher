@@ -24,7 +24,8 @@ var failureVerbs = []string{"initialize", "start", "load", "create", "open", "co
 	"find", "lookup", "access", "allocate", "attach", "listen", "upload", "download", "query", "migrate",
 	"resume", "call", "reach", "commit", "flush", "poll", "renew", "retrieve", "lock", "list", "schedule", "import",
 	"export", "sync", "handle", "build", "generate", "insert", "notify", "prepare", "provision", "restore", "scan",
-	"sign", "transform", "upgrade", "replicate", "join", "claim", "lease", "rotate"}
+	"sign", "transform", "upgrade", "replicate", "join", "claim", "lease", "rotate",
+	"submit", "assign", "post", "reserve", "complete", "calculate", "transfer", "establish"}
 
 var (
 	failedVerb = regexp.MustCompile(`(?i)\b(?:failed|unable|could ?not|couldn't|cannot|can't|error)\s+(?:to\s+)?([a-z]+)\b`)

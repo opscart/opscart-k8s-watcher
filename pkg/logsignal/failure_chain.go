@@ -205,6 +205,9 @@ func bareHead(text string, above bool) (link, bool) {
 		return link{typ: "error", msg: bound(msg)}, true
 	}
 	m := typeHead.FindStringSubmatchIndex(text)
+	if m == nil && above {
+		m = compoundHead.FindStringSubmatchIndex(text)
+	}
 	if m == nil {
 		return link{}, false
 	}

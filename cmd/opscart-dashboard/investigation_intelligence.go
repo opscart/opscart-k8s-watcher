@@ -172,6 +172,7 @@ func (p *intelligencePanel) present(v *localDiagnosisView) {
 		p.Caveat = ix.caveat(primary, dec.Impact, v.Relations)
 		if a := dec.Action; a != nil {
 			action := intelActionOf(*a)
+			action.Summary = withoutLocation(action.Summary, p.Headline)
 			p.Action, p.ActionLabel, chosen = &action, "Next check", a.Summary
 			if dec.ActionKind == string(investigation.ActionRemediation) {
 				p.ActionLabel = "Recommended action"

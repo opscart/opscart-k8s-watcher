@@ -110,7 +110,7 @@ func ai01Server(t *testing.T, provider *ai01Provider) (*server, string) {
 // accepted whole, each later failure is classified with the provider
 // reported as having responded, and the earlier result is kept.
 func TestTraceLabAIResponseLifecycle(t *testing.T) {
-	useful := "Read /tmp/check.py line 3 in the trace container image and find where required_value is assigned, then " +
+	useful := "Read check.py line 3 in the trace container image and find where the value joined to the string is assigned, then " +
 		"confirm whether the environment variable or configuration entry that supplies it is defined for this pod."
 	overlong := ai01Rejected + strings.Repeat(" Inspect check.py.", 24)
 	provider := &ai01Provider{script: []func([]int) (int, string){
@@ -217,6 +217,58 @@ func TestClassifyAIFailure(t *testing.T) {
 		f := classifyAIFailure(tc.err)
 		if f.status != tc.status || f.reason != tc.reason || f.delivery != tc.delivery || strings.Contains(f.message, "secret") {
 			t.Errorf("%v: %+v", tc.err, f)
+		}
+	}
+}
+
+// TestUnsafeAIAdviceIsNotShown sends a destructive answer through the real
+// adapter: neither the page nor the stored result may hold it.
+func TestUnsafeAIAdviceIsNotShown(t *testing.T) {
+	provider := &ai01Provider{script: []func([]int) (int, string){ai01Decision("Run kubectl delete namespace " + traceLabNS + " and redeploy.")}}
+	srv, selector := ai01Server(t, provider)
+	resp := warRoomAIPost(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=opscart", selector, "http://example.com", true)
+	kept, ok := srv.aiRuntime.cache.latest("opscart", selector)
+	if resp.Code != http.StatusOK || !ok {
+		t.Fatalf("%d %s", resp.Code, resp.Body.String())
+	}
+	stored, _ := json.Marshal(kept.Response)
+	page := srv.renderInvestigationAI(t, selector)
+	for name, text := range map[string]string{"answer": resp.Body.String(), "page": page, "result": string(stored)} {
+		if strings.Contains(text, "kubectl delete") || strings.Contains(text, "redeploy") {
+			t.Errorf("the %s shows the unsafe advice", name)
+		}
+	}
+	if !strings.Contains(string(stored), "OpsCart withheld the AI") {
+		t.Errorf("no reason was given: %s", stored)
+	}
+}
+
+// TestSupportedRemediationIsLabelled renews a credential the application
+// reported expired: the page calls that, and only that, a remediation.
+func TestSupportedRemediationIsLabelled(t *testing.T) {
+	const renew = "Renew the client secret after confirming its expiry with the issuer."
+	for name, tc := range map[string]struct {
+		log   []byte
+		label string
+	}{
+		"reported expiry": {[]byte("2026-12-21T10:00:00.000000000Z cloud.auth.AuthError: the provided client secret is expired\n"), "Remediation and verification"},
+		"other failure":   {traceLabTraceback(), "Next check and verification"},
+	} {
+		provider := &ai01Provider{script: []func([]int) (int, string){func(ids []int) (int, string) {
+			decision, _ := json.Marshal(map[string]any{"finding": "The application reports a failure at startup.", "finding_sources": ids[len(ids)-1:],
+				"action_kind": "remediation", "action": renew, "action_sources": ids[len(ids)-1:], "verify": "A new run starts.", "unresolved": "", "confidence": "medium"})
+			body, _ := json.Marshal(map[string]any{"status": "completed",
+				"output": []any{map[string]any{"content": []any{map[string]any{"type": "output_text", "text": string(decision)}}}}})
+			return http.StatusOK, string(body)
+		}}}
+		srv, selector := ai01Server(t, provider)
+		srv.podLogReader = kubeletLogReader(map[string][]byte{traceLatestRun: tc.log}, func(bool) {})
+		if w := warRoomAIPost(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=opscart", selector, "http://example.com", true); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+		page := srv.renderInvestigationAI(t, selector)
+		if !strings.Contains(page, `aria-label="`+tc.label+`"`) || strings.Contains(page, renew) != strings.HasPrefix(tc.label, "Remediation") {
+			t.Errorf("%s: want the label %q", name, tc.label)
 		}
 	}
 }

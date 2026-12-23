@@ -458,12 +458,16 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 	if f.outer == f.exception {
 		f.outer = ""
 	}
+	stated := statement(reason.Text)
+	if f.code != "" && (f.code == named || f.code == stated.Subject) {
+		f.code = "" // a setting's name read as an error code
+	}
 	return investigation.Detail{Exception: f.exception, File: f.file, Line: f.line, Operation: f.operation,
 		Reason: f.code, Host: host, Count: f.count,
 		Failure: investigation.FailureDetail{Format: f.format, Kind: f.kind, Outer: f.outer, Chain: f.chain,
 			Phase: f.phase, Condition: cond, Subject: subject, Entity: entity, Uncaught: f.uncaught,
 			Warning: f.warning, Partial: f.partial, Disposition: f.disposition, Vague: f.vague,
-			Reported: reason, Named: named}}
+			Reported: reason, Named: named, Statement: stated}}
 }
 
 // failureObservation is the observation of one failure of read r.

@@ -27,7 +27,7 @@ import (
 // records every request body and answers according to mode. Its findings are
 // synthetic and never name a corrected profile or value.
 type invFakeProvider struct {
-	mode  atomic.Value // "", "remediation", "slow", "hang", "denied", "fail", "invalid", "hostile", "long", "overlong", "refusal", "incomplete"
+	mode  atomic.Value // "", "unsupported", "slow", "hang", "denied", "fail", "invalid", "hostile", "long", "overlong", "refusal", "incomplete"
 	calls atomic.Int64
 	mu    sync.Mutex
 	last  string
@@ -116,7 +116,7 @@ func invFakeDecision(body, mode string) string {
 		"confidence":     "medium",
 	}
 	switch mode {
-	case "remediation":
+	case "unsupported":
 		decision["action_kind"] = "remediation"
 		decision["action"] = "Correct the failing startup setting through the deployment's approved configuration source."
 	case "invalid":
@@ -126,7 +126,7 @@ func invFakeDecision(body, mode string) string {
 	case "overlong":
 		decision["action"] = "FAKE-OVERLONG-TEXT " + strings.Repeat("Read the previous app run's logs below the failure line. ", 8)
 	case "hostile":
-		decision["finding"] = "<script>window.__aiXss=1</script><img src=x onerror=\"window.__aiXss=2\"> " + strings.Repeat("unbroken-identifier-", 12)
+		decision["finding"] = "<script>__aiXss=1</script><img src=x onerror=__aiXss=2> " + strings.Repeat("unbroken-identifier-", 12)
 	}
 	return encode(decision)
 }

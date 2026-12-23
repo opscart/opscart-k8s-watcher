@@ -51,6 +51,7 @@ type Result struct {
 	Line       int                `json:"line"`
 	Shown      []string           `json:"shown"`
 	Action     string             `json:"action"`
+	Verify     string             `json:"verify,omitempty"`
 	FP         bool               `json:"false_positive"`
 	FN         bool               `json:"false_negative"`
 }
@@ -60,6 +61,12 @@ func Judge(in Incident, o Observed) Result {
 	r := Result{ID: in.ID, Set: in.Set, Kind: in.Kind(), Family: in.Family, Category: in.Category, Runtime: in.Runtime,
 		Unfamiliar: in.Unfamiliar, Outcomes: Score(in, o), Line: o.Line, Action: o.Action,
 		FP: FalsePositive(in, o), FN: FalseNegative(in, o)}
+	if in.Set == Recommendation || in.Subject != nil {
+		r.Verify = o.Verify
+		for m, outcome := range Usefulness(in, o) {
+			r.Outcomes[m] = outcome
+		}
+	}
 	for _, b := range o.Blocks {
 		if b.Default {
 			r.Shown = append(r.Shown, b.Text)
@@ -128,7 +135,10 @@ func (r Report) Table() string {
 		fmt.Fprintf(&b, " %s (%d) |", k, r.Groups[k].Incidents)
 	}
 	b.WriteString("\n|---|" + strings.Repeat("---|", len(keys)) + "\n")
-	for _, m := range Metrics {
+	for _, m := range slices.Concat(Metrics, UsefulnessMetrics) {
+		if slices.Contains(UsefulnessMetrics, m) && !slices.ContainsFunc(keys, func(k string) bool { return r.Groups[k].Metrics[m].Eligible > 0 }) {
+			continue
+		}
 		fmt.Fprintf(&b, "| %s |", m)
 		for _, k := range keys {
 			t := r.Groups[k].Metrics[m]

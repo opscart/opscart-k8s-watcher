@@ -88,7 +88,7 @@ func TestIncidentDecisionProviderBoundary(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 			t.Fatal(err)
 		}
-		if wire.Text.Format.Name != "opscart_incident_decision" || !wire.Text.Format.Strict || wire.Instructions != incidentInstructions {
+		if wire.Text.Format.Name != "opscart_incident_decision" || !wire.Text.Format.Strict || wire.Instructions != incidentInstructions(req) {
 			t.Fatal("incorrect incident contract")
 		}
 		var sent struct {

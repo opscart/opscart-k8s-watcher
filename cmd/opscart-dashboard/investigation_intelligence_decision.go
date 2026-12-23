@@ -290,3 +290,18 @@ func orText(s, fallback string) string {
 	}
 	return fallback
 }
+
+// withoutLocation drops the closing "Reported as X at F line N." of a check
+// when the headline above it already ends in the same "X at F:N".
+func withoutLocation(check, headline string) string {
+	const lead = " Reported as "
+	i := strings.LastIndex(check, lead)
+	if i < 0 || !strings.HasSuffix(check, ".") {
+		return check
+	}
+	where := strings.Replace(check[i+len(lead):len(check)-1], " line ", ":", 1)
+	if where == "" || !strings.HasSuffix(headline, where) {
+		return check
+	}
+	return check[:i]
+}

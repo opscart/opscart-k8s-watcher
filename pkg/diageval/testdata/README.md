@@ -15,6 +15,7 @@ independent validation. Private incidents (below) are the way to get one.
 |---|---|
 | `corpus/regression` | The 56 incidents of the review that preceded this framework |
 | `corpus/development` | May be inspected while the engine changes |
+| `corpus/recommendation` | Measures how useful the next check is; may be inspected while the engine changes |
 | `corpus/heldout` | Frozen by `heldout.sha256`; split from the others by family |
 
 `Mutate` generates CRLF, interleaved-noise and repeated variants of the first
@@ -30,6 +31,9 @@ new one.
 ```bash
 # Regression and development, with the release thresholds
 go test ./cmd/opscart-dashboard -run 'TestDiagnosticEvaluation$' -count=1
+
+# Usefulness of the next check, with its thresholds
+go test ./cmd/opscart-dashboard -run 'TestRecommendationEvaluation$' -count=1
 
 # The held-out set, once, after the engine is frozen
 OPSCART_EVAL_HELDOUT=1 go test ./cmd/opscart-dashboard -run TestDiagnosticHeldOut -count=1
@@ -99,6 +103,25 @@ Every metric is scored on its own, over the incidents that are eligible for it:
 reason is credited only when one visible block of the default view states all of
 its terms. Claims (causes, denials, resources) are judged on OpsCart's own
 sentences, not on text it quotes from the application.
+
+### Usefulness
+
+The `recommendation` set adds these fields and metrics:
+
+| Field | Meaning |
+|---|---|
+| `subject` | What the check must be about |
+| `settles` | The open question the check must answer; required with `subject` |
+| `recovers` | What the verification must observe |
+| `insufficient` | The evidence supports no specific check; the check must say so |
+| `avoid` | Assumptions the check and verification may not make |
+
+A check is **actionable** when it names the subject, addresses the question,
+is not generic ("check the logs", "contact the team") and assumes nothing. One
+that repeats a resource or exception name without the question fails. The
+other metrics (`21` to `28`) report the parts, repetition of the finding,
+unsafe advice and stated limits separately. Terms are matched, not judged: a
+person must still read the checks.
 
 The scorer cannot judge everything. `09-next-check` only tests that the check
 mentions the expected subject; whether a check is *useful*, whether wording is

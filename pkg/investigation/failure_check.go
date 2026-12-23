@@ -1,6 +1,9 @@
 package investigation
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // failureCheck is the next check for a reported failure, chosen by the
 // generic failure family its structure states and filled with the
@@ -24,24 +27,33 @@ func failureCheck(o Observation) string {
 	if d.Reason != "" {
 		code = " (error code " + d.Reason + ")"
 	}
-	named := d.Host + f.Entity
-	thing := words(f.Subject)
-	dependency := named
-	if dependency == "" {
-		dependency = d.Dependency
-	}
 	or := func(s, fallback string) string {
 		if s != "" {
 			return s
 		}
 		return fallback
 	}
+	named := d.Host + f.Entity
+	thing := words(f.Subject)
+	dependency := named
+	if dependency == "" {
+		dependency = d.Dependency
+	}
+	if dependency == "" && f.Condition == ConditionTimedOut && strings.Contains(f.Named, ".") && !strings.ContainsAny(f.Named, "/_:") {
+		dependency = f.Named // the reason names the peer without an address
+	}
 	none := "null"
 	if f.Format == FormatPython {
 		none = "None"
 	}
-	var s string
+	s := ""
+	if statementDecides(o) {
+		if s = statementCheck(f.Statement, or(d.Host, d.Dependency)); s != "" && where != "" {
+			s += " Reported as " + failureName(o) + where + "."
+		}
+	}
 	switch {
+	case s != "":
 	case f.Disposition == DispositionSimulated:
 		s = "Confirm whether a fault drill or fault injection was running when the application reported " + failureName(o) + during +
 			"; treat it as simulated until the same failure appears without one."
@@ -51,12 +63,18 @@ func failureCheck(o Observation) string {
 	case (f.Condition == ConditionNotFound || f.Condition == ConditionMissing) && named != "":
 		s = "Compare the " + or(thing, "resource") + " the application names, " + named +
 			", and its parent scope with the resources deployed in the intended environment and the configuration the application uses."
+	case f.Condition == ConditionNotFound && sharedLibrary(f.Named):
+		s = "Check whether the container image includes " + f.Named + " for its architecture, in a directory its loader searches, and which package was expected to install it."
 	case (f.Condition == ConditionNotFound || f.Condition == ConditionMissing) && f.Named != "":
 		s = "Compare " + f.Named + ", which the application's report names," + during + where + code +
 			", with the resources and configuration of the intended environment."
 	case f.Condition == ConditionNotFound || f.Condition == ConditionMissing:
 		s = "Identify which " + or(thing, "resource or setting") + " the application could not find" + during + where + code +
 			", and compare it with the configuration for the intended environment."
+	case f.Condition == ConditionExhausted && strings.HasPrefix(f.Named, "/"):
+		s = "Compare the used and free space, and inodes, of the volume that holds " + f.Named + ", and find out what is filling it" + code + "."
+	case f.Condition == ConditionInvalid && f.Named == "" && where != "" && f.Reported.State == ReasonAbsent:
+		s = unfamiliarCheck(o, during, where, code)
 	case f.Condition == ConditionExpired:
 		s = "Confirm with its issuer that the " + or(thing, "credential or period") + " the application uses" + or(prefixed(" for ", d.Host), during) +
 			" has expired" + code + ", and find out where the application obtains it before planning a renewal."
@@ -99,6 +117,53 @@ func failureCheck(o Observation) string {
 	return s
 }
 
+// statementDecides reports whether the reason's own statement says more
+// about what to check than its condition does. The two must be about the
+// same kind of problem: a policy that is not found while access is denied
+// is not a missing resource. A named peer, an expiry and a missing value
+// have a dedicated check.
+func statementDecides(o Observation) bool {
+	f, named := o.Detail.Failure, o.Detail.Host+o.Detail.Failure.Entity
+	st := f.Statement
+	if st.Asserts == AssertNone || f.Disposition == DispositionSimulated {
+		return false
+	}
+	is := func(kinds ...Assertion) bool { return slices.Contains(kinds, st.Asserts) }
+	switch f.Condition {
+	case ConditionNone:
+		return true
+	case ConditionExpired, ConditionNullValue, ConditionRefused:
+		return false
+	}
+	if is(AssertDeadlock, AssertUntrusted, AssertThrottled, AssertUnreachable, AssertClock) {
+		return true
+	}
+	switch f.Condition {
+	case ConditionNotFound, ConditionMissing:
+		specific := strings.ContainsAny(st.Subject, " _-./0123456789") // more than "the host" or "Method"
+		return named == "" && !sharedLibrary(f.Named) && is(AssertAbsent, AssertUnset, AssertState) && specific &&
+			(f.Named == "" || strings.Contains(st.Subject, f.Named))
+	case ConditionInvalid:
+		return is(AssertRequires, AssertDiffers, AssertRejected, AssertContent, AssertUnset, AssertState)
+	case ConditionDenied:
+		return is(AssertDenied, AssertRejected, AssertState)
+	case ConditionUnauthenticated:
+		return is(AssertLogin, AssertState)
+	case ConditionTimedOut:
+		return is(AssertHeld)
+	case ConditionUnavailable:
+		return named == "" && is(AssertState)
+	case ConditionExhausted:
+		return is(AssertExhausted, AssertDiffers) && !strings.HasPrefix(f.Named, "/")
+	}
+	return false
+}
+
+// sharedLibrary reports the file name of a dynamically loaded library.
+func sharedLibrary(name string) bool {
+	return strings.HasSuffix(name, ".so") || strings.Contains(name, ".so.") || strings.HasSuffix(name, ".dylib") || strings.HasSuffix(name, ".dll")
+}
+
 // unfamiliarCheck is the next check for a failure whose kind no rule
 // recognizes. It points to the application's own explanation when there is
 // one, never claims that one is missing when it was withheld, and proposes
@@ -114,8 +179,12 @@ func unfamiliarCheck(o Observation, during, where, code string) string {
 		if f.Named != "" {
 			return "Compare " + f.Named + ", which the reported reason names, with what the application requires" + during + code + raised + "."
 		}
-		return "Check the condition the reported reason describes" + during + code +
-			" with the system or team that controls it" + raised + "."
+		find := "Identify"
+		if where != "" {
+			find = "Start" + where + ", where " + name + " was reported, and identify"
+		}
+		return find + " which input or outside state decides the outcome" + during + "; compare its present value with the reason the application gave" + code +
+			". OpsCart has no more specific check for this reason."
 	case ReasonWithheld:
 		return "Read this run's log with authorized access: the application gave a reason for " + name + where + code +
 			", but OpsCart withheld it because it could not be shown safely."

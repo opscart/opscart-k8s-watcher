@@ -20,6 +20,7 @@ type Observed struct {
 	DefaultContainer, DefaultRun string // the execution offered for analysis
 	Blocks                       []Block
 	Action                       string // the one next check or recommended action
+	Verify                       string // how the operator confirms recovery
 	Remediation                  bool   // it is presented as a recommended action
 	FromLog                      bool   // the leading finding rests on log evidence
 	Line                         int    // log line of the leading failure, -1 for none

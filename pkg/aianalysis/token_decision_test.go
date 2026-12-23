@@ -103,7 +103,7 @@ func TestOrdinaryApplicationUnauthorizedIsNotReviewed(t *testing.T) {
 	f := tokenFixtures[0]
 	req := f.request("operation=load_profile dependency=profile-api status=401")
 	got := analyzeRouteDecision(t, req, unsupportedTokenDecision())
-	if got.ActionKind != "remediation" || !strings.HasPrefix(got.Recommendations[0].Action, "Replace the incorrect token") {
+	if !strings.HasPrefix(got.Summary, "The service is using an incorrect token.") || !strings.HasPrefix(got.Recommendations[0].Action, withheldChange) {
 		t.Errorf("reviewed ordinary 401: %+v", got.Recommendations[0])
 	}
 }

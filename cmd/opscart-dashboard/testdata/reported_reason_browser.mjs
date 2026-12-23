@@ -26,7 +26,7 @@ const ABSENT = /reported no reason for this failure/, WITHHELD = /withheld it be
 // What each pod's default view must say once its log is analyzed.
 const cases = {
   'unknown-lab': s => s.reason === 'settlement window for 2026-12-20 is closed by treasury <img src=x onerror="window.__reason=1">' &&
-    s.label === LABEL && UNKNOWN.test(s.note) && /^Check the condition the reported reason describes/.test(s.next),
+    s.label === LABEL && UNKNOWN.test(s.note) && /^Check whether settlement window for 2026-12-20 is still closed/.test(s.next),
   'expired-lab': s => /^AADSTS7000222: The provided client secret keys for app '\[CLIENT_ID_1\]' are expired\.$/.test(s.reason) &&
     s.headline === 'Client secret has expired' && /example\.azconfig\.io/.test(s.next) && !/aka\.ms|0f1e2d3c/.test(s.text) &&
     /^Confirm with its issuer/.test(s.next) && !/^(Renew|Rotate)/.test(s.next),

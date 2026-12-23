@@ -37,6 +37,10 @@ const (
 	maxDecisionFindingBytes = 600
 	maxDecisionActionBytes  = 400
 	maxDecisionVerifyBytes  = 400
+
+	// maxDecisionUnresolvedBytes fits one entry of MissingEvidence. A longer
+	// or missing statement is dropped, not an error: it is context.
+	maxDecisionUnresolvedBytes = maxEvidenceReferenceBytes
 )
 
 // The schema uses only keywords every supported provider accepts in strict
@@ -56,10 +60,11 @@ func incidentDecisionSchema(total int) map[string]any {
 			"action":          map[string]any{"type": "string", "description": withLimit("One action aimed at the most specific observed failure.", maxDecisionActionBytes)},
 			"action_sources":  sources,
 			"verify":          map[string]any{"type": "string", "description": withLimit("Observable success criterion.", maxDecisionVerifyBytes)},
+			"unresolved":      map[string]any{"type": "string", "description": withLimit("The most important fact the evidence leaves open.", maxDecisionUnresolvedBytes)},
 			"action_kind":     map[string]any{"type": "string", "enum": []string{"next_check", "remediation"}},
 			"confidence":      map[string]any{"type": "string", "enum": []string{"low", "medium", "high"}},
 		},
-		"required": []string{"finding", "finding_sources", "action_kind", "action", "action_sources", "verify", "confidence"},
+		"required": []string{"finding", "finding_sources", "action_kind", "action", "action_sources", "verify", "unresolved", "confidence"},
 	}
 }
 
@@ -91,16 +96,19 @@ func decisionReferences(field string, ids []int, total int) (string, error) {
 // and references are accepted. Later reviews take precedence: route, then
 // volume, then token. Evidence a local rule cannot accept rejects the
 // decision rather than leaving it unreviewed.
-func reviewLocally(req AnalysisRequest, d *incidentDecision) error {
+//
+// established reports that a diagnosis supports the change the decision then
+// proposes.
+func reviewLocally(req AnalysisRequest, d *incidentDecision) (established bool, err error) {
 	lc, ok := newLocalCase(req, time.Now().UTC())
 	if !ok {
-		return nil
+		return false, nil
 	}
 	if reviewRouteDecision(lc, req, d) != nil || reviewVolumeDecision(lc, d) != nil ||
 		reviewTokenDecision(lc, d) != nil {
-		return localFailure("evidence", reasonEvidence)
+		return false, localFailure("evidence", reasonEvidence)
 	}
-	return nil
+	return establishedChange(lc, *d), nil
 }
 
 type incidentDecision struct {
@@ -110,6 +118,7 @@ type incidentDecision struct {
 	Action         string     `json:"action"`
 	ActionSources  []int      `json:"action_sources"`
 	Verify         string     `json:"verify"`
+	Unresolved     string     `json:"unresolved"`
 	Confidence     Confidence `json:"confidence"`
 }
 
@@ -152,7 +161,8 @@ func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse,
 		return nil, err
 	}
 	provided := d
-	if err := reviewLocally(req, &d); err != nil {
+	established, err := reviewLocally(req, &d)
+	if err != nil {
 		return nil, err
 	}
 	// Text the local review replaced is OpsCart's, and so is its failure.
@@ -171,6 +181,13 @@ func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse,
 	if d.Confidence != ConfidenceLow && d.Confidence != ConfidenceMedium && d.Confidence != ConfidenceHigh {
 		return nil, invalidDecision("confidence", reasonConfidence)
 	}
+	open, err := reviewSafety(req, provided, &d, established)
+	if err != nil {
+		return nil, err
+	}
+	if len(d.Finding) > maxDecisionFindingBytes+len(simulatedNote) {
+		return nil, localFailure("finding", reasonDisplay)
+	}
 	findingRefs, err := decisionReferences("finding_sources", d.FindingSources, total)
 	if err != nil {
 		return nil, localFailure("finding_sources", reasonDisplay)
@@ -185,7 +202,7 @@ func decodeIncidentDecision(raw string, req AnalysisRequest) (*AnalysisResponse,
 		Confidence:      d.Confidence,
 		Recommendations: []Recommendation{{Action: d.Action + " " + actionRefs, Rationale: d.Verify}},
 		LikelyCauses:    []LikelyCause{},
-		MissingEvidence: []string{},
+		MissingEvidence: append([]string{}, open...),
 		EvidenceUsed:    []string{findingRefs, actionRefs},
 	}
 	if ValidateResponse(r) != nil {

@@ -127,3 +127,19 @@ func TestIntelligenceUnknownException(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckDoesNotRepeatHeadline(t *testing.T) {
+	const check = "Check whether gate 4 is still held."
+	for headline, want := range map[string]string{
+		"Java GateHeld at Gate.java:39": check,
+		"Java GateHeld at Gate.java:3":  check + " Reported as GateHeld at Gate.java line 39.",
+		"Schema service is unavailable": check + " Reported as GateHeld at Gate.java line 39.",
+	} {
+		if got := withoutLocation(check+" Reported as GateHeld at Gate.java line 39.", headline); got != want {
+			t.Errorf("%s: %q", headline, got)
+		}
+	}
+	if got := withoutLocation(check, "Java GateHeld at Gate.java:39"); got != check {
+		t.Error(got)
+	}
+}

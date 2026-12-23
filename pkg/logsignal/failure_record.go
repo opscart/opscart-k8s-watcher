@@ -72,6 +72,10 @@ var (
 	// exception only where the structure expects one: after a cause marker,
 	// under an error record or above a stack frame.
 	typeHead = regexp.MustCompile(`^((?:[A-Za-z_$][\w$]*[.+])+[A-Z][\w$]*)(?::\s|:$|$)`)
+	// compoundHead is an unqualified compound type name with a message, as
+	// Node prints for an error class of any name. It is an exception only
+	// directly above a stack frame.
+	compoundHead = regexp.MustCompile(`^([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+):\s`)
 	// qualifiedHead is an exception inside a log message: a qualified type,
 	// or any type followed by a colon.
 	qualifiedHead = regexp.MustCompile(`(?:^|[\s:;(\[])((?:[a-zA-Z_$][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error|Failure|Fault))(?::\s|:$|;|$)`)

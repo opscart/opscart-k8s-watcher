@@ -71,13 +71,15 @@ func TestLocalReviewRejectsUnacceptableEvidence(t *testing.T) {
 }
 
 // The local rules diagnose namespaced pod evidence; without a namespace the
-// provider decision is validated as before but not reviewed.
+// provider decision is not diagnosed locally, but its advice is still held to
+// what the evidence supports.
 func TestLocalReviewNeedsNamespace(t *testing.T) {
 	f := tokenFixtures[0]
 	req := f.request(f.line(""))
 	req.Namespace = ""
 	got, err := decodeIncidentDecision(goldenRaw(t, unsupportedTokenDecision()), req)
-	if err != nil || got.ActionKind != "remediation" {
+	if err != nil || got.ActionKind != "next_check" || !strings.HasPrefix(got.Recommendations[0].Action, withheldChange) ||
+		!strings.HasPrefix(got.Summary, "The service is using an incorrect token.") {
 		t.Fatalf("kind=%v err=%v", got, err)
 	}
 }

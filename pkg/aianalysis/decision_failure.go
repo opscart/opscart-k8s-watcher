@@ -25,6 +25,9 @@ const (
 	reasonKind         = "unrecognized decision type"
 	reasonConfidence   = "unrecognized confidence level"
 	reasonEvidence     = "local diagnosis rejected the request evidence"
+	reasonUnsafe       = "proposes a change, command or credential"
+	reasonInvented     = "names something outside the evidence"
+	reasonContradicts  = "states what the evidence does not show"
 	reasonDisplay      = "assembled result exceeds display contract"
 )
 
@@ -36,6 +39,7 @@ var decisionFields = map[string]string{
 	"finding": "finding", "finding_sources": "evidence citations for the finding",
 	"action_kind": "decision type", "action": "recommendation",
 	"action_sources": "evidence citations for the recommendation", "verify": "verification step",
+	"unresolved": "open question",
 	"confidence": "confidence level",
 }
 
@@ -104,6 +108,12 @@ func (e *DecisionValidationError) OperatorMessage() string {
 		return prefix + "its " + citer[e.field] + " cited evidence that is not part of this request."
 	case reasonKind, reasonConfidence:
 		return prefix + "its " + name + " was not recognized."
+	case reasonUnsafe:
+		return prefix + "its " + name + " held a change, a command or text shaped like a credential, so the result was not used."
+	case reasonInvented:
+		return prefix + "its " + name + " named something that is not in the evidence, so the result was not used."
+	case reasonContradicts:
+		return prefix + "its " + name + " stated a condition the evidence does not show, so the result was not used."
 	case reasonTruncated:
 		return prefix + "its structured output was cut off before it was complete."
 	case reasonUnknownField:

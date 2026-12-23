@@ -103,9 +103,17 @@ func recoveredClause(o Observation) string {
 		return "the " + request + " succeeds"
 	}
 	verb, object := operationWords(d.Operation)
-	switch {
+	switch f := d.Failure; {
+	case sharedLibrary(f.Named):
+		return "a new run loads " + f.Named
+	case f.Condition == ConditionExpired && f.Subject == "certificate" && d.Host != "":
+		return "the application verifies the certificate of " + d.Host
 	case verb != "" && object != "":
 		return words(object) + " " + thirdPerson(verb) + " successfully"
+	case statementDecides(o):
+		return recoveredStatement(f.Statement)
+	case verb == "connect" && d.Host != "":
+		return "the application connects to " + d.Host
 	case d.Exception != "" && d.File != "" && d.Line > 0:
 		return "a new run no longer reports " + simpleType(d.Exception) + " at " + d.File + " line " + itoa(d.Line)
 	case d.Exception != "":

@@ -97,6 +97,8 @@ type FailureDetail struct {
 	Named       string // the first resource, setting or file the reported reason names
 
 	Reported ReportedReason `json:"-"`
+	// Statement is what Reported asserts, when its sentence can be read.
+	Statement Statement `json:"-"`
 }
 
 func (f FailureDetail) valid() bool {
@@ -127,7 +129,7 @@ func (f FailureDetail) valid() bool {
 	default:
 		return false
 	}
-	return f.Chain >= 0 && f.Reported.valid() && validToken(f.Named) && validToken(f.Outer) && validToken(f.Subject) && validToken(f.Entity) &&
+	return f.Chain >= 0 && f.Reported.valid() && f.Statement.valid() && (f.Statement == Statement{} || f.Reported.State == ReasonStated) && validToken(f.Named) && validToken(f.Outer) && validToken(f.Subject) && validToken(f.Entity) &&
 		(f.Entity == "" || (f.Entity[0] == '/' && !strings.ContainsAny(f.Entity, "?#@")))
 }
 
@@ -449,6 +451,10 @@ func operationWords(op string) (verb, object string) {
 }
 
 func gerund(verb string) string {
+	switch verb {
+	case "run", "get", "stop", "commit", "submit":
+		return verb + verb[len(verb)-1:] + "ing"
+	}
 	if strings.HasSuffix(verb, "e") && !strings.HasSuffix(verb, "ee") {
 		return verb[:len(verb)-1] + "ing"
 	}

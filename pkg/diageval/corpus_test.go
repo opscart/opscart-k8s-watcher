@@ -71,3 +71,26 @@ func TestHeldOutFrozen(t *testing.T) {
 		t.Fatalf("held-out fixtures changed (%v):\n%s", err, got)
 	}
 }
+
+// Recommendation incidents are apart from the sets behind earlier scores,
+// and each expects either a specific check or a stated limit.
+func TestRecommendationSet(t *testing.T) {
+	families := map[string]bool{}
+	for _, set := range []Set{Regression, Development, HeldOut} {
+		for _, in := range mustLoad(t, set) {
+			families[in.Family] = true
+		}
+	}
+	for _, in := range mustLoad(t, Recommendation) {
+		if families[in.Family] {
+			t.Errorf("%s repeats family %s", in.ID, in.Family)
+		}
+		families[in.Family] = true
+		if (in.Subject == nil) != in.Insufficient {
+			t.Errorf("%s: want a subject or an insufficient incident", in.ID)
+		}
+	}
+	if v, err := Version(); err != nil || v != "aa3c3a41d98b" {
+		t.Errorf("the corpus behind the recorded scores changed: %s, %v", v, err)
+	}
+}

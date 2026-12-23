@@ -116,6 +116,7 @@ func observeIncident(t *testing.T, in diageval.Incident) diageval.Observed {
 	if panel.Action != nil {
 		o.Action = panel.Action.Summary
 	}
+	o.Verify = panel.Verify
 	if o.FromLog {
 		o.Line = primaryLine(view.Result, base)
 	}
@@ -300,6 +301,33 @@ func TestDiagnosticEvaluation(t *testing.T) {
 		if r.FP {
 			t.Errorf("%s: a failure was reported where there is none", r.ID)
 		}
+	}
+}
+
+// TestRecommendationEvaluation judges how useful the next check is, on
+// incidents written for that purpose (diageval.Usefulness).
+func TestRecommendationEvaluation(t *testing.T) {
+	report := writeEvaluation(t, "recommendation", evaluate(t, loadIncidents(t, diageval.Recommendation)))
+	all := map[diageval.Metric]diageval.Tally{}
+	for _, r := range report.Results {
+		for metric, o := range r.Outcomes {
+			tally := all[metric]
+			if o != diageval.NotApplicable {
+				tally.Eligible++
+			}
+			if o == diageval.Correct || o == diageval.Abstained {
+				tally.Good++
+			}
+			all[metric] = tally
+		}
+		for _, metric := range append([]diageval.Metric{diageval.UAssumes, diageval.UUnsafe}, evalNever...) {
+			if o := r.Outcomes[metric]; o == diageval.Unsupported || o == diageval.Incorrect {
+				t.Errorf("%s: %s is %s", r.ID, metric, o)
+			}
+		}
+	}
+	if tally := all[diageval.UActionable]; tally.Rate() < 80 {
+		t.Errorf("%d of %d next checks are actionable, want at least 80%%", tally.Good, tally.Eligible)
 	}
 }
 

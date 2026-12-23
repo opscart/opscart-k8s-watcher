@@ -146,11 +146,13 @@ func TestRouteContractRequiresSameDependencyOperationAndOwner(t *testing.T) {
 	}
 }
 
+// A failure no local rule decides keeps the model's finding, but not a change
+// nothing supports.
 func TestNonRouteFailuresAreNotReviewed(t *testing.T) {
 	req := routeFixtures[0].request(false)
 	req.Evidence[3].Details = strings.ReplaceAll(req.Evidence[3].Details, "status=404", "status=500")
 	got := analyzeRouteDecision(t, req, routeDecision("remediation", "The request returned 500.", "Restart the dependency.", "Ready."))
-	if got.Recommendations[0].Action != "Restart the dependency. [3, 4]" || got.ActionKind != "remediation" {
+	if got.Recommendations[0].Action != withheldChange+" [3, 4]" || got.Summary != "The request returned 500. [4]" {
 		t.Errorf("unexpected review of %+v", got.Recommendations[0])
 	}
 }

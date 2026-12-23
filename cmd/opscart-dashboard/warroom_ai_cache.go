@@ -32,7 +32,7 @@ const (
 	// v9: incident investigation uses the one-click evidence and proposed repair contract.
 	// v14: response schemas state every field limit, and incident decision
 	// limits are finding 600, action 400 and verify 400 bytes.
-	warRoomAIContractVersion = "warroom-ai-v14"
+	warRoomAIContractVersion = "warroom-ai-v15"
 )
 
 type warRoomAIRuntime struct {

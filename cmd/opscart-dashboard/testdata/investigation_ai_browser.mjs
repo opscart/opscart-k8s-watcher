@@ -316,9 +316,11 @@ try {
     await control('');
     return (await calls()) - n;
   };
-  await regenerate('remediation');
-  s = await js(`return { steps: [...document.querySelectorAll('.ai-step h3')].map(h => h.textContent), label: document.querySelector('.ai-steps').getAttribute('aria-label') };`);
-  check('remediation is labelled only when the result says so', s.steps.join() === 'Remediation,Verify' && s.label === 'Remediation and verification', JSON.stringify(s));
+  const steps = `return { steps: [...document.querySelectorAll('.ai-step h3')].map(h => h.textContent), label: document.querySelector('.ai-steps').getAttribute('aria-label'), text: document.querySelector('.ai-steps').textContent };`;
+  await regenerate('unsupported');
+  s = await js(steps);
+  check('a change the evidence does not support is withheld and is no remediation', s.steps.join() === 'Next check,Verify' && s.label === 'Next check and verification' &&
+    /OpsCart withheld the AI's advice/.test(s.text) && !/Correct the failing/.test(s.text), JSON.stringify(s));
   // A useful check longer than the earlier 220-byte limit is shown whole.
   await regenerate('long');
   s = await js(`return { status: document.getElementById('ai-status').dataset.status, action: document.querySelector('.ai-step p')?.textContent || '',
@@ -425,7 +427,7 @@ try {
   await regenerate('hostile');
   s = await js(`return { xss: window.__aiXss, el: document.querySelectorAll('.ai-finding script, .ai-finding img').length,
     text: document.querySelector('.ai-finding-text').textContent, over: document.documentElement.scrollWidth - innerWidth };`);
-  check('hostile model text renders as text', s.xss === undefined && s.el === 0 && /<script>window.__aiXss=1<\/script>/.test(s.text) && s.over === 0, JSON.stringify(s).slice(0, 200));
+  check('hostile model text renders as text', s.xss === undefined && s.el === 0 && /<script>__aiXss=1<\/script>/.test(s.text) && s.over === 0, JSON.stringify(s).slice(0, 200));
   await viewport(390, 900);
   check('hostile long text does not overflow on mobile', (await overflow()) === 0);
   await viewport(1440);
