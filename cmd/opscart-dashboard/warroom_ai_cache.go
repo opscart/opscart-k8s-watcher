@@ -30,7 +30,9 @@ const (
 	// v7: prioritize the new diagnostic evidence during refinement.
 	// v8: select token investigation guidance from observed positive signal counts.
 	// v9: incident investigation uses the one-click evidence and proposed repair contract.
-	warRoomAIContractVersion = "warroom-ai-v13"
+	// v14: response schemas state every field limit, and incident decision
+	// limits are finding 600, action 400 and verify 400 bytes.
+	warRoomAIContractVersion = "warroom-ai-v15"
 )
 
 type warRoomAIRuntime struct {
@@ -138,6 +140,14 @@ func newWarRoomAICache(capacity int, ttl time.Duration, now func() time.Time) *w
 		ttl:      ttl,
 		now:      now,
 	}
+}
+
+// sameIncarnation reports whether entry was generated for the pod the
+// current capture names. Selectors are keyed by pod name, so a pod recreated
+// under the same name shares one, and its stable evidence can be identical;
+// the pod UID is what tells the incarnations apart.
+func (entry warRoomAICacheEntry) sameIncarnation(scan *clusterScan, capture warRoomAICapture) bool {
+	return entry.resolvedPodUID == previewPodUID(scan, capture)
 }
 
 func (cache *warRoomAICache) get(cluster, selector, evidenceHash, runtimeKey string) (warRoomAICacheEntry, bool, bool) {

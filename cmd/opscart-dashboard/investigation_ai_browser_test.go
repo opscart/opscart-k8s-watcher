@@ -16,6 +16,9 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -24,7 +27,7 @@ import (
 // records every request body and answers according to mode. Its findings are
 // synthetic and never name a corrected profile or value.
 type invFakeProvider struct {
-	mode  atomic.Value // "", "remediation", "slow", "hang", "denied", "fail", "invalid", "hostile"
+	mode  atomic.Value // "", "unsupported", "slow", "hang", "denied", "fail", "invalid", "hostile", "long", "overlong", "refusal", "incomplete"
 	calls atomic.Int64
 	mu    sync.Mutex
 	last  string
@@ -64,6 +67,12 @@ func (p *invFakeProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "fail":
 		w.WriteHeader(http.StatusInternalServerError)
 		fmt.Fprint(w, `{"error":{"message":"upstream stack trace FAKE-INTERNAL-DETAIL"}}`)
+		return
+	case "refusal":
+		fmt.Fprint(w, `{"status":"completed","output":[{"content":[{"type":"refusal","refusal":"FAKE-REFUSAL-TEXT"}]}]}`)
+		return
+	case "incomplete":
+		fmt.Fprint(w, `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}`)
 		return
 	}
 	text := invFakeDecision(string(body), mode)
@@ -107,16 +116,25 @@ func invFakeDecision(body, mode string) string {
 		"confidence":     "medium",
 	}
 	switch mode {
-	case "remediation":
+	case "unsupported":
 		decision["action_kind"] = "remediation"
 		decision["action"] = "Correct the failing startup setting through the deployment's approved configuration source."
 	case "invalid":
 		decision["finding_sources"] = []int{last + 40}
+	case "long":
+		decision["action"] = invLongAction
+	case "overlong":
+		decision["action"] = "FAKE-OVERLONG-TEXT " + strings.Repeat("Read the previous app run's logs below the failure line. ", 8)
 	case "hostile":
-		decision["finding"] = "<script>window.__aiXss=1</script><img src=x onerror=\"window.__aiXss=2\"> " + strings.Repeat("unbroken-identifier-", 12)
+		// Mostly supported text, so that the page and not the review is tested.
+		decision["finding"] = "The previous app run failed with exit code 1, container app is waiting in CrashLoopBackOff, and its restart count and previous logs show restarts. <script>__aiXss=1</script><img src=x onerror=__aiXss=2> " + strings.Repeat("unbroken-identifier-", 12)
 	}
 	return encode(decision)
 }
+
+// invLongAction is a useful check longer than the earlier 220-byte limit.
+const invLongAction = "Read the previous app run's logs below the \"Application run failed\" line for the first Caused by entry, " +
+	"and note the bean, property or configuration source it names before comparing it with the deployed application configuration."
 
 // invProviderTimeout bounds each fixture provider call.
 const invProviderTimeout = 3 * time.Second
@@ -194,13 +212,14 @@ func investigationAIBrowserFixture(t *testing.T, provider string) []*invAIServer
 	return configs
 }
 
-// invPublishAIEvidence adds what a scan publishes for AI evidence: the owning
-// workloads and the pod and event index. change "replaced" publishes the
-// checkout pod under a new UID; "event" adds an event reason to it.
+// invPublishAIEvidence adds what a scan publishes for AI evidence: the pods'
+// ownership, resolved from the fixture's ReplicaSets as a pass resolves it,
+// and the pod and event index. change "replaced" publishes the checkout pod
+// under a new UID; "event" adds an event reason to it.
 func invPublishAIEvidence(scan *clusterScan, change string) {
 	var pods []*corev1.Pod
 	var events []*corev1.Event
-	workloads := map[string]models.WorkloadRef{}
+	var replicaSets []*appsv1.ReplicaSet
 	for _, obj := range invClusterObjects() {
 		switch o := obj.(type) {
 		case *corev1.Pod:
@@ -208,14 +227,22 @@ func invPublishAIEvidence(scan *clusterScan, change string) {
 				o.UID = types.UID(invCheckout + "-replacement-uid")
 			}
 			pods = append(pods, o)
-			name := o.Name[:strings.LastIndex(o.Name[:strings.LastIndex(o.Name, "-")], "-")]
-			workloads[o.Namespace+"/"+o.Name] = models.WorkloadRef{Kind: "Deployment", Name: name, Namespace: o.Namespace}
+		case *appsv1.ReplicaSet:
+			replicaSets = append(replicaSets, o)
 		case *corev1.Event:
 			events = append(events, o)
 		}
 	}
 	if change == "event" {
 		events = append(events, invEvent(invCheckout, "app", "Warning", "Unhealthy", "Liveness probe failed: HTTP probe failed with statuscode: 500", 2, 10*time.Second))
+	}
+	scan.owners = ownership.NewIndex(replicaSets, []*batchv1.Job{})
+	scan.podIdentities = scan.owners.ResolvePods(pods)
+	workloads := map[string]models.WorkloadRef{}
+	for key, id := range scan.podIdentities {
+		if id.Evidence == ownership.Controlled {
+			workloads[key] = models.WorkloadRef{Kind: id.Kind, Name: id.Name, Namespace: id.Namespace}
+		}
 	}
 	scan.PodWorkloads = workloads
 	scan.aiPodEvidence = buildWarRoomAIPodEvidenceIndex(pods, events, true, true, time.Now())

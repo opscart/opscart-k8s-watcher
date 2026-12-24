@@ -135,6 +135,8 @@ type server struct {
 	// should target. An alias missing here has no known context (Nodes page
 	// kubectl command, nodes_kubectl.go).
 	kubectlContexts map[string]string
+	// localAnalyses bounds explicit local log analyses per cluster.
+	localAnalyses analysisSlots
 }
 
 func newServer(clusterList []string, db store.Store, retentionDays int, dbPersistent bool) *server {
@@ -353,6 +355,7 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/node-optimization/evidence", srv.handleNodeOptimizationEvidencePage)
 	mux.HandleFunc("/investigate", srv.handleInvestigationPage)
 	mux.HandleFunc("/api/investigation/logs", srv.handleInvestigationLogs)
+	mux.HandleFunc(localAnalysisPath, srv.handleLocalLogAnalysis)
 	mux.HandleFunc("/incidents", srv.handleIncidentsPage)
 	mux.HandleFunc("/incidents/export.csv", srv.handleIncidentsExport)
 	mux.HandleFunc("/security", srv.handleSecurityPage)
@@ -1497,10 +1500,11 @@ func namespaceHealthRatio(n namespaceHealth) float64 {
 
 // buildWorkloadHealthGrid maps every workload the scan currently knows
 // about to a severity, by reusing collectWarRoomIssues' output — never a
-// second incident query. Workload identity for a pod-level issue is
-// resolved with store.OwnerNameFromPod (pure string parsing, matching the
-// same owner-name convention used for incident fingerprints, not a new
-// clientset call). The workload universe itself comes from scan.AllWorkloads
+// second incident query. Workload identity for a pod-level issue is the
+// pass's resolved ownership (scan.podIdentities), never a name-pattern
+// guess and never a new clientset call; a standalone pod or one with
+// unknown ownership is its own cell. The workload universe itself comes
+// from scan.AllWorkloads
 // — every Deployment/StatefulSet/DaemonSet the scan observed while
 // enumerating pods for cost allocation, retained regardless of the
 // --breakdown flag — so healthy workloads with no active issue are always
@@ -1517,17 +1521,12 @@ func buildWorkloadHealthGrid(scan *clusterScan) []workloadHealthCell {
 		if issue.Namespace == "" || issue.Resource == "" || issue.Resource == "namespace" {
 			continue // namespace-level issues (e.g. unprotected_namespace) aren't workloads
 		}
-		// Confirmed ownership first (scan.PodWorkloads — real
-		// OwnerReferences), never a name-pattern guess. Aggregating
-		// health by workload means a StatefulSet's replicas must roll up
-		// into their one owning StatefulSet — using name matching alone
-		// (as this used to) can misattribute an unrelated pod that
-		// merely shares a StatefulSet's naming pattern.
-		name := store.OwnerNameFromPod(issue.Resource)
-		if scan.PodWorkloads != nil {
-			if ref, ok := scan.PodWorkloads[issue.Namespace+"/"+issue.Resource]; ok && ref.Kind == "StatefulSet" {
-				name = ref.Name
-			}
+		// Aggregating health by workload rolls every replica, including a
+		// StatefulSet's, up into its one verified owner. A partial chain
+		// uses its strongest verified controller.
+		name := issue.Resource
+		if id, ok := scan.podIdentity(issue.Namespace, issue.Resource); ok && id.Verified() && !id.Standalone() {
+			name = id.Name
 		}
 		key := workloadKey{namespace: issue.Namespace, name: name}
 		if existing, ok := severityOf[key]; !ok || workloadSeverityRank[issue.Severity] > workloadSeverityRank[existing] {

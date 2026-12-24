@@ -14,15 +14,15 @@
       <label for="inv-log-container">Container</label>
       <select class="inv-log-select" id="inv-log-container">
         {{range .LogContainers}}
-        <option value="{{.Name}}" data-previous="{{if .PreviousAvailable}}true{{else}}false{{end}}"{{if .Selected}} selected{{end}}>{{.Name}}{{if .Init}} (init){{end}} · {{count .Restarts}} restarts</option>
+        <option value="{{.Name}}" data-previous="{{if .PreviousAvailable}}true{{else}}false{{end}}" data-default="{{.DefaultRun}}"{{with .Run "current"}} data-current-execution="{{.Token}}" data-current-label="{{.Label}}"{{end}}{{with .Run "previous"}} data-previous-execution="{{.Token}}" data-previous-label="{{.Label}}"{{end}} data-restarts="{{.Restarts}}"{{if .Selected}} selected{{end}}>{{.Name}}{{if .Init}} (init){{end}}{{if .Restarts}} · {{count .Restarts}} restart{{if ne .Restarts 1}}s{{end}}{{end}}</option>
         {{end}}
       </select>
     </div>
     <div class="inv-log-field">
       <label for="inv-log-source">Run</label>
       <select class="inv-log-select" id="inv-log-source">
-        <option value="current"{{if eq .DefaultLogSource "current"}} selected{{end}}>Current container</option>
-        <option id="inv-log-previous" value="previous"{{if eq .DefaultLogSource "previous"}} selected{{end}}>Previous container</option>
+        <option id="inv-log-current" value="current"{{if eq .DefaultLogSource "current"}} selected{{end}}>Current run</option>
+        <option id="inv-log-previous" value="previous"{{if eq .DefaultLogSource "previous"}} selected{{end}}>Previous run</option>
       </select>
     </div>
     <button class="inv-log-load" id="inv-log-load" type="button">Load logs</button>
@@ -42,6 +42,7 @@
 
   <div class="inv-log-state" id="inv-log-status" data-state="idle" role="status">Choose a container and run, then load logs. Nothing is read until you do.</div>
   <div class="inv-log-error" id="inv-log-error" role="alert" hidden></div>
+  <a class="inv-log-refresh" id="inv-log-refresh" href="{{.EvidenceTabHref}}" hidden>Refresh investigation</a>
   <pre class="inv-log-output inv-wrap" id="inv-log-output" tabindex="0" aria-label="Loaded container log lines" hidden></pre>
   <div class="inv-log-meta">
     <span id="inv-log-count"></span>

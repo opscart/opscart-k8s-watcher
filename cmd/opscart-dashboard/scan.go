@@ -14,6 +14,7 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/billing"
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/scanner"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	corev1 "k8s.io/api/core/v1"
@@ -81,12 +82,20 @@ type clusterScan struct {
 	AllWorkloads []models.WorkloadRef
 
 	// PodWorkloads is the confirmed pod -> owning workload map from the
-	// same pod enumeration, keyed by "namespace/podName". This is the
-	// single source of truth for pod ownership — used instead of
-	// name-pattern matching (store.OwnerNameFromPod + prefix checks),
-	// which cannot distinguish a real StatefulSet replica from an
-	// unrelated pod sharing its naming pattern.
+	// same pod enumeration, keyed by "namespace/podName", derived from
+	// podIdentities' resolution — never from name-pattern matching
+	// (store.OwnerNameFromPod + prefix checks), which cannot distinguish a
+	// real StatefulSet replica from an unrelated pod sharing its naming
+	// pattern. Standalone pods have no entry.
 	PodWorkloads map[string]models.WorkloadRef
+
+	// owners is this pass's ownership evidence (the snapshot's ReplicaSets
+	// and Jobs) and podIdentities every snapshot Pod resolved once against
+	// it, keyed by ownership.PodKey. podIdentities is the single source of
+	// workload identity for pod-scoped findings: War Room, incident
+	// fingerprints, AI evidence and investigation. See workload_identity.go.
+	owners        *ownership.Index
+	podIdentities map[string]ownership.Identity
 
 	// namespaceCount is the authoritative Kubernetes namespace inventory
 	// size for this pass — len(resources.Namespaces) from the same

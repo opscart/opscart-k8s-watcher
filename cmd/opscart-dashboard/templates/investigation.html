@@ -7,7 +7,9 @@
 {{template "base" .}}
 <link rel="stylesheet" href="/static/dashboard.css">
 <link rel="stylesheet" href="/static/investigation.css">
+{{if .LiveWorkload}}<link rel="stylesheet" href="/static/investigation_intelligence.css">{{end}}
 <script defer src="/static/investigation.js"></script>
+{{if .LiveWorkload}}<script defer src="/static/investigation_intelligence.js"></script>{{end}}
 {{if .LogsAvailable}}<script defer src="/static/investigation_logs.js"></script>{{end}}
 </head>
 <body>
@@ -49,13 +51,17 @@
   {{template "inv-commands" (unrepresentedCommands .Commands .Hints)}}
 
   {{else}}
+  {{with .StaleFinding}}
+  <div class="inv-notice" role="status" data-stale-finding>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
+    <p><strong>This {{.Requested}} finding is not in OpsCart's latest scan.</strong> The evidence below is what Kubernetes reports for the pod now; OpsCart does not read its logs for this finding.
+    {{if .Current}}The latest scan lists {{range $i, $c := .Current}}{{if $i}}, {{end}}<a href="{{$c.Href}}">{{$c.Label}}</a>{{end}} for a pod of this name. Open it to investigate the current finding.{{else}}The latest scan lists no finding for a pod of this name.{{end}}</p>
+  </div>
+  {{end}}
+  {{template "inv-intelligence" .}}
   {{template "inv-summary" .}}
-  {{/* Insertion point for future local investigation results (observations,
-       application-reported failures, correlated findings, evidence gaps, next
-       check, partial coverage). They belong between the summary and the logs. */}}
   {{template "inv-logs" .}}
   {{template "inv-supporting" .}}
-  {{template "inv-hints" .FollowUpHints}}
   {{template "inv-blast" .}}
   {{template "inv-related" .}}
   {{template "inv-timeline" .}}

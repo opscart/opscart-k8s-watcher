@@ -61,7 +61,7 @@ func TestProbeInvestigationHints(t *testing.T) {
 		if got := titles(hints); len(got) != 2 || got[0] != current || got[1] != inspect {
 			t.Fatalf("hints = %v", got)
 		}
-		if hints[0].Command != "kubectl logs checkout-5d8f7c9b6-xk2lp -n shop -c app" {
+		if hints[0].Command != "kubectl logs 'checkout-5d8f7c9b6-xk2lp' -n 'shop' -c 'app'" {
 			t.Errorf("command = %q", hints[0].Command)
 		}
 	})
@@ -71,7 +71,7 @@ func TestProbeInvestigationHints(t *testing.T) {
 		if got := titles(hints); len(got) != 2 || got[0] != inspect || got[1] != previous {
 			t.Fatalf("hints = %v", got)
 		}
-		if !strings.HasSuffix(hints[1].Command, "-c app --previous") {
+		if !strings.HasSuffix(hints[1].Command, "-c 'app' --previous") {
 			t.Errorf("command = %q", hints[1].Command)
 		}
 	})
@@ -86,7 +86,7 @@ func TestProbeInvestigationHints(t *testing.T) {
 		if got := titles(hints); len(got) != 1 || got[0] != inspect {
 			t.Fatalf("hints = %v", got)
 		}
-		if hints[0].Command != "kubectl describe pod checkout-5d8f7c9b6-xk2lp -n shop" {
+		if hints[0].Command != "kubectl describe pod 'checkout-5d8f7c9b6-xk2lp' -n 'shop'" {
 			t.Errorf("command = %q", hints[0].Command)
 		}
 	})

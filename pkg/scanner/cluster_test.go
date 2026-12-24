@@ -308,3 +308,39 @@ func TestPodFailedControllerListErrorsFailOpen(t *testing.T) {
 		})
 	}
 }
+
+// The CLI marks a Pod-scoped pod (no controller, or an untrustworthy one) so
+// its incident uses the same Pod-scope key as the dashboard; a pod with a
+// well-formed controller reference is never marked, even without the
+// controller's own evidence.
+func TestAnalyzePodMarksOnlyPodScopedPods(t *testing.T) {
+	crashLooping := func(name string, refs ...metav1.OwnerReference) corev1.Pod {
+		return corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "lab", Name: name, OwnerReferences: refs},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "app", RestartCount: 12,
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			}}},
+		}
+	}
+	controller := true
+	s := &Scanner{}
+	standalone := s.analyzePodForIssues(crashLooping("trace-lab-1796224596"))
+	standalone = append(standalone, s.analyzePodForIssues(crashLooping("api-7d8f9c6b5-x2k4q",
+		metav1.OwnerReference{Kind: "ReplicaSet", Name: "api-7d8f9c6b5", Controller: &controller}))...) // no UID: malformed
+	controlled := s.analyzePodForIssues(crashLooping("trace-lab-6c9d8f7b5-x2k4q",
+		metav1.OwnerReference{Kind: "ReplicaSet", Name: "trace-lab-6c9d8f7b5", UID: "rs", Controller: &controller}))
+	if len(standalone) == 0 || len(controlled) == 0 {
+		t.Fatalf("expected findings, got %d and %d", len(standalone), len(controlled))
+	}
+	for _, issue := range standalone {
+		if !issue.PodScoped {
+			t.Fatalf("standalone pod finding not marked: %+v", issue)
+		}
+	}
+	for _, issue := range controlled {
+		if issue.PodScoped {
+			t.Fatalf("controlled pod finding marked standalone: %+v", issue)
+		}
+	}
+}

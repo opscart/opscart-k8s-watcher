@@ -46,6 +46,9 @@ type EvidenceItem struct {
 	// PodEventKey matches scan and live observations within one request only.
 	// Local provenance, excluded from the provider payload and stable hash.
 	PodEventKey string `json:"-"`
+	// EventContainer is the container a kubelet event names. It decides locally
+	// which claims an event supports and is never sent.
+	EventContainer string `json:"-"`
 }
 
 // AnalysisRequest contains only the issue identity and evidence eligible for

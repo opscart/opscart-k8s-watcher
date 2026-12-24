@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -468,6 +469,13 @@ func (s *Scanner) analyzePodForIssuesWithOwners(pod corev1.Pod, jobOwners map[st
 		}
 	}
 
+	// Pod scope is decided from the pod's own owner references alone, so
+	// this needs no ReplicaSet or Job evidence and matches the dashboard.
+	if ownership.Resolve(&pod, nil).PodScoped() {
+		for i := range issues {
+			issues[i].PodScoped = true
+		}
+	}
 	return issues
 }
 

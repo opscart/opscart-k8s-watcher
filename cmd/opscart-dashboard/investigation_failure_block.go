@@ -8,10 +8,11 @@ import (
 	"unicode/utf8"
 )
 
-// PROTOTYPE, local only. selectFailureBlocks reads the same bounded log bytes the
-// first investigation request already reads and groups them into short failure
-// blocks. Nothing calls it from the request path: the selected raw text is not
-// sanitized, so it must stay in memory and never be logged, persisted or sent.
+// selectFailureBlocks reads the same bounded log bytes the first investigation
+// request already reads and groups them into short failure blocks. It is the
+// only block selector: failureContextExcerpt (failure_context.go) sanitizes its
+// selection into the provider excerpt. The selected raw text is not sanitized,
+// so it must stay in memory and never be logged, persisted or sent as is.
 //
 // Grouping uses only generic structure: record starts (explicit severity or
 // termination markers, exception-form lines), continuation lines (indentation,
@@ -29,7 +30,7 @@ const (
 type failureBlock struct {
 	Lines     []string // selected raw lines in log order
 	Positions []int    // source line index (0-based) of each selected line
-	After     []string // text that belongs directly after each selected line: its top stack frame, or a Python traceback's failing frame and expression
+	After     []string // text that belongs directly after each selected line: its top stack frame, or a Python traceback's failing frame
 	Start     int      // first and last source line of the block, inclusive; a
 	End       int      // native status that follows a native header is included
 	Omitted   int      // continuation lines of the block that were not selected
@@ -80,10 +81,11 @@ type openBlock struct {
 	omitted   int
 	truncated bool
 	// topFrame[0] is the first stack frame under the header, topFrame[i+1] the one
-	// under cause i; pyFrame is a Python traceback's last frame and its code lines.
+	// under cause i; pyFrame is a Python traceback's last frame, never its code lines.
 	topFrame   []string
 	awaitFrame int // index in topFrame still waiting for its frame, -1 when none
-	pyFrame    []string
+	pyFrame    string
+	source     bool // the previous line was an unindented Python frame, whose code line follows
 }
 
 func selectFailureBlocks(data []byte) failureSelection {
@@ -131,6 +133,7 @@ func selectFailureBlocks(data []byte) failureSelection {
 			if role, next, ok := continuation(text, indented, state, cur); ok {
 				state = next
 				cur.end = lineNo
+				cur.source = !indented && pythonFrame.MatchString(text)
 				switch {
 				case role == "cause":
 					cur.causes = append(cur.causes, text)
@@ -163,15 +166,13 @@ func selectFailureBlocks(data []byte) failureSelection {
 }
 
 // noteDetail records the first stack frame under the current header or cause, and a
-// Python traceback's most recent frame with its code and caret lines.
+// Python traceback's most recent frame. Code and caret lines are not kept.
 func (b *openBlock) noteDetail(text string) {
 	switch {
 	case strings.HasPrefix(text, "at ") && b.awaitFrame >= 0 && b.awaitFrame < len(b.topFrame) && b.topFrame[b.awaitFrame] == "":
 		b.topFrame[b.awaitFrame] = text
 	case pythonFrame.MatchString(text):
-		b.pyFrame = []string{text}
-	case len(b.pyFrame) > 0 && len(b.pyFrame) < 3:
-		b.pyFrame = append(b.pyFrame, text)
+		b.pyFrame = text
 	}
 }
 
@@ -193,6 +194,10 @@ func continuation(text string, indented bool, state stackState, cur *openBlock) 
 	switch {
 	case indented:
 		return "detail", state, true
+	case state == stackPython && pythonFrame.MatchString(text):
+		return "detail", state, true // a shipper that strips indentation
+	case state == stackPython && cur.source && !exceptionForm.MatchString(text):
+		return "detail", state, true // the statement the frame above it runs
 	case causeLine.MatchString(text):
 		return "cause", state, true
 	case frameLine.MatchString(text):
@@ -229,8 +234,8 @@ func compactFailureBlocks(blocks []*openBlock) failureSelection {
 	for _, b := range blocks {
 		lines, positions := []string{b.header}, []int{b.start}
 		after := []string{b.topFrame[0]}
-		if len(b.pyFrame) > 0 {
-			after[0] = strings.Join(b.pyFrame, "\n")
+		if b.pyFrame != "" {
+			after[0] = b.pyFrame
 		}
 		for _, i := range keptCauses(b) {
 			lines = append(lines, b.causes[i])

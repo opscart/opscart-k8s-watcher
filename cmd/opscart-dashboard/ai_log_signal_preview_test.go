@@ -33,7 +33,11 @@ func aiLogSignalsCrashFixture(cluster string, appRestarts int32, appCrashLooping
 	const namespace = "payments"
 	const podName = "payments-0"
 
-	appStatus := corev1.ContainerStatus{Name: "app", RestartCount: appRestarts, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	appStatus := corev1.ContainerStatus{Name: "app", RestartCount: appRestarts, Ready: true, ContainerID: "containerd://app-now",
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	if appRestarts > 0 {
+		appStatus.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ContainerID: "containerd://app-before"}
+	}
 	if appCrashLooping {
 		appStatus.Ready = false
 		appStatus.State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
@@ -42,8 +46,10 @@ func aiLogSignalsCrashFixture(cluster string, appRestarts int32, appCrashLooping
 	statuses := []corev1.ContainerStatus{appStatus}
 	if includeIstioProxy {
 		containers = append(containers, corev1.Container{Name: istioProxyContainerName})
-		istioStatus := corev1.ContainerStatus{Name: istioProxyContainerName, RestartCount: istioRestarts, Ready: true}
+		istioStatus := corev1.ContainerStatus{Name: istioProxyContainerName, RestartCount: istioRestarts, Ready: true,
+			ContainerID: "containerd://proxy-now", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
 		if istioRestarts > 0 {
+			istioStatus.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ContainerID: "containerd://proxy-before"}
 			istioStatus.State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
 			istioStatus.Ready = false
 		}
@@ -362,7 +368,7 @@ func TestHandleAILogSignalsPreviewCooldownRejectsRapidRepeat(t *testing.T) {
 }
 
 func TestCurrentContainerTokenFailure(t *testing.T) {
-	for _, detail := range []string{"invalid_client: simulated client secret expired", "invalid_client", "invalid_client: client secret expired yesterday? no"} {
+	for _, detail := range []string{"invalid_client: client secret expired", "invalid_client: simulated client secret expired", "invalid_client", "invalid_client: client secret expired yesterday? no"} {
 		t.Run(detail, func(t *testing.T) {
 			scan, db, pod := aiLogSignalsCrashFixture("prod", 0, false, false, 0)
 			pod.Status.ContainerStatuses[0].Ready = false
@@ -400,7 +406,7 @@ func TestCurrentContainerTokenFailure(t *testing.T) {
 			if !containsAll(item.Details, "source=current_container", "token_acquisition_http_401=1", "raw_lines_included=0") || strings.Contains(item.Details, "private-sentinel") || !strings.Contains(item.Summary, "current container") {
 				t.Fatal(item)
 			}
-			if got := strings.Contains(item.Details, "credential_expired_reported=1"); got != (detail == "invalid_client: simulated client secret expired") {
+			if got := strings.Contains(item.Details, "credential_expired_reported=1"); got != (detail == "invalid_client: client secret expired") {
 				t.Fatal(item)
 			}
 		})

@@ -101,7 +101,7 @@
 .inv-ai .ai-unsent {border-radius:999px;padding:.05rem .55rem;font-size:.74rem;font-weight:700;color:var(--yellow);border:1px solid color-mix(in srgb,var(--yellow) 50%,transparent)}
 /* Delivery state of a previewed request. */
 .inv-ai .ai-unsent[data-delivery=sending] {color:#b9c4ff;border-color:color-mix(in srgb,#b9c4ff 50%,transparent)}
-.inv-ai .ai-unsent[data-delivery=unconfirmed] {color:var(--red);border-color:color-mix(in srgb,var(--red) 50%,transparent)}
+.inv-ai .ai-unsent[data-delivery=unconfirmed],.inv-ai .ai-unsent[data-delivery=responded] {color:var(--red);border-color:color-mix(in srgb,var(--red) 50%,transparent)}
 /* Expand all / Collapse all for one evidence list. */
 .inv-ai .ai-ev-head {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.2rem .8rem}
 .inv-ai .ai-ev-tools {display:flex;gap:.8rem;margin:0 0 .3rem}

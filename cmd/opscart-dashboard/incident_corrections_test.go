@@ -73,7 +73,7 @@ func TestNamespaceInvestigationUsesEvaluateWording(t *testing.T) {
 	if len(hints) == 0 || hints[0].Title != "Evaluate a default-deny NetworkPolicy" {
 		t.Fatalf("unexpected first hint: %+v", hints)
 	}
-	if hints[0].Command != "kubectl get networkpolicies -n monitoring" {
+	if hints[0].Command != "kubectl get networkpolicies -n 'monitoring'" {
 		t.Fatalf("read-only command changed: %q", hints[0].Command)
 	}
 }

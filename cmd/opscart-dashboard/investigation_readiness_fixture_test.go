@@ -43,7 +43,11 @@ func readinessPodFixture() *corev1.Pod {
 	secret := []corev1.EnvVar{{Name: "TOKEN", Value: rSentinel}}
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: rNamespace, Name: rPod, UID: rUID,
-			Annotations: map[string]string{"note": rSentinel}},
+			Annotations: map[string]string{"note": rSentinel},
+			// A Deployment replica: controller-owned, so its incident key is
+			// the legacy workload key rFingerprint (store.IncidentFingerprint).
+			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "checkout-7d9f8b6c5d",
+				UID: "rs-checkout-7d9f8b6c5d", Controller: &[]bool{true}[0]}}},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{
 			{Name: "app", Image: "registry/" + rSentinel, Env: secret,
 				Command: []string{"run", "--token=" + rSentinel}},

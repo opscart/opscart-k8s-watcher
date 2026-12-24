@@ -4,19 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
 const maxLogExcerptBytes = 384
 
-var (
-	excerptLabel  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
-	apiVersion    = regexp.MustCompile(`^v[0-9]{1,3}$`)
-	javaFailure   = regexp.MustCompile(`^(Caused by: |Suppressed: )?(?:[a-zA-Z_$][[:word:]$]*\.)*([A-Z][a-zA-Z0-9$]{0,70}(?:Exception|Error|Failure))(?::|$)`)
-	identityError = regexp.MustCompile(`^invalid_client: (?:simulated )?client secret (has )?expired[.!]?$`)
-)
+var javaFailure = regexp.MustCompile(`^(Caused by: |Suppressed: )?(?:[a-zA-Z_$][[:word:]$]*\.)*([A-Z][a-zA-Z0-9$]{0,70}(?:Exception|Error|Failure))(?::|$)`)
 
 // sanitizedLogExcerpt retains evidence from recognized log structures. Unknown
 // message text and field values may contain credentials or patient information.
@@ -198,25 +194,18 @@ func sanitizedLogEntry(line string) excerptEntry {
 		}
 	}
 	var fields map[string]string
+	var ok bool
 	if strings.HasPrefix(line, "{") {
-		var record map[string]json.RawMessage
-		if json.Unmarshal([]byte(line), &record) != nil {
+		if fields, ok = logsignal.JSONRequestFields(line); !ok {
 			return excerptEntry{}
 		}
-		fields = make(map[string]string)
-		for _, key := range []string{"operation", "direction", "dependency", "method", "route", "status", "detail"} {
-			var value string
-			if raw := record[key]; raw != nil {
-				if json.Unmarshal(raw, &value) == nil {
-					fields[key] = value
-				} else if key == "status" {
-					fields[key] = string(raw)
-				}
-			}
-		}
-		if raw := record["message"]; raw != nil && len(fields) == 0 {
+		if len(fields) == 0 {
+			// A record without request fields can still carry a Java trace in
+			// its message; only the cause relations survive.
+			var record map[string]json.RawMessage
 			var message string
-			if json.Unmarshal(raw, &message) == nil {
+			if json.Unmarshal([]byte(line), &record) == nil && record["message"] != nil &&
+				json.Unmarshal(record["message"], &message) == nil {
 				var causes []string
 				for _, part := range strings.Split(message, "\n") {
 					if cause, ok := sanitizedJavaCause(strings.TrimSpace(part)); ok {
@@ -236,57 +225,15 @@ func sanitizedLogEntry(line string) excerptEntry {
 		if cause, ok := sanitizedJavaCause(line); ok {
 			return cause
 		}
-		fields = make(map[string]string)
-		// Consume only a leading sequence of key=value fields. Never extract
-		// apparent fields from a quoted message or arbitrary trailing prose.
-		for line != "" {
-			key, remaining, ok := strings.Cut(line, "=")
-			if !ok || !excerptLabel.MatchString(key) {
-				break
-			}
-			if key == "detail" {
-				fields[key] = remaining
-				break
-			}
-			if strings.HasPrefix(remaining, "\"") || strings.HasPrefix(remaining, "'") {
-				break
-			}
-			var value string
-			value, line, _ = strings.Cut(remaining, " ")
-			line = strings.TrimLeft(line, " ")
-			if _, duplicate := fields[key]; duplicate {
-				return excerptEntry{}
-			}
-			fields[key] = value
+		if fields, ok = logsignal.LeadingFields(line); !ok {
+			return excerptEntry{}
 		}
 	}
-
-	status, err := strconv.Atoi(fields["status"])
-	if err != nil || len(fields["status"]) != 3 || status < 400 || status > 599 {
+	request, ok := logsignal.NewRequest(fields)
+	if !ok {
 		return excerptEntry{}
 	}
-	var result []string
-	if v := fields["operation"]; safeLogLabel(v) {
-		result = append(result, "operation="+v)
-	}
-	if v := fields["direction"]; v == "outbound" || v == "inbound" {
-		result = append(result, "direction="+v)
-	}
-	if v := fields["dependency"]; safeLogLabel(v) {
-		result = append(result, "dependency="+v)
-	}
-	switch method := fields["method"]; method {
-	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
-		result = append(result, "method="+method)
-	}
-	if route := sanitizedRoute(fields["route"]); route != "" {
-		result = append(result, "route="+route)
-	}
-	result = append(result, "status="+fields["status"])
-	if identityError.MatchString(fields["detail"]) {
-		result = append(result, "detail=invalid_client: client secret expired")
-	}
-	return excerptEntry{text: strings.Join(result, " ")}
+	return excerptEntry{text: request.String()}
 }
 
 // Class names and nested-cause relations retain unfamiliar JVM failure types.
@@ -298,46 +245,4 @@ func sanitizedJavaCause(line string) (excerptEntry, bool) {
 		return excerptEntry{}, false
 	}
 	return excerptEntry{cause: label, operation: operation, diag: diag}, true
-}
-
-func safeLogLabel(s string) bool {
-	if !excerptLabel.MatchString(s) {
-		return false
-	}
-	// Standard credential formats can also conform to the service-label grammar.
-	for _, prefix := range []string{"sk-", "sk_", "ghp_", "gho_", "github_pat_", "xox", "eyj", "akia", "asia"} {
-		if strings.HasPrefix(s, prefix) {
-			return false
-		}
-	}
-	return true
-}
-
-// Retain the API version and resource collection. Subsequent segments may
-// be record IDs, names or other user data. Queries/fragments are never sent.
-func sanitizedRoute(raw string) string {
-	path, _, _ := strings.Cut(raw, "?")
-	path, _, _ = strings.Cut(path, "#")
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	result := ""
-	if apiVersion.MatchString(parts[0]) {
-		result = "/" + parts[0]
-		parts = parts[1:]
-	}
-	if len(parts) > 0 && parts[0] != "" {
-		if !safeLogLabel(parts[0]) {
-			return ""
-		}
-		result += "/" + parts[0]
-		if len(parts) > 1 {
-			result += "/[redacted]"
-		}
-	}
-	if result == "" {
-		return "/"
-	}
-	return result
 }

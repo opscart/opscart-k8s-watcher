@@ -88,7 +88,7 @@ func TestIncidentDecisionProviderBoundary(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 			t.Fatal(err)
 		}
-		if wire.Text.Format.Name != "opscart_incident_decision" || !wire.Text.Format.Strict || wire.Instructions != incidentInstructions {
+		if wire.Text.Format.Name != "opscart_incident_decision" || !wire.Text.Format.Strict || wire.Instructions != incidentInstructions(req) {
 			t.Fatal("incorrect incident contract")
 		}
 		var sent struct {
@@ -123,7 +123,7 @@ func TestIncidentDecisionProviderBoundary(t *testing.T) {
 		key   string
 		value any
 	}{
-		{"action_kind", "guess"}, {"finding_sources", []int{3}}, {"action_sources", []int{}}, {"verify", strings.Repeat("x", 211)},
+		{"action_kind", "guess"}, {"finding_sources", []int{3}}, {"action_sources", []int{}}, {"verify", strings.Repeat("x", maxDecisionVerifyBytes+1)},
 	} {
 		original := decision[tc.key]
 		decision[tc.key] = tc.value

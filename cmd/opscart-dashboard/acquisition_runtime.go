@@ -332,7 +332,7 @@ func persistAnalysis(state *dashboardState, scan *clusterScan, start time.Time, 
 			"message":           is.Message,
 		})
 		incidents = append(incidents, store.IncidentData{
-			Fingerprint:  store.WorkloadFingerprintForPod(is.Namespace, is.Resource, is.Type),
+			Fingerprint:  scan.incidentFingerprint(is),
 			Namespace:    is.Namespace,
 			Resource:     is.Resource,
 			IssueType:    is.Type,

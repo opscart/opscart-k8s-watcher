@@ -1,0 +1,414 @@
+package main
+
+import (
+	"bytes"
+	"log"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
+)
+
+// OpsCart Intelligence is the Evidence page's presentation of one unified
+// local investigation (localDiagnosisView). The page renders it from the
+// Kubernetes-only diagnosis; the local analysis endpoint renders the same
+// template from the combined diagnosis, so the first and the updated panel
+// never diverge. It interprets nothing: findings, their order, their
+// relations, actions and limits are the engine's. It only chooses compact
+// titles and labels for engine codes and structured values, and never reads
+// the engine's sentences to decide anything.
+
+// intelligencePanel is one rendering of the panel body. The default view
+// is the engine's decision: the primary finding (Headline, Summary,
+// Caveat), the one action that addresses it, its Kubernetes impact and the
+// recovery check. Everything else the engine concluded is kept for the
+// supporting evidence the operator can expand.
+type intelligencePanel struct {
+	State        string // diagnosed, undiagnosed or unavailable
+	Outcome      string // the engine outcome, for styling
+	OutcomeLabel string
+	Coverage     string
+	Analyzed     string // the analyzed execution, named as the log viewer names it
+	LogStats     string // what the analysis examined and recognized
+	LogNotice    string // a requested read that yielded nothing to interpret
+	LogNoticeBad bool   // the read failed rather than yielded nothing
+	Headline     string
+	Summary      string         // one or two sentences about the primary finding
+	Detail       string         // the engine's full statement, when Summary condenses it
+	Caveat       string         // what the evidence leaves open that the summary must not hide
+	Reported     *intelReported // the application's own explanation, or why none is shown
+	Output       *intelReported // the run's last output, when no failure was recognized in it
+	FromLogs     bool
+	Observed     string   // undiagnosed: what Kubernetes reports for the focus container
+	Facts        []string // and the observation's own statements
+	Action       *intelAction
+	ActionLabel  string // Recommended action for an established remediation, else Next check
+	Impact       []string
+	Verify       string
+	Supporting   []intelFinding
+	Relations    []intelRelation
+	OtherReports []intelFinding // other failures the log reports, with their reasons
+	OtherChecks  []intelAction
+	OtherVerify  []string
+	Limits       []string
+	Refs         []intelRef
+	Analysis     intelAnalysis
+}
+
+type intelFinding struct {
+	Title    string
+	Summary  string
+	Tag      string // how the evidence stands, when not simply observed
+	FromLogs bool
+	Reported *intelReported
+}
+
+type intelRelation struct {
+	Kind  string // the engine's relationship
+	Label string
+	Text  string
+	About string // the two findings it relates
+}
+
+type intelAction struct {
+	Summary     string
+	Command     string
+	CommandNote string
+}
+
+// intelRef links an evidence label to the page section that shows it. A
+// log reference also names the run so the viewer can select it.
+type intelRef struct {
+	Label, Href, Container, Run string
+}
+
+// intelAnalysis is the explicit local log analysis offer: the request
+// fields the endpoint binds to and the runs the backend listed as readable.
+type intelAnalysis struct {
+	Permitted                          bool
+	Unavailable                        string // why nothing can be analyzed
+	Again                              bool
+	Type, Namespace, Pod, PodUID, Work string
+	Action                             string
+	Targets                            []intelTarget
+}
+
+type intelTarget struct {
+	Label, Container, Run, ContainerID string
+	Selected                           bool
+}
+
+const intelMaxRefs = 8
+
+// newIntelligencePanel presents v for the investigation of issueType.
+// focus describes the focus container from the same pod read; its headline
+// and facts are shown only when no rule explains the evidence. A nil v is an
+// unavailable diagnosis.
+func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investigationPageData, active bool) intelligencePanel {
+	p := intelligencePanel{State: "unavailable", OutcomeLabel: "Analysis unavailable", Coverage: "Limited available evidence",
+		Observed: focus.FailureHeadline(), Facts: focus.SummaryFacts()}
+	if v == nil {
+		p.Headline = "Local analysis is not available for this pod"
+		return p
+	}
+	p.Analysis = newIntelAnalysis(v, issueType, focus.ContainerName, active)
+	p.Coverage, p.Analyzed, p.LogStats = coverageOf(v)
+	p.LogNotice, p.LogNoticeBad = logNotice(v.Logs, logFindings(v))
+	switch {
+	case !v.Available:
+		p.Headline = "Local analysis could not use the collected evidence"
+	case !v.Matched:
+		p.State, p.OutcomeLabel = "undiagnosed", "No local diagnosis"
+		p.Headline = "No local rule explains this state"
+	default:
+		p.State, p.Outcome, p.OutcomeLabel = "diagnosed", v.Outcome, outcomeLabel(v.Outcome)
+		p.present(v)
+	}
+	p.Output = newIntelOutput(v.Logs)
+	p.Limits = limitTexts(v.Limits, p.LogNotice != "")
+	if slices.ContainsFunc(p.Relations, func(r intelRelation) bool { return r.Kind == string(investigation.RelationPossible) }) {
+		// The possible relationship already says the cause is unverified.
+		p.Limits = slices.DeleteFunc(p.Limits, func(t string) bool { return t == gapTexts[investigation.GapCauseUnverified] })
+	}
+	return p
+}
+
+// present fills the decision and the supporting evidence of a matched
+// diagnosis. The engine chose the primary finding, its action, impact and
+// recovery check; this only words them.
+func (p *intelligencePanel) present(v *localDiagnosisView) {
+	ix := newIntelIndex(v.Result)
+	statements := map[string]bool{}
+	for _, rel := range v.Relations {
+		if rel.Statement != "" {
+			statements[rel.Statement] = true
+		}
+	}
+	findings := v.Result.Findings
+	primary := findings[0]
+	p.Headline, p.FromLogs = ix.title(primary), ix.fromLogs(primary)
+	p.Summary = ix.brief(primary)
+	if p.Summary != primary.Summary {
+		p.Detail = primary.Summary
+	}
+	p.Reported, p.OtherReports = ix.reported(primary), ix.otherReports(primary)
+	shown := []investigation.Finding{primary}
+	for _, f := range findings[1:] {
+		if statements[f.ID] {
+			continue // the relation presents it
+		}
+		shown = append(shown, f)
+		p.Supporting = append(p.Supporting, intelFinding{Title: ix.title(f), Summary: f.Summary, Tag: strengthTag(f.Strength), FromLogs: ix.fromLogs(f), Reported: ix.reported(f)})
+	}
+	for _, rel := range v.Relations {
+		if r, ok := ix.relation(rel); ok {
+			p.Relations = append(p.Relations, r)
+		}
+	}
+	var chosen, verified string
+	if dec := v.Decision; dec != nil {
+		p.Impact = ix.impact(primary, dec.Impact)
+		p.Caveat = ix.caveat(primary, dec.Impact, v.Relations)
+		if a := dec.Action; a != nil {
+			action := intelActionOf(*a)
+			action.Summary = withoutLocation(action.Summary, p.Headline)
+			p.Action, p.ActionLabel, chosen = &action, "Next check", a.Summary
+			if dec.ActionKind == string(investigation.ActionRemediation) {
+				p.ActionLabel = "Recommended action"
+			}
+		}
+		if dec.Verify != nil {
+			p.Verify, verified = dec.Verify.Summary, dec.Verify.Summary
+		}
+	}
+	for _, a := range append(slices.Clone(v.Next), v.Remedy...) {
+		if a.Summary != chosen {
+			p.OtherChecks = append(p.OtherChecks, intelActionOf(a))
+		}
+	}
+	for _, a := range v.Verify {
+		if a.Summary != verified && !slices.Contains(p.OtherVerify, a.Summary) {
+			p.OtherVerify = append(p.OtherVerify, a.Summary)
+		}
+	}
+	p.Refs = ix.refs(shown, v.Logs)
+}
+
+func intelActionOf(a diagAction) intelAction {
+	return intelAction{Summary: a.Summary, Command: a.Command, CommandNote: a.CommandNote}
+}
+
+func outcomeLabel(o string) string {
+	switch investigation.Outcome(o) {
+	case investigation.OutcomeSupported:
+		return "Supported finding"
+	case investigation.OutcomePartial:
+		return "Partial diagnosis"
+	case investigation.OutcomeInsufficient:
+		return "Insufficient evidence"
+	}
+	return "Diagnosis"
+}
+
+// coverageOf says which evidence the diagnosis rests on, which execution's
+// log was examined, and what the examination found. A read that was not
+// examined adds nothing.
+func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
+	if !v.Logs.Analyzed {
+		if !v.Available || v.Collect.Status != "complete" {
+			return "Limited available evidence", "", ""
+		}
+		return "Kubernetes evidence only", "", ""
+	}
+	init := slices.ContainsFunc(v.Targets, func(t diagLogTarget) bool { return t.Init && t.Container == v.Logs.Container })
+	coverage = "Kubernetes + " + v.Logs.Run + " run logs"
+	if init {
+		coverage = "Kubernetes + init container logs"
+	}
+	analyzed = capitalize(v.Logs.Run) + " run of " + containerNoun(v.Logs.Container, init)
+	if _, when, ok := strings.Cut(v.Logs.RunLabel, " · "); ok {
+		analyzed += " · " + when
+	}
+	stats = countNoun(v.Logs.Lines, "line", "lines") + " examined"
+	if v.Logs.Lines > 0 {
+		// A recognized line is a classifier signal; a log finding is what a
+		// rule concluded from signals. They are counted apart.
+		signals := "no signal recognized"
+		if v.Logs.Recognized > 0 {
+			signals = countNoun(v.Logs.Recognized, "signal", "signals") + " recognized"
+		}
+		findings := "no log finding"
+		if n := logFindings(v); n > 0 {
+			findings = countNoun(n, "log finding", "log findings")
+		}
+		stats += ", " + signals + " · " + findings
+	}
+	if v.Logs.Truncated || v.Logs.Lines >= int(investigationLogTailLines) {
+		stats += " · bounded read"
+	}
+	return coverage, analyzed, stats
+}
+
+// logFindings counts the findings the panel shows that cite application
+// log evidence; a relation's own statement is presented as the relation.
+func logFindings(v *localDiagnosisView) int {
+	ix, n := newIntelIndex(v.Result), 0
+	for _, f := range v.Result.Findings {
+		if ix.fromLogs(f) && !slices.ContainsFunc(v.Relations, func(r diagRelation) bool { return r.Statement == f.ID }) {
+			n++
+		}
+	}
+	return n
+}
+
+// logNotice explains a requested analysis that did not interpret the run:
+// a failed read is never presented as analyzed, and logs that support no
+// finding are never presented as healthy, whether or not the classifier
+// recognized signals in them.
+func logNotice(l diagLogStatus, findings int) (string, bool) {
+	if l.Access != string(investigation.LogsRequested) {
+		return "", false
+	}
+	switch investigation.ReadOutcome(l.Outcome) {
+	case investigation.ReadLines:
+		switch {
+		case findings > 0:
+			return "", false
+		case l.Recognized == 0:
+			return "Logs were examined, but OpsCart recognized no failure it can interpret. That is not evidence of a healthy application.", false
+		}
+		return "OpsCart recognized " + countNoun(l.Recognized, "signal", "signals") + " in the log, but none supports a finding it can interpret. That is not evidence of a healthy application.", false
+	case investigation.ReadEmpty:
+		return "The selected run produced no log output, so there was nothing to analyze.", false
+	case investigation.ReadDenied:
+		return "Log analysis could not read the logs: access was denied. The Kubernetes diagnosis is unchanged.", true
+	case investigation.ReadTimeout:
+		return "The log read timed out, so the logs were not analyzed. The Kubernetes diagnosis is unchanged.", true
+	case investigation.ReadUnavailable:
+		return "Kubernetes retains no log for the selected run, so nothing was analyzed.", true
+	case investigation.ReadUnattributed:
+		return "The container restarted during analysis, so the log could not be attributed to the selected run and was discarded. Refresh the investigation and analyze again.", true
+	}
+	return "The log read failed, so the logs were not analyzed. The Kubernetes diagnosis is unchanged.", true
+}
+
+// newIntelAnalysis offers the runs the backend listed for an active
+// finding. The default selection is the analyzed run, else the run a failed
+// startup or liveness probe is attributed to have ended, whose log shows why
+// the probe failed where the run that replaced it cannot, else the primary
+// finding's own run, else the run that best investigates the latest failure
+// of the primary finding's container, else any run of that container, else
+// the best run of the page's focus container (investigation_focus.go), else
+// the best run of any container; the operator can choose any listed run.
+func newIntelAnalysis(v *localDiagnosisView, issueType, focus string, active bool) intelAnalysis {
+	a := intelAnalysis{Permitted: v.Logs.Permitted, Again: v.Logs.Analyzed, Type: issueType, Namespace: v.Namespace,
+		Pod: v.Pod.Name, PodUID: v.Pod.UID, Work: v.Workload.Label}
+	switch {
+	case !a.Permitted:
+		a.Unavailable = "Application log analysis is disabled in this deployment."
+		return a
+	case !active:
+		a.Unavailable = "This finding is not in OpsCart's latest scan, so OpsCart does not read this pod's logs for it."
+		return a
+	case len(v.Targets) == 0:
+		a.Unavailable = "Kubernetes reports no container run with logs yet, so there is nothing to analyze."
+		return a
+	}
+	selected := -1
+	find := func(match func(diagLogTarget) bool) {
+		if selected < 0 {
+			selected = slices.IndexFunc(v.Targets, match)
+		}
+	}
+	if v.Logs.Analyzed {
+		find(func(t diagLogTarget) bool { return t.Container == v.Logs.Container && t.Run == v.Logs.Run })
+	}
+	if p := v.Primary; p != nil {
+		if killedByProbe(v.Result, p.Container) {
+			find(func(t diagLogTarget) bool { return t.Container == p.Container && t.Run == "previous" })
+		}
+		find(func(t diagLogTarget) bool { return t.Container == p.Container && t.Run == p.Run })
+		find(func(t diagLogTarget) bool { return t.Container == p.Container && t.preferred })
+		find(func(t diagLogTarget) bool { return t.Container == p.Container })
+	}
+	if focus != "" {
+		find(func(t diagLogTarget) bool { return t.Container == focus && t.preferred })
+	}
+	find(func(t diagLogTarget) bool { return t.preferred })
+	selected = max(selected, 0)
+	for i, t := range v.Targets {
+		label := t.Container
+		if t.Init {
+			label += " (init)"
+		}
+		a.Targets = append(a.Targets, intelTarget{Label: label + " · " + t.Run + " run", Container: t.Container,
+			Run: t.Run, ContainerID: t.ContainerID, Selected: i == selected})
+	}
+	switch t := v.Targets[selected]; {
+	case a.Again:
+		a.Action = "Analyze again"
+	case len(v.Targets) > 1:
+		a.Action = "Analyze logs locally"
+	case t.Init:
+		a.Action = "Analyze init container logs locally"
+	default:
+		a.Action = "Analyze " + t.Run + " logs locally"
+	}
+	return a
+}
+
+// killedByProbe reports that the engine attributes the end of the container's
+// previous run to a failed probe, from a Killing event within that run.
+func killedByProbe(r investigation.Result, container string) bool {
+	return container != "" && slices.ContainsFunc(r.Findings, func(f investigation.Finding) bool {
+		return f.Code == investigation.FindingProbeRestart && f.Target.Container == container
+	})
+}
+
+// intelligenceEndpoint is the local analysis URL for one cluster.
+func intelligenceEndpoint(cluster string) string {
+	return localAnalysisPath + "?cluster=" + url.QueryEscape(cluster)
+}
+
+// Intelligence is the panel of a live workload page.
+func (d investigationPageData) Intelligence() intelligencePanel {
+	return newIntelligencePanel(d.LocalDiagnosis, d.IssueType, d, d.FindingActive)
+}
+
+// IntelligenceEndpoint is where the page requests local log analysis.
+func (d investigationPageData) IntelligenceEndpoint() string {
+	return intelligenceEndpoint(d.ClusterName)
+}
+
+// AISecondOpinion reports that the AI Analysis tab can generate an analysis
+// on request; the link only navigates there.
+func (d investigationPageData) AISecondOpinion() bool {
+	return d.AIAvailable && d.AIConfigured && d.AITabHref != ""
+}
+
+// wantsIntelligencePanel reports a local analysis request from the Evidence
+// page, which asks for the panel body rather than the JSON view. The request
+// fields are the same either way.
+func wantsIntelligencePanel(r *http.Request) bool {
+	accept, _, _ := strings.Cut(r.Header.Get("Accept"), ",")
+	return strings.TrimSpace(accept) == "text/html"
+}
+
+// writeIntelligencePanel renders the panel body for an analyzed view with
+// the page's template. Its fallback describes the analyzed container from
+// the same pod and event read.
+func writeIntelligencePanel(w http.ResponseWriter, v *localDiagnosisView, issueType string, ev kubernetesEvidence, container string) {
+	focus := investigationPageData{Observation: buildInvestigationObservation(ev.pod, container),
+		FailureEvidence: buildFailureEvidence(issueType, ev.pod, container, ev.events, ev.eventsErr == nil, time.Now())}
+	var buf bytes.Buffer
+	if err := getInvestigationTmpl().ExecuteTemplate(&buf, "inv-intel-body", newIntelligencePanel(v, issueType, focus, true)); err != nil {
+		log.Printf("investigation local analysis: panel template: %v", err)
+		writeInvestigationLogError(w, http.StatusInternalServerError, "the analysis could not be presented")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
+}

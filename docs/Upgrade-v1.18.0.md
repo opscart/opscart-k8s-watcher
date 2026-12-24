@@ -35,10 +35,10 @@ data to a provider in v1.17.0 sends none until you choose a mode:
 | Mode | What may reach the provider |
 |------|-----------------------------|
 | `"off"` (default) | No log-derived data |
-| `"signals"` | Structured signals only (for example an exception class), through operator-initiated refinement |
+| `"signals"` | Structured signals only (fixed categories and counts), through operator-initiated refinement |
 | `"excerpts"` | Also bounded, sanitized log excerpts in incident investigations, when `ai.incidentEvidence=true` and `logs.enabled=true` |
 
-Signals are structured findings extracted from a log read; excerpts are
+Signals are fixed categories and counts derived from a log read; excerpts are
 sanitized log text. Quote the Helm value (`logs.transmission: "signals"`).
 Restart the dashboard after a change. Previewing evidence makes no provider
 request and shows exactly what a request would contain. See

@@ -334,9 +334,8 @@ func applyCriticalDebounce(db store.Store, clusterContext string, issues []enric
 			}
 			continue
 		}
-		owner := store.OwnerNameFromPod(issue.Name)
 		for _, reason := range criticalDebounceReasons {
-			candidates = append(candidates, store.Fingerprint(issue.Namespace, "Workload", owner, canonicalIssueType(reason)))
+			candidates = append(candidates, issueFingerprint(issue.EmergencyIssue, reason))
 		}
 	}
 	if len(candidates) == 0 {
@@ -355,9 +354,8 @@ func applyCriticalDebounce(db store.Store, clusterContext string, issues []enric
 		if alreadyCritical[podKey(issue.Namespace, issue.Name)] {
 			continue
 		}
-		owner := store.OwnerNameFromPod(issue.Name)
 		for _, reason := range criticalDebounceReasons {
-			rec, ok := history[store.Fingerprint(issue.Namespace, "Workload", owner, canonicalIssueType(reason))]
+			rec, ok := history[issueFingerprint(issue.EmergencyIssue, reason)]
 			if !ok || rec == nil || rec.Status != "active" {
 				continue
 			}
@@ -377,7 +375,7 @@ func suppressSecondaryRestartNoise(db store.Store, clusterContext string, issues
 	for _, issue := range issues {
 		t := canonicalIssueType(issue.Reason)
 		if t == "crash_loop" || t == "probe_failure" || t == "oomkilled" || t == "image_pull_backoff" {
-			active[issue.Namespace+"/"+store.OwnerNameFromPod(issue.Name)] = true
+			active[issue.Namespace+"/"+issueOwnerKey(issue.EmergencyIssue)] = true
 		}
 	}
 	var fingerprints []string
@@ -386,9 +384,9 @@ func suppressSecondaryRestartNoise(db store.Store, clusterContext string, issues
 		if issue.Reason != "HighRestartCount" {
 			continue
 		}
-		owner := store.OwnerNameFromPod(issue.Name)
+		owner := issueOwnerKey(issue.EmergencyIssue)
 		for _, typ := range []string{"crash_loop", "probe_failure", "oomkilled", "image_pull_backoff"} {
-			fp := store.Fingerprint(issue.Namespace, "Workload", owner, typ)
+			fp := issueFingerprint(issue.EmergencyIssue, typ)
 			fingerprints = append(fingerprints, fp)
 			fingerprintWorkload[fp] = issue.Namespace + "/" + owner
 		}
@@ -402,7 +400,7 @@ func suppressSecondaryRestartNoise(db store.Store, clusterContext string, issues
 	}
 	out := issues[:0]
 	for _, issue := range issues {
-		if issue.Reason == "HighRestartCount" && active[issue.Namespace+"/"+store.OwnerNameFromPod(issue.Name)] {
+		if issue.Reason == "HighRestartCount" && active[issue.Namespace+"/"+issueOwnerKey(issue.EmergencyIssue)] {
 			continue
 		}
 		out = append(out, issue)
@@ -447,10 +445,29 @@ func persistFindings(db store.Store, clusterContext, scanID string, issues []mod
 }
 
 // incidentFingerprint builds the same fingerprint identity the dashboard's
-// scan loop uses (cmd/opscart-dashboard/scan.go), so history lines up
-// across both tools when pointed at the same --db-path.
+// scan loop uses (store.IncidentFingerprint), so history lines up across
+// both tools when pointed at the same --db-path.
 func incidentFingerprint(issue models.EmergencyIssue) string {
-	return store.Fingerprint(issue.Namespace, "Workload", store.OwnerNameFromPod(issue.Name), store.CanonicalIssueType(issue.Reason))
+	return issueFingerprint(issue, issue.Reason)
+}
+
+// issueFingerprint is incidentFingerprint for another issue type of the
+// same pod. A Pod-scoped pod is keyed by its exact name; every other pod
+// keeps the legacy workload key.
+func issueFingerprint(issue models.EmergencyIssue, issueType string) string {
+	if issue.Resource == "pod" && issue.PodScoped {
+		return store.PodFingerprint(issue.Namespace, issue.Name, issueType)
+	}
+	return store.WorkloadFingerprintForPod(issue.Namespace, issue.Name, issueType)
+}
+
+// issueOwnerKey is the owner part of issueFingerprint: "Pod/<name>" for a
+// Pod-scoped pod, so it never shares a key with a workload.
+func issueOwnerKey(issue models.EmergencyIssue) string {
+	if issue.Resource == "pod" && issue.PodScoped {
+		return store.PodScope + "/" + issue.Name
+	}
+	return store.OwnerNameFromPod(issue.Name)
 }
 
 // canonicalIssueType remains as a package-local compatibility shim for the
@@ -488,7 +505,7 @@ type memoryIdentity struct {
 func findingMemoryIdentity(issue models.EmergencyIssue) memoryIdentity {
 	return memoryIdentity{
 		namespace: issue.Namespace,
-		owner:     store.OwnerNameFromPod(issue.Name),
+		owner:     issueOwnerKey(issue),
 		family:    semanticIssueFamily(store.CanonicalIssueType(issue.Reason)),
 	}
 }
@@ -496,9 +513,18 @@ func findingMemoryIdentity(issue models.EmergencyIssue) memoryIdentity {
 func storedMemoryIdentity(incident store.IncidentSummary) memoryIdentity {
 	return memoryIdentity{
 		namespace: incident.Namespace,
-		owner:     store.OwnerNameFromPod(incident.Resource),
+		owner:     storedOwnerKey(incident),
 		family:    semanticIssueFamily(incident.IssueType),
 	}
+}
+
+// storedOwnerKey is issueOwnerKey for a stored record: a Pod-scope record
+// is keyed by its exact pod, a legacy workload record by its owner segment.
+func storedOwnerKey(incident store.IncidentSummary) string {
+	if store.IsPodFingerprint(incident.Fingerprint) {
+		return store.PodScope + "/" + incident.Resource
+	}
+	return store.OwnerNameFromPod(incident.Resource)
 }
 
 func reconcileHistoricalFirstSeen(issues []models.EmergencyIssue, incidents []store.IncidentSummary) map[memoryIdentity]time.Time {

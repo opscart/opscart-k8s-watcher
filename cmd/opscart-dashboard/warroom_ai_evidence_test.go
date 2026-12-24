@@ -57,6 +57,7 @@ func warRoomAICrashFixture(cluster string, restarts int32) (*clusterScan, warRoo
 			"payments/" + pod: {Kind: "StatefulSet", Name: "payments", Namespace: "payments"},
 		},
 	}
+	scan.podIdentities = controlledIdentities(scan.PodWorkloads)
 	db := warRoomAITestStore{incidents: map[string][]store.IncidentSummary{
 		cluster: {{
 			Fingerprint: fingerprint, Namespace: "payments", Resource: pod,

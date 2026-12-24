@@ -76,7 +76,7 @@ func probeFailurePodsFromEvents(events []corev1.Event) map[string]bool {
 func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent bool) (StalePod, bool) {
 	issues := make([]models.EmergencyIssue, 0, len(pod.Status.ContainerStatuses)*2)
 	var totalRestarts int32
-	var notReady int
+	var notReady, notReadyProbed int
 	hasDirectFailure := false
 
 	newIssue := func(cs corev1.ContainerStatus, severity, reason, message string) models.EmergencyIssue {
@@ -96,6 +96,9 @@ func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent b
 		totalRestarts += cs.RestartCount
 		if !cs.Ready {
 			notReady++
+			if containerHasProbe(pod.Spec.Containers, cs.Name) {
+				notReadyProbed++
+			}
 		}
 
 		if waiting := cs.State.Waiting; waiting != nil {
@@ -117,6 +120,17 @@ func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent b
 				issues = append(issues, newIssue(cs, "high", waiting.Reason,
 					fmt.Sprintf("Cannot pull image for container %s: %s", cs.Name, waiting.Message)))
 			}
+		}
+
+		// Between two runs of a restarting container Kubernetes briefly
+		// reports the run that just ended as the current state, before the
+		// kubelet backs off and reports CrashLoopBackOff. That run is the same
+		// direct failure evidence: classifying it identically keeps the
+		// verdict from changing with the moment a scan happens to observe.
+		if terminated := cs.State.Terminated; terminated != nil && restartingAfterTermination(pod, cs) {
+			hasDirectFailure = true
+			issues = append(issues, newIssue(cs, "critical", "Error",
+				fmt.Sprintf("Container %s exited with code %d and is restarting (%d restarts)", cs.Name, terminated.ExitCode, cs.RestartCount)))
 		}
 
 		// OOM evidence is reported by Kubernetes on the last termination
@@ -147,11 +161,12 @@ func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent b
 				notReady, len(pod.Status.ContainerStatuses), totalRestarts,
 			),
 		})
-	} else if !hasDirectFailure && notReady > 0 && totalRestarts > 10 && pod.Status.Phase == corev1.PodRunning {
+	} else if !hasDirectFailure && notReadyProbed > 0 && totalRestarts > 10 && pod.Status.Phase == corev1.PodRunning {
 		// Preserve the existing dashboard fallback when Event access is absent
 		// or the event has expired. Direct Crash/OOM/ImagePull/Error evidence
 		// wins over this inference; ProbeFailure still wins over a mere high
-		// restart count.
+		// restart count. Only a not-ready container that defines a probe can
+		// be failing one: without a probe the inference has no basis.
 		issues = append(issues, models.EmergencyIssue{
 			Severity: "critical", Resource: "pod", Namespace: pod.Namespace, Name: pod.Name,
 			Reason: "ProbeFailure", Restarts: int(totalRestarts),
@@ -191,6 +206,29 @@ func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent b
 		Reason:           classified.Message,
 		Score:            float64(ageDays)*0.4 + float64(totalRestarts)*0.3,
 	}, true
+}
+
+// containerHasProbe reports whether the named application container defines
+// a readiness, liveness or startup probe.
+func containerHasProbe(containers []corev1.Container, name string) bool {
+	for _, c := range containers {
+		if c.Name == name {
+			return c.ReadinessProbe != nil || c.LivenessProbe != nil || c.StartupProbe != nil
+		}
+	}
+	return false
+}
+
+// restartingAfterTermination reports a container whose current run has
+// ended and that Kubernetes will run again: it has restarted before, the pod
+// is still Running, and the run failed or the pod restarts every exit.
+func restartingAfterTermination(pod corev1.Pod, cs corev1.ContainerStatus) bool {
+	t := cs.State.Terminated
+	if t == nil || cs.RestartCount == 0 || pod.Status.Phase != corev1.PodRunning {
+		return false
+	}
+	always := pod.Spec.RestartPolicy == "" || pod.Spec.RestartPolicy == corev1.RestartPolicyAlways
+	return t.ExitCode != 0 || always
 }
 
 // dashboardPodStatus keeps the durable dashboard category stable across the

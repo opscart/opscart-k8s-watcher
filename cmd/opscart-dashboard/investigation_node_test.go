@@ -118,7 +118,8 @@ func TestActiveNodeInvestigationRendersIdentityObservationAndPlacement(t *testin
 			t.Errorf("Node Investigation contains mutating command %q", unsafe)
 		}
 	}
-	for _, command := range []string{"kubectl describe node worker-21", "kubectl get pods -A --field-selector spec.nodeName=worker-21 -o wide"} {
+	for _, command := range []string{"kubectl describe node &#39;worker-21&#39; --context ",
+		"kubectl get pods -A --field-selector &#39;spec.nodeName=worker-21&#39; -o wide --context "} {
 		if !strings.Contains(body, command) {
 			t.Errorf("Node Investigation missing read-only command %q", command)
 		}

@@ -11,11 +11,14 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/kube"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
@@ -111,9 +114,21 @@ func TestDetectUnhealthyNodeConditionsSortsByNodeAndCondition(t *testing.T) {
 func scheduledOwnedPod(namespace, name, node, ownerKind, ownerName string) corev1.Pod {
 	controller := true
 	return corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, OwnerReferences: []metav1.OwnerReference{{Kind: ownerKind, Name: ownerName, Controller: &controller}}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, OwnerReferences: []metav1.OwnerReference{{Kind: ownerKind, Name: ownerName, UID: types.UID(namespace + "/" + ownerName), Controller: &controller}}},
 		Spec:       corev1.PodSpec{NodeName: node},
 	}
+}
+
+// ownedBy returns an object meta named namespace/name whose UID matches the
+// references scheduledOwnedPod builds, controlled by kind/owner.
+func ownedBy(namespace, name, kind, owner string) metav1.ObjectMeta {
+	controller := true
+	return metav1.ObjectMeta{Namespace: namespace, Name: name, UID: types.UID(namespace + "/" + name),
+		OwnerReferences: []metav1.OwnerReference{{Kind: kind, Name: owner, UID: types.UID(namespace + "/" + owner), Controller: &controller}}}
+}
+
+func deploymentReplicaSet(namespace, name, deployment string) *appsv1.ReplicaSet {
+	return &appsv1.ReplicaSet{ObjectMeta: ownedBy(namespace, name, "Deployment", deployment)}
 }
 
 func TestCorrelateNodeWorkloadsByCurrentPlacement(t *testing.T) {
@@ -126,7 +141,8 @@ func TestCorrelateNodeWorkloadsByCurrentPlacement(t *testing.T) {
 		scheduledOwnedPod("shop", "unbound-7d8f9c6b5-jkl78", "", "ReplicaSet", "unbound-7d8f9c6b5"),
 	}
 
-	got := CorrelateNodeWorkloads(findings, pods, nil)
+	owners := ownership.NewIndex([]*appsv1.ReplicaSet{deploymentReplicaSet("shop", "api-7d8f9c6b5", "api")}, nil)
+	got := correlateNodeWorkloadsWithOwners(findings, pods, owners)
 	want := []models.CorrelatedWorkload{
 		{Namespace: "shop", Kind: "Deployment", Name: "api", PodCount: 2},
 		{Namespace: "shop", Kind: "StatefulSet", Name: "worker", PodCount: 1},
@@ -153,18 +169,26 @@ func TestCorrelateNodeWorkloadsKeepsNamespacesDistinct(t *testing.T) {
 	}
 }
 
-func TestCorrelateNodeWorkloadsReusesOwnerNameNormalization(t *testing.T) {
+// The Deployment comes from the ReplicaSet's controller reference, never
+// from the pod name. Without ReplicaSet evidence the verified ReplicaSet is
+// named instead.
+func TestCorrelateNodeWorkloadsResolvesDeploymentOnlyFromReplicaSetEvidence(t *testing.T) {
 	findings := []models.NodeConditionFinding{{NodeName: "node-a", ConditionType: "Ready"}}
 	pod := scheduledOwnedPod("shop", "checkout-api-7d8f9c6b5-jxmtx", "node-a", "ReplicaSet", "checkout-api-7d8f9c6b5")
 	got := CorrelateNodeWorkloads(findings, []corev1.Pod{pod}, nil)
-	if len(got[0].CorrelatedWorkloads) != 1 || got[0].CorrelatedWorkloads[0].Name != "checkout-api" {
-		t.Fatalf("existing pod normalization was not applied: %+v", got)
+	if w := got[0].CorrelatedWorkloads; len(w) != 1 || w[0].Kind != "ReplicaSet" || w[0].Name != "checkout-api-7d8f9c6b5" {
+		t.Fatalf("without ReplicaSet evidence = %+v, want ReplicaSet/checkout-api-7d8f9c6b5", got)
+	}
+	owners := ownership.NewIndex([]*appsv1.ReplicaSet{deploymentReplicaSet("shop", "checkout-api-7d8f9c6b5", "checkout-api")}, nil)
+	got = correlateNodeWorkloadsWithOwners(findings, []corev1.Pod{pod}, owners)
+	if w := got[0].CorrelatedWorkloads; len(w) != 1 || w[0].Kind != "Deployment" || w[0].Name != "checkout-api" {
+		t.Fatalf("with ReplicaSet evidence = %+v, want Deployment/checkout-api", got)
 	}
 }
 
 func TestCorrelatedWorkloadOwnerCoverage(t *testing.T) {
-	controller := true
-	cronJob := batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "batch", Name: "nightly-29123456", OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly", Controller: &controller}}}}
+	cronJob := batchv1.Job{ObjectMeta: ownedBy("batch", "nightly-29123456", "CronJob", "nightly")}
+	owners := ownership.NewIndex([]*appsv1.ReplicaSet{deploymentReplicaSet("apps", "api-7d8f9c6b5", "api")}, []*batchv1.Job{&cronJob})
 	tests := []struct {
 		name string
 		pod  corev1.Pod
@@ -175,12 +199,13 @@ func TestCorrelatedWorkloadOwnerCoverage(t *testing.T) {
 		{"DaemonSet", scheduledOwnedPod("system", "agent-xzqwe", "node-a", "DaemonSet", "agent"), models.CorrelatedWorkload{Namespace: "system", Kind: "DaemonSet", Name: "agent"}},
 		{"Job", scheduledOwnedPod("batch", "migration-abc12", "node-a", "Job", "migration"), models.CorrelatedWorkload{Namespace: "batch", Kind: "Job", Name: "migration"}},
 		{"CronJob", scheduledOwnedPod("batch", "nightly-29123456-abc12", "node-a", "Job", cronJob.Name), models.CorrelatedWorkload{Namespace: "batch", Kind: "CronJob", Name: "nightly"}},
-		{"bare Pod", corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "tools", Name: "debug-shell"}, Spec: corev1.PodSpec{NodeName: "node-a"}}, models.CorrelatedWorkload{Namespace: "tools", Kind: "Workload", Name: "debug-shell"}},
+		{"bare Pod", corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "tools", Name: "debug-shell"}, Spec: corev1.PodSpec{NodeName: "node-a"}}, models.CorrelatedWorkload{Namespace: "tools", Kind: "Pod", Name: "debug-shell"}},
+		{"standalone Pod with numeric suffix", corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "lab", Name: "trace-lab-1796224596"}, Spec: corev1.PodSpec{NodeName: "node-a"}}, models.CorrelatedWorkload{Namespace: "lab", Kind: "Pod", Name: "trace-lab-1796224596"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			findings := []models.NodeConditionFinding{{NodeName: "node-a", ConditionType: "Ready"}}
-			got := CorrelateNodeWorkloads(findings, []corev1.Pod{tc.pod}, []batchv1.Job{cronJob})
+			got := correlateNodeWorkloadsWithOwners(findings, []corev1.Pod{tc.pod}, owners)
 			if len(got) != 1 || len(got[0].CorrelatedWorkloads) != 1 {
 				t.Fatalf("unexpected correlation: %+v", got)
 			}
@@ -203,7 +228,8 @@ func TestSameNodeMultipleConditionsReceiveSamePlacementSnapshot(t *testing.T) {
 		scheduledOwnedPod("apps", "api-7d8f9c6b5-def34", "node-a", "ReplicaSet", "api-7d8f9c6b5"),
 		scheduledOwnedPod("apps", "db-0", "node-a", "StatefulSet", "db"),
 	}
-	got := CorrelateNodeWorkloads(DetectUnhealthyNodeConditions([]corev1.Node{node}), pods, nil)
+	owners := ownership.NewIndex([]*appsv1.ReplicaSet{deploymentReplicaSet("apps", "api-7d8f9c6b5", "api")}, nil)
+	got := correlateNodeWorkloadsWithOwners(DetectUnhealthyNodeConditions([]corev1.Node{node}), pods, owners)
 	if len(got) != 2 || got[0].ConditionType == got[1].ConditionType {
 		t.Fatalf("conditions not independently identifiable: %+v", got)
 	}
@@ -341,7 +367,9 @@ func TestNodeHealthProductionFlowPersistsStableIdentityAcrossPlacementChurn(t *t
 	if strings.Contains(first.DetailsJSON, "pending") {
 		t.Fatalf("unbound pod entered persisted placement evidence: %s", first.DetailsJSON)
 	}
-	for _, want := range []string{`"name":"api"`, `"name":"worker"`, `"node_pool":"pool-a"`} {
+	// The CLI acquires no ReplicaSets here, so the verified ReplicaSet is
+	// named rather than a Deployment guessed from the pod name.
+	for _, want := range []string{`"kind":"ReplicaSet","name":"api-7d8f9c6b5"`, `"name":"worker"`, `"node_pool":"pool-a"`} {
 		if !strings.Contains(first.DetailsJSON, want) {
 			t.Errorf("first evidence missing %s: %s", want, first.DetailsJSON)
 		}
@@ -380,7 +408,7 @@ func TestNodeHealthProductionFlowPersistsStableIdentityAcrossPlacementChurn(t *t
 	if second.Fingerprint != first.Fingerprint {
 		t.Fatalf("placement/evidence churn changed identity: %q -> %q", first.Fingerprint, second.Fingerprint)
 	}
-	for _, want := range []string{`"name":"api"`, `"name":"exporter"`, `"node_pool":"pool-b"`, `"reason":"UpdatedReason"`} {
+	for _, want := range []string{`"kind":"ReplicaSet","name":"api-7d8f9c6b5"`, `"name":"exporter"`, `"node_pool":"pool-b"`, `"reason":"UpdatedReason"`} {
 		if !strings.Contains(second.DetailsJSON, want) {
 			t.Errorf("updated evidence missing %s: %s", want, second.DetailsJSON)
 		}
@@ -474,13 +502,9 @@ func TestAnalyzeNodeHealthEquivalentToDetectAndCorrelate(t *testing.T) {
 		scheduledOwnedPod("shop", "api-7d8f9c6b5-abc12", "node-a", "ReplicaSet", "api-7d8f9c6b5"),
 		scheduledOwnedPod("shop", "db-0", "node-b", "StatefulSet", "db"),
 	}
-	controller := true
-	jobs := []batchv1.Job{{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "batch", Name: "nightly-29123456",
-			OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly", Controller: &controller}}},
-	}}
+	jobs := []batchv1.Job{{ObjectMeta: ownedBy("batch", "nightly-29123456", "CronJob", "nightly")}}
 
-	got := AnalyzeNodeHealth(nodes, pods, jobs)
+	got := AnalyzeNodeHealth(nodes, pods, ownership.NewIndex(nil, jobPointers(jobs)))
 	want := CorrelateNodeWorkloads(DetectUnhealthyNodeConditions(nodes), pods, jobs)
 
 	if !reflect.DeepEqual(got, want) {
@@ -493,13 +517,11 @@ func TestAnalyzeNodeHealthEquivalentToDetectAndCorrelate(t *testing.T) {
 // entirely by each Job's own OwnerReferences — no separate CronJob object
 // is read anywhere) survives the migration unchanged.
 func TestAnalyzeNodeHealthCronJobOwnerCorrelationEquivalence(t *testing.T) {
-	controller := true
-	cronJob := batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "batch", Name: "nightly-29123456",
-		OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "nightly", Controller: &controller}}}}
+	cronJob := batchv1.Job{ObjectMeta: ownedBy("batch", "nightly-29123456", "CronJob", "nightly")}
 	pod := scheduledOwnedPod("batch", "nightly-29123456-abc12", "node-a", "Job", cronJob.Name)
 	nodes := []corev1.Node{nodeWithConditions("node-a", condition(corev1.NodeReady, corev1.ConditionFalse))}
 
-	got := AnalyzeNodeHealth(nodes, []corev1.Pod{pod}, []batchv1.Job{cronJob})
+	got := AnalyzeNodeHealth(nodes, []corev1.Pod{pod}, ownership.NewIndex(nil, []*batchv1.Job{&cronJob}))
 
 	if len(got) != 1 || len(got[0].CorrelatedWorkloads) != 1 {
 		t.Fatalf("unexpected correlation: %+v", got)

@@ -11,6 +11,7 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -94,8 +95,12 @@ func fxScan(nodes []*corev1.Node, infos []models.NodeInfo, pods []*corev1.Pod) *
 
 func (s *clusterScan) own(kind, name string, pods ...*corev1.Pod) {
 	for _, p := range pods {
-		s.PodWorkloads[p.Namespace+"/"+p.Name] = models.WorkloadRef{Kind: kind, Name: name,
-			Namespace: p.Namespace}
+		ref := models.WorkloadRef{Kind: kind, Name: name, Namespace: p.Namespace}
+		s.PodWorkloads[p.Namespace+"/"+p.Name] = ref
+		if s.podIdentities == nil {
+			s.podIdentities = map[string]ownership.Identity{}
+		}
+		s.podIdentities[p.Namespace+"/"+p.Name] = controlledIdentities(map[string]models.WorkloadRef{"": ref})[""]
 	}
 }
 

@@ -42,11 +42,25 @@
 .ir-why>summary svg {width:1.05rem;height:1.05rem}
 .ir-why[open] {flex-basis:100%;order:3}
 .ir-why p {margin-top:.35rem;max-width:62rem;color:var(--ink)}
-.ir-wr {margin-left:auto;white-space:nowrap}
+.ir-wr {margin-left:auto}
+.ir .ir-allroom {display:inline-block;padding:.35rem .9rem;border-radius:7px;border:1px solid #7c9bff;background:linear-gradient(120deg,#3b63f0,#2548c9);color:#fff}
+.ir .ir-allroom:hover {filter:brightness(1.15);text-decoration:none}
 .ir-clusters h2 {font-size:1.1rem}
 .ir-clusters p {color:var(--quiet);font-size:.92rem}
-.ir-clusters ul {list-style:none;margin-top:.4rem;font-size:.92rem}
-.ir-clusters li {padding:.15rem 0}
+/* Coverage: a one-line summary that names clusters needing attention, and a
+   grid of every cluster when opened. */
+.ir-clusters>summary {display:flex;flex-wrap:wrap;align-items:center;gap:.3rem 1.1rem}
+.ir-flag {display:inline-flex;gap:.45rem;min-width:0;max-width:min(26rem,100%)}
+.ir-flag b {white-space:nowrap}
+.ir-flagnames {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ir-more {margin-left:auto;color:var(--link);font-weight:600;white-space:nowrap}
+.ir-more::before {content:"▸ "}
+.ir-clusters[open] .ir-more::before {content:"▾ "}
+.ir-clusters>p {margin-top:.5rem}
+.ir-grid {list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(17rem,100%),1fr));gap:.6rem;margin:.6rem 0 .2rem;font-size:.92rem}
+.ir-grid li {display:flex;flex-direction:column;gap:.15rem;min-width:0;padding:.6rem .8rem;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}
+.ir-grid li.ir-late {border-color:#9a7d2e}
+.ir-grid a {margin-top:auto;align-self:flex-start}
 .ir-attn {border-color:#9a7d2e;background:#2a2412}
 .ir-state {font-weight:700;color:var(--yellow)}
 .ir-state-Reporting {color:var(--green)}
@@ -214,8 +228,6 @@ html:not(.js) .ir-detail,.ir-group.expanded>.ir-detail {display:table-row}
 .ir-records .ir-copy {width:1.8rem;height:1.8rem}
 
 /* Pager and empty states */
-.ir-pager {padding:.75rem 1.2rem;color:var(--quiet);border-top:1px solid var(--rule)}
-.ir-pager nav {display:flex;gap:1rem;align-items:center}
 .ir-empty,.ir-empty-row {padding:1.6rem;text-align:center;color:var(--quiet)}
 .ir-empty h2 {color:var(--ink);margin-bottom:.4rem;font-size:1.3rem}
 .ir-error {border-color:#a2414a;background:#2a1418}

@@ -157,11 +157,11 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=run_unknown", ContainerOutput: true})
 	}
 	identity := fmt.Sprintf("container=%s; run=%s; observed_restart_count=%d", target.Name, source, status.RestartCount)
-	if !srv.logsEnabled || srv.podLogReader == nil {
+	if !srv.permitsLocalLogReads() {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=log_reads_disabled", ContainerOutput: true})
 	}
 	opts := &corev1.PodLogOptions{Container: target.Name, Previous: source == "previous", Timestamps: true, TailLines: int64Pointer(investigationLogTailLines), LimitBytes: int64Pointer(investigationLogMaxBytes)}
-	data, err := srv.podLogReader(ctx, client, pod.Namespace, pod.Name, opts)
+	data, err := srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
 	if err != nil {
 		gap := investigationGap("Container log availability", err)
 		gap.Details = identity + "; " + gap.Details
@@ -179,18 +179,25 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 }
 
 func investigationGap(summary string, err error) aianalysis.EvidenceItem {
-	reason := "read_failed"
+	return aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: summary, Details: "source_unavailable=" + unavailableReason(err)}
+}
+
+// unavailableReason names why a Kubernetes read failed.
+func unavailableReason(err error) string {
 	switch {
 	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
-		reason = "access_denied"
+		return "access_denied"
 	case apierrors.IsNotFound(err):
-		reason = "not_found"
+		return "not_found"
 	case errors.Is(err, context.DeadlineExceeded), apierrors.IsTimeout(err):
-		reason = "timed_out"
+		return "timed_out"
 	case errors.Is(err, context.Canceled):
-		reason = "canceled"
+		return "canceled"
 	}
-	return aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: summary, Details: "source_unavailable=" + reason}
+	if unavailable, _ := kubeletLogUnavailable(err, ""); unavailable {
+		return "log_not_retained"
+	}
+	return "read_failed"
 }
 
 // blockingInitContainer returns the first init container that has not completed
@@ -392,7 +399,7 @@ func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, k
 		items = append(items, aianalysis.EvidenceItem{
 			Type: aianalysis.EvidenceEvent, Summary: kind + " event",
 			Details:     details + "; count=" + warRoomAIEventCount(&ev),
-			PodEventKey: podEventKey(&ev, uid),
+			PodEventKey: podEventKey(&ev, uid), EventContainer: namedContainer(&ev),
 		})
 		if len(items) == max {
 			break

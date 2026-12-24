@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/acquisition"
-	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
 // investigationLiveTimeout (a variable only so tests can shorten it) bounds all live Kubernetes reads for one
@@ -66,7 +65,16 @@ func (srv *server) renderRetainedInvestigation(w http.ResponseWriter, ctx string
 		data.LastScanLabel = av.LastScan.UTC().Format("2006-01-02 15:04:05") + " UTC"
 	}
 
-	fp := store.WorkloadFingerprintForPod(data.Namespace, podName, issueType)
+	state := srv.getState(ctx)
+	state.mu.RLock()
+	scan := state.scan
+	state.mu.RUnlock()
+	id, observed := scan.podIdentity(data.Namespace, podName)
+	fp := srv.historyFingerprint(ctx, data.Namespace, podName, issueType, id, observed)
+	data.LegacyIdentity = srv.legacyIdentity(ctx, data.Namespace, podName, issueType, fp)
+	if !observed {
+		data.WorkloadLabel, data.TrackingLabel = retainedIdentityLabels(podName, fp)
+	}
 	if rec, err := srv.db.GetIncidentHistory(ctx, fp); err == nil && rec != nil {
 		data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 		data.LastObserved = rec.LastSeen.UTC().Format("2006-01-02 15:04:05") + " UTC"
@@ -84,8 +92,8 @@ func (srv *server) renderRetainedInvestigation(w http.ResponseWriter, ctx string
 	data.OperationalSummary = fmt.Sprintf(
 		"Live details for this pod cannot be retrieved right now (%s). The information below is retained from earlier scans; the pod's current state is unknown.", reason)
 	data.Commands = []string{
-		fmt.Sprintf("kubectl describe pod %s -n %s", podName, data.Namespace),
-		fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s --sort-by='.lastTimestamp'", data.Namespace, podName),
+		"kubectl describe pod " + shellQuote(podName) + " -n " + shellQuote(data.Namespace),
+		"kubectl get events -n " + shellQuote(data.Namespace) + " --field-selector " + shellQuote("involvedObject.name="+podName) + " --sort-by='.lastTimestamp'",
 	}
-	renderInvestigation(w, data)
+	srv.renderInvestigation(w, data)
 }

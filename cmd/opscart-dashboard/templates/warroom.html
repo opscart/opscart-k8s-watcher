@@ -11,42 +11,44 @@
 <body><div class="layout">
 {{.Sidebar}}
 <main class="main oc-ui room">
-<header class="oc-head"><h1>War Room</h1><span id="room-clock" data-time="{{.ScannedAtMs}}">Last scan <strong>—</strong> <a href="" aria-label="Reload War Room">↻</a></span><a href="{{.IncidentsHref}}">Incident history →</a></header>
+<header class="oc-head"><h1>War Room{{if .AllScope}} <small>All Clusters</small>{{end}}</h1>{{if not .AllScope}}<span id="room-clock" data-time="{{.ScannedAtMs}}">Last scan <strong>—</strong> <a href="" aria-label="Reload War Room">↻</a></span><a href="{{.IncidentsHref}}">Incident history →</a>{{else}}<a href="" aria-label="Reload War Room">↻</a>{{end}}</header>
+{{if .AllScope}}<details class="room-coverage"><summary>{{.Coverage}}</summary><ul>{{range .Availability}}<li><strong>{{.Name}}</strong>: {{.Status}}{{if .Reason}} · {{.Reason}}{{end}}{{if ne .LastScan "—"}} · last scan {{.LastScan}}{{end}}</li>{{end}}</ul></details>{{end}}
 <section class="oc-panel oc-metrics" aria-label="War Room summary">
-<a href="{{.ResetURL}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span><strong>{{.Queue.Live}}</strong>Total findings</span></a>
-<a href="/warroom?cluster={{.ActiveCtx}}&amp;severity=critical" title="Live Critical Findings"><svg class="bad" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 1 21h22zM12 9v5m0 3v.1"/></svg><span class="bad"><div class="summary-num">{{.ActiveCritical}}</div><div class="summary-label">Critical</div></span></a>
-<a href="/warroom?cluster={{.ActiveCtx}}&amp;severity=high"><svg class="warn" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v7m0 4v.1"/></svg><span><strong class="warn">{{.Queue.High}}</strong>High</span></a>
+<a href="{{.ResetURL}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span><strong>{{if .CountsUnavailable}}—{{else}}{{.Queue.Live}}{{end}}</strong>Total findings</span></a>
+<a href="{{.CriticalURL}}" title="Live Critical Findings"><svg class="bad" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 1 21h22zM12 9v5m0 3v.1"/></svg><span class="bad"><div class="summary-num">{{if .CountsUnavailable}}—{{else}}{{.ActiveCritical}}{{end}}</div><div class="summary-label">Critical</div></span></a>
+<a href="{{.HighURL}}"><svg class="warn" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v7m0 4v.1"/></svg><span><strong class="warn">{{if .CountsUnavailable}}—{{else}}{{.Queue.High}}{{end}}</strong>High</span></a>
 <a href="{{if .HasOldestActive}}{{.OldestActiveHref}}{{else}}{{.IncidentsHref}}{{end}}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v5m8-5v5"/></svg><span><div class="summary-num">{{if .HasOldestActive}}{{.OldestActive}}d{{else}}—{{end}}</div><div class="summary-label">Oldest Active</div></span></a>
 </section>
 {{$q:=.Queue}}
 <nav class="room-tabs" aria-label="Finding scope">
-<a href="{{$q.WorkURL}}" {{if eq $q.Tab "workloads"}}aria-current="page"{{end}}>Workloads <b>{{$q.Workloads}}</b></a>
-<a href="{{$q.NamespaceURL}}" {{if eq $q.Tab "namespaces"}}aria-current="page"{{end}}>Namespaces <b>{{$q.Namespaces}}</b></a>
-{{if or $q.Nodes (eq $q.Tab "nodes")}}<a href="{{$q.NodeURL}}" {{if eq $q.Tab "nodes"}}aria-current="page"{{end}}>Nodes <b>{{$q.Nodes}}</b></a>{{end}}
+<a href="{{$q.WorkURL}}" {{if eq $q.Tab "workloads"}}aria-current="page"{{end}}>Workloads <b>{{if $.CountsUnavailable}}—{{else}}{{$q.Workloads}}{{end}}</b></a>
+<a href="{{$q.NamespaceURL}}" {{if eq $q.Tab "namespaces"}}aria-current="page"{{end}}>Namespaces <b>{{if $.CountsUnavailable}}—{{else}}{{$q.Namespaces}}{{end}}</b></a>
+{{if or $q.Nodes (eq $q.Tab "nodes")}}<a href="{{$q.NodeURL}}" {{if eq $q.Tab "nodes"}}aria-current="page"{{end}}>Nodes <b>{{if $.CountsUnavailable}}—{{else}}{{$q.Nodes}}{{end}}</b></a>{{end}}
 </nav>
 <form class="toolbar{{if .FilterActive}} has-reset{{end}}" method="get" action="/warroom">
 {{if .ActiveCtx}}<input type="hidden" name="cluster" value="{{.ActiveCtx}}">{{end}}
+{{if .AllScope}}<input type="hidden" name="scope" value="all">{{end}}
 <input type="hidden" name="tab" value="{{$q.Tab}}">
-<input class="search-field" type="search" name="q" value="{{.Query}}" placeholder="Search workload, pod, or namespace" aria-label="Search workload, pod, or namespace">
+<input class="search-field" type="search" name="q" value="{{.Query}}" placeholder="Search workload, pod, namespace{{if .AllScope}}, or cluster{{end}}" aria-label="Search workload, pod, namespace{{if .AllScope}}, or cluster{{end}}">
+{{if .AllScope}}<select name="origin" aria-label="Cluster filter"><option value="">All included clusters</option>{{range .ClusterOptions}}<option value="{{.Value}}"{{if eq $.ClusterFilter .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select><select name="ns" aria-label="Namespace filter"><option value="">All namespaces</option>{{range .NamespaceOptions}}<option value="{{.Value}}"{{if eq $.NamespaceFilter .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}
 <select name="severity" aria-label="Severity filter"><option value="">All severities</option><option value="critical"{{if eq .Severity "critical"}} selected{{end}}>Critical</option><option value="high"{{if eq .Severity "high"}} selected{{end}}>High</option></select>
 <select name="type" aria-label="Classification filter"><option value="">All classifications</option>{{range .Classifications}}<option value="{{.Value}}"{{if eq $.Type .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-{{if ne .Limit 9}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}
+{{if .LimitParam}}<input type="hidden" name="limit" value="{{.LimitParam}}">{{end}}{{if and .AllScope (not .Turns)}}<input type="hidden" name="order" value="priority">{{end}}
 <button type="submit">Search</button>{{if .FilterActive}}<a class="toolbar-reset" href="{{.ResetURL}}">Reset</a>{{end}}</form>
 <div class="room-split">
 <section class="oc-panel room-list">
-<div class="oc-head"><h2>Priority queue</h2><small title="Ranked by severity · restart count">Severity ↓ · Restarts ↓</small></div>
-<div class="room-row room-label" aria-hidden="true"><span>#</span><span>{{if eq $q.Tab "nodes"}}Node{{else if eq $q.Tab "namespaces"}}Namespace{{else}}Workload{{end}}</span><span>Finding</span><span>{{if eq $q.Tab "workloads"}}Restarts{{else}}Severity{{end}}</span></div>
+<div class="oc-head"><h2>Priority queue</h2>{{if .AllScope}}<div class="room-order" role="group" aria-label="Queue order"><a href="{{.TurnsURL}}" title="Severity first, then clusters take turns"{{if .Turns}} aria-current="true"{{end}}>Across clusters</a><a href="{{.PriorityURL}}" title="Severity first, then restart count across all clusters"{{if not .Turns}} aria-current="true"{{end}}>Priority</a></div>{{end}}<small title="{{if .Turns}}Ranked by severity, then clusters take turns{{else}}Ranked by severity · restart count{{end}}">{{if .Turns}}Severity ↓ · Clusters in turn{{else}}Severity ↓ · Restarts ↓{{end}}</small></div>
+<div class="room-scroll" role="region" aria-label="Priority queue findings">
+<div class="room-row room-label{{if .AllScope}} room-fleet-row{{end}}" aria-hidden="true"><span>#</span><span>{{if eq $q.Tab "nodes"}}Node{{else if eq $q.Tab "namespaces"}}Namespace{{else}}Workload{{end}}</span>{{if .AllScope}}<span>Cluster</span>{{end}}<span>Finding</span><span>{{if eq $q.Tab "workloads"}}Restarts{{else}}Severity{{end}}</span></div>
 {{range $q.Rows}}
-<a href="#finding-{{.Rank}}" class="room-row {{.Severity}}" aria-controls="finding-{{.Rank}}"><span>#{{.Rank}}</span><span><b>{{.QueueTitle}}</b>{{if eq $q.Tab "workloads"}}<small>{{.Namespace}}</small>{{end}}</span><span>{{.Classification}}</span><span>{{if eq $q.Tab "workloads"}}<span class="room-sr">{{.Severity}}</span>{{.QueueRestarts}}{{else}}{{.Severity}}{{end}}</span></a>
-{{else}}<p>No findings in this queue. <a href="{{.ResetURL}}">Clear filters</a></p>{{end}}
-{{if $q.Rows}}<nav class="room-pager" aria-label="Queue pages"><span>{{$q.First}}–{{$q.Last}} of {{$q.Matches}}</span>
-{{if $q.Prev}}<a href="{{$q.Prev}}" aria-label="Previous page">‹</a>{{end}}
-<b>{{$q.Page}} / {{$q.Pages}}</b>
-{{if $q.Next}}<a href="{{$q.Next}}" aria-label="Next page">›</a>{{end}}</nav>{{end}}
+<a href="#finding-{{.Rank}}" class="room-row {{.Severity}}{{if $.AllScope}} room-fleet-row{{end}}" aria-controls="finding-{{.Rank}}"><span>#{{.Rank}}</span><span><b>{{.QueueTitle}}</b>{{if eq $q.Tab "workloads"}}<small>{{.Namespace}}</small>{{end}}</span>{{if $.AllScope}}<span class="room-cluster" title="{{.Cluster}}">{{.Cluster}}</span>{{end}}<span>{{.Classification}}</span><span>{{if eq $q.Tab "workloads"}}<span class="room-sr">{{.Severity}}</span>{{.QueueRestarts}}{{else}}{{.Severity}}{{end}}</span></a>
+{{else}}<p>{{if .CountsUnavailable}}Current findings are unavailable for this scope.{{else}}No findings in this queue. <a href="{{.ResetURL}}">Clear filters</a>{{end}}</p>{{end}}
+</div>
+{{if $q.Rows}}{{template "pager" $q.Pager}}{{end}}
 </section>
 <div class="room-details" aria-live="polite">{{range $q.Rows}}
 <section id="finding-{{.Rank}}" tabindex="-1">{{renderCard . $.ActiveCtx}}</section>
-{{else}}<p class="oc-panel">Select a queue with findings to inspect evidence.</p>{{end}}</div>
+{{else}}<p class="oc-panel">{{if $.CountsUnavailable}}Current evidence is unavailable for this scope.{{else}}Select a queue with findings to inspect evidence.{{end}}</p>{{end}}</div>
 </div>
 <details class="room-info"><summary>{{.ShowingStatus}} · Operational briefing</summary><p>{{.Briefing}}</p>
 {{if .HasOldestActive}}Oldest active · <a href="{{.OldestActiveHref}}">{{.OldestActiveLabel}}</a>{{end}}</details>

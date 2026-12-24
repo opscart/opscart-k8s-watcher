@@ -55,8 +55,11 @@ func multiContainerInvestigationPod() *corev1.Pod {
 					State: corev1.ContainerState{
 						Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"},
 					},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+						Reason: "Error", ExitCode: 1, ContainerID: "containerd://app-4"}},
 				},
-				{Name: "istio-proxy", RestartCount: 0, Ready: true},
+				{Name: "istio-proxy", RestartCount: 0, Ready: true, ContainerID: "containerd://proxy-0",
+					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 			},
 		},
 	}
@@ -249,7 +252,7 @@ func TestHandleInvestigationPageRendersMultiContainerLogControls(t *testing.T) {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, expected := range []string{"Container logs", "app · 4 restarts", "istio-proxy · 0 restarts", "On-demand · Not stored"} {
+	for _, expected := range []string{"Container logs", "app · 4 restarts", ">istio-proxy</option>", "On-demand · Not stored"} {
 		if !strings.Contains(body, expected) {
 			t.Errorf("expected rendered page to contain %q", expected)
 		}

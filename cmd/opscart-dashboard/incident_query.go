@@ -52,6 +52,7 @@ type incidentsQuery struct {
 	Resource  string
 	Sort, Dir string
 	Page      int
+	PerPage   int // chosen page size; 0 is the view's default
 	Open      string
 }
 
@@ -86,6 +87,7 @@ func parseIncidentsQuery(v url.Values, allScope bool, cluster string) incidentsQ
 	if n, err := strconv.Atoi(v.Get("page")); err == nil && n > 1 {
 		q.Page = n
 	}
+	q.PerPage = parsePageSize(v.Get("per_page"), 0)
 	q.Open = v.Get("open")
 	return q
 }
@@ -160,6 +162,9 @@ func (q incidentsQuery) Values() url.Values {
 	if q.Page > 1 {
 		v.Set("page", strconv.Itoa(q.Page))
 	}
+	if q.PerPage > 0 {
+		v.Set("per_page", strconv.Itoa(q.PerPage))
+	}
 	set("open", q.Open)
 	return v
 }
@@ -168,7 +173,7 @@ func (q incidentsQuery) Href() string { return pathWithQuery("/incidents", q.Val
 
 // ExportHref downloads every matching record; page and expansion are moot.
 func (q incidentsQuery) ExportHref() string {
-	v := q.With(func(n *incidentsQuery) { n.Page, n.Open, n.Sort = 1, "", "" }).Values()
+	v := q.With(func(n *incidentsQuery) { n.Page, n.PerPage, n.Open, n.Sort = 1, 0, "", "" }).Values()
 	v.Del("view")
 	return pathWithQuery("/incidents/export.csv", v)
 }
@@ -214,11 +219,28 @@ func (q incidentsQuery) RecurringHref(on bool) string {
 
 func (q incidentsQuery) ClearHref() string {
 	return incidentsQuery{AllScope: q.AllScope, Cluster: q.Cluster, View: q.View,
-		Status: store.RegistryStatusOpen, Page: 1}.Href()
+		Status: store.RegistryStatusOpen, Page: 1, PerPage: q.PerPage}.Href()
 }
 
 func (q incidentsQuery) PageHref(page int) string {
 	return q.With(func(n *incidentsQuery) { n.Page, n.Open = page, "" }).Href()
+}
+
+// SizeHref changes the page size, returning to the first page.
+func (q incidentsQuery) SizeHref(size int) string {
+	return q.reset(func(n *incidentsQuery) { n.PerPage = size })
+}
+
+// PageSize is the effective page size: the chosen one or the view's default.
+func (q incidentsQuery) PageSize() int {
+	switch {
+	case q.PerPage > 0:
+		return q.PerPage
+	case q.View == incidentViewIncident:
+		return incidentRecordPage
+	default:
+		return incidentGroupPage
+	}
 }
 
 // SortHref toggles direction on the active column, otherwise applies the
@@ -248,13 +270,9 @@ func (q incidentsQuery) SortState(key string) string {
 
 // registry converts the state into a store query for the given clusters.
 func (q incidentsQuery) registry(clusters []string) store.RegistryQuery {
-	size := incidentGroupPage
-	if q.View == incidentViewIncident {
-		size = incidentRecordPage
-	}
 	return store.RegistryQuery{
 		Clusters: clusters, Text: q.Search, Namespace: q.Namespace, IssueType: q.IssueType,
 		Severity: q.Severity, Status: q.Status, Recurring: q.Recurring, Scope: q.Resource,
-		Sort: q.Sort, Desc: q.Dir == "desc", Page: q.Page, PerPage: size,
+		Sort: q.Sort, Desc: q.Dir == "desc", Page: q.Page, PerPage: q.PageSize(),
 	}
 }

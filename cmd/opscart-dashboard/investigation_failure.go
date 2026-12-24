@@ -101,6 +101,10 @@ func probeKindOf(message string) (kind, output string) {
 
 func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, eventsKnown bool, now time.Time) *failureEvidence {
 	out := &failureEvidence{Title: "Probe evidence"}
+	if c := applicationContainer(pod, focus); c != nil && c.ReadinessProbe == nil && c.LivenessProbe == nil && c.StartupProbe == nil {
+		out.Notes = []string{focus + " defines no readiness, liveness or startup probe, so Kubernetes has no probe of it that can fail."}
+		return out
+	}
 	if !eventsKnown {
 		out.Notes = []string{"Kubernetes events could not be read, so probe failure evidence is unknown."}
 		return out
@@ -160,9 +164,21 @@ func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, 
 		if status := httpStatus(output); status != 0 {
 			out.Headline = fmt.Sprintf("%s probe returned HTTP %d", kind, status)
 		}
-		out.Notes = []string{"The event records the failed probe. It does not by itself establish why the container last restarted."}
+		note := "The event records the failed probe."
+		if hasRestartEvidence(containerStatusNamed(pod.Status.ContainerStatuses, focus)) {
+			note += " It does not by itself establish why the container last restarted."
+		}
+		out.Notes = []string{note}
 	}
 	return out
+}
+
+// hasRestartEvidence reports that Kubernetes records a restart or an ended
+// run of the container, so there is a restart the probe could be mistaken
+// to explain.
+func hasRestartEvidence(status *corev1.ContainerStatus) bool {
+	return status != nil && (status.RestartCount > 0 || status.State.Terminated != nil ||
+		status.LastTerminationState.Terminated != nil)
 }
 
 // probeEventRows describe one probe event. The response is an HTTP status
@@ -349,4 +365,14 @@ func elapsedWords(d time.Duration) string {
 		unit += "s"
 	}
 	return formatCount(n) + " " + unit
+}
+
+// applicationContainer is the named application container of the pod spec.
+func applicationContainer(pod *corev1.Pod, name string) *corev1.Container {
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name == name {
+			return &pod.Spec.Containers[i]
+		}
+	}
+	return nil
 }

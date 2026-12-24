@@ -4,9 +4,12 @@ import (
 	"testing"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func ownedPod(namespace, name, ownerKind, ownerName string) corev1.Pod {
@@ -15,16 +18,27 @@ func ownedPod(namespace, name, ownerKind, ownerName string) corev1.Pod {
 			Name:      name,
 			Namespace: namespace,
 			OwnerReferences: []metav1.OwnerReference{
-				{Kind: ownerKind, Name: ownerName},
+				{Kind: ownerKind, Name: ownerName, UID: types.UID(namespace + "/" + ownerName), Controller: boolPtr(true)},
 			},
 		},
 	}
 }
 
+// replicaSetOf is the ReplicaSet a pod built by ownedPod(..., "ReplicaSet",
+// name) references, controlled by Deployment deployment.
+func replicaSetOf(namespace, name, deployment string) *appsv1.ReplicaSet {
+	return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
+		Name: name, Namespace: namespace, UID: types.UID(namespace + "/" + name),
+		OwnerReferences: []metav1.OwnerReference{
+			{Kind: "Deployment", Name: deployment, UID: types.UID(namespace + "/" + deployment), Controller: boolPtr(true)},
+		},
+	}}
+}
+
 func TestWorkloadsFromPods(t *testing.T) {
 	pods := []corev1.Pod{
 		// Two replicas of the same Deployment — must dedupe to one entry,
-		// with the ReplicaSet's own hash suffix stripped.
+		// resolved through the ReplicaSet's own controller reference.
 		ownedPod("payments", "payments-api-7d8f9c6b5-abc12", "ReplicaSet", "payments-api-7d8f9c6b5"),
 		ownedPod("payments", "payments-api-7d8f9c6b5-def34", "ReplicaSet", "payments-api-7d8f9c6b5"),
 		// StatefulSet-owned pods use the owner name verbatim (no suffix to strip).
@@ -39,8 +53,12 @@ func TestWorkloadsFromPods(t *testing.T) {
 		// Same Deployment name in a different namespace — must stay distinct.
 		ownedPod("checkout", "payments-api-9f1a2b3c4-zzz99", "ReplicaSet", "payments-api-9f1a2b3c4"),
 	}
+	owners := ownership.NewIndex([]*appsv1.ReplicaSet{
+		replicaSetOf("payments", "payments-api-7d8f9c6b5", "payments-api"),
+		replicaSetOf("checkout", "payments-api-9f1a2b3c4", "payments-api"),
+	}, nil)
 
-	got := workloadsFromPods(pods)
+	got := workloadsFromPods(pods, owners)
 
 	want := []models.WorkloadRef{
 		{Name: "payments-api", Kind: "Deployment", Namespace: "checkout"},
@@ -60,24 +78,22 @@ func TestWorkloadsFromPods(t *testing.T) {
 }
 
 func TestWorkloadsFromPods_EmptyInput(t *testing.T) {
-	if got := workloadsFromPods(nil); len(got) != 0 {
+	if got := workloadsFromPods(nil, nil); len(got) != 0 {
 		t.Fatalf("expected empty, got %+v", got)
 	}
 }
 
-func TestStripHashSuffix(t *testing.T) {
-	tests := []struct {
-		in, want string
-	}{
-		{"payments-api-7d8f9c6b5", "payments-api"},
-		{"redis", "redis"},               // no hyphen at all
-		{"payments-api", "payments-api"}, // "api" too short to look like a hash
-		{"checkout-worker-9f1a2", "checkout-worker"},
+// Without ReplicaSet evidence the Deployment is never guessed from the
+// ReplicaSet's name: the pod is attributed to its verified ReplicaSet, which
+// is not a rolled-up kind.
+func TestWorkloadsFromPodsWithoutReplicaSetEvidenceDoesNotGuessDeployment(t *testing.T) {
+	pods := []corev1.Pod{ownedPod("payments", "payments-api-7d8f9c6b5-abc12", "ReplicaSet", "payments-api-7d8f9c6b5")}
+	if got := workloadsFromPods(pods, nil); len(got) != 0 {
+		t.Fatalf("workloads = %+v, want none without ReplicaSet evidence", got)
 	}
-	for _, tc := range tests {
-		if got := stripHashSuffix(tc.in); got != tc.want {
-			t.Errorf("stripHashSuffix(%q) = %q, want %q", tc.in, got, tc.want)
-		}
+	ref, ok := podWorkloadMap(pods, nil)["payments/payments-api-7d8f9c6b5-abc12"]
+	if !ok || ref.Kind != "ReplicaSet" || ref.Name != "payments-api-7d8f9c6b5" {
+		t.Fatalf("pod workload = %+v, ok=%v; want ReplicaSet/payments-api-7d8f9c6b5", ref, ok)
 	}
 }
 
@@ -99,38 +115,41 @@ func TestWorkloadRefForPodPrefersExplicitController(t *testing.T) {
 	// instead. This is exactly the "OwnerReferences[0] is not necessarily
 	// the controlling owner" gap identified during review.
 	pod := ownedPodMulti("payments", "redis-0",
-		metav1.OwnerReference{Kind: "ReplicaSet", Name: "stale-rs-abc12", Controller: boolPtr(false)},
-		metav1.OwnerReference{Kind: "StatefulSet", Name: "redis", Controller: boolPtr(true)},
+		metav1.OwnerReference{Kind: "ReplicaSet", Name: "stale-rs-abc12", UID: "rs", Controller: boolPtr(false)},
+		metav1.OwnerReference{Kind: "StatefulSet", Name: "redis", UID: "sts", Controller: boolPtr(true)},
 	)
-	ref, ok := workloadRefForPod(pod)
+	ref, ok := workloadRefForPod(pod, nil)
 	if !ok || ref != (models.WorkloadRef{Name: "redis", Kind: "StatefulSet", Namespace: "payments"}) {
 		t.Fatalf("workloadRefForPod = %+v, ok=%v; want the StatefulSet (explicit controller), not the non-controlling ReplicaSet", ref, ok)
 	}
 }
 
-func TestWorkloadRefForPodControllerNotARollupKindReturnsFalse(t *testing.T) {
+func TestWorkloadRefForPodControllerNotARollupKind(t *testing.T) {
 	// The controller is explicitly a Job (not rolled up). Even though a
 	// second, non-controlling reference happens to be a StatefulSet, the
 	// pod must NOT be attributed to it — the controller is authoritative,
 	// and falling back to an unrelated non-controlling reference would be
 	// its own misattribution bug.
 	pod := ownedPodMulti("batch", "worker-0",
-		metav1.OwnerReference{Kind: "Job", Name: "worker-job", Controller: boolPtr(true)},
-		metav1.OwnerReference{Kind: "StatefulSet", Name: "worker", Controller: boolPtr(false)},
+		metav1.OwnerReference{Kind: "Job", Name: "worker-job", UID: "job", Controller: boolPtr(true)},
+		metav1.OwnerReference{Kind: "StatefulSet", Name: "worker", UID: "sts", Controller: boolPtr(false)},
 	)
-	if _, ok := workloadRefForPod(pod); ok {
-		t.Fatalf("expected no workload attribution when the actual controller (Job) isn't a rolled-up kind")
+	ref, ok := workloadRefForPod(pod, nil)
+	if !ok || ref.Kind != "Job" || ref.Name != "worker-job" {
+		t.Fatalf("workloadRefForPod = %+v, ok=%v; want the controlling Job", ref, ok)
+	}
+	if got := workloadsFromPods([]corev1.Pod{pod}, nil); len(got) != 0 {
+		t.Fatalf("workloads = %+v; a Job is not a rolled-up kind", got)
 	}
 }
 
-func TestWorkloadRefForPodFallsBackWhenNoControllerMarked(t *testing.T) {
-	// No reference is explicitly marked Controller (uncommon but not
-	// guaranteed by the API) — falls back to the first recognized kind,
-	// preserving the original behavior for this edge case.
-	pod := ownedPod("payments", "redis-0", "StatefulSet", "redis")
-	ref, ok := workloadRefForPod(pod)
-	if !ok || ref != (models.WorkloadRef{Name: "redis", Kind: "StatefulSet", Namespace: "payments"}) {
-		t.Fatalf("workloadRefForPod = %+v, ok=%v; want redis/StatefulSet", ref, ok)
+// A reference without Controller: true does not establish a workload. This
+// used to fall back to the first recognized kind.
+func TestWorkloadRefForPodIgnoresNonControllerReferences(t *testing.T) {
+	pod := ownedPodMulti("payments", "redis-0",
+		metav1.OwnerReference{Kind: "StatefulSet", Name: "redis", UID: "sts"})
+	if ref, ok := workloadRefForPod(pod, nil); ok {
+		t.Fatalf("workloadRefForPod = %+v; want no workload from a non-controller reference", ref)
 	}
 }
 
@@ -140,18 +159,17 @@ func TestPodWorkloadMap(t *testing.T) {
 		ownedPod("apps", "worker-0", "ReplicaSet", "worker-0-7d8f9c6b5"),
 		{ObjectMeta: metav1.ObjectMeta{Name: "bare-pod", Namespace: "default"}}, // no owner
 	}
-	got := podWorkloadMap(pods)
+	owners := ownership.NewIndex([]*appsv1.ReplicaSet{replicaSetOf("apps", "worker-0-7d8f9c6b5", "worker-0")}, nil)
+	got := podWorkloadMap(pods, owners)
 
 	if ref, ok := got["monitoring/prometheus-0"]; !ok || ref != (models.WorkloadRef{Name: "prometheus", Kind: "StatefulSet", Namespace: "monitoring"}) {
 		t.Errorf("monitoring/prometheus-0 = %+v, ok=%v; want prometheus/StatefulSet", ref, ok)
 	}
-	// This is the exact naming-collision scenario: a Deployment whose
-	// rolled-up name happens to be "worker-0" (i.e. the Deployment itself
-	// is literally named "worker-0", pod suffixed by its own ReplicaSet
-	// hash). The map must record the CONFIRMED owner ("worker-0",
-	// Deployment) for this pod, distinct from any unrelated StatefulSet
-	// that might also be named "worker" in the same namespace — nothing
-	// in this map depends on name comparison at lookup time.
+	// This is the exact naming-collision scenario: a Deployment literally
+	// named "worker-0". The map must record the CONFIRMED owner
+	// ("worker-0", Deployment) for this pod, distinct from any unrelated
+	// StatefulSet that might also be named "worker" in the same namespace —
+	// nothing in this map depends on name comparison at lookup time.
 	if ref, ok := got["apps/worker-0"]; !ok || ref.Kind != "Deployment" || ref.Name != "worker-0" {
 		t.Errorf("apps/worker-0 = %+v, ok=%v; want Deployment/worker-0", ref, ok)
 	}
@@ -176,7 +194,7 @@ func podWithRequest(namespace, name, ownerKind, ownerName, cpu, memory string) c
 			Name:      name,
 			Namespace: namespace,
 			OwnerReferences: []metav1.OwnerReference{
-				{Kind: ownerKind, Name: ownerName, Controller: boolPtr(true)},
+				{Kind: ownerKind, Name: ownerName, UID: types.UID(namespace + "/" + ownerName), Controller: boolPtr(true)},
 			},
 		},
 		Spec: corev1.PodSpec{
@@ -208,7 +226,8 @@ func TestAnalyzeResourcesComputesCapacityWorkloadsAndNamespaceUsage(t *testing.T
 		podWithRequest("payments", "payments-api-7d8f9c6b5-abc12", "ReplicaSet", "payments-api-7d8f9c6b5", "1", "2Gi"),
 	}
 
-	analysis := AnalyzeResources(pods, nodes, "")
+	owners := ownership.NewIndex([]*appsv1.ReplicaSet{replicaSetOf("payments", "payments-api-7d8f9c6b5", "payments-api")}, nil)
+	analysis := AnalyzeResourcesWithOwners(pods, nodes, "", owners)
 
 	if analysis.TotalCPUCores != 4 {
 		t.Fatalf("TotalCPUCores = %v, want 4", analysis.TotalCPUCores)

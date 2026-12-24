@@ -14,11 +14,15 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -28,8 +32,8 @@ type investigationEvent struct {
 	Type    string // Normal / Warning
 	Reason  string
 	Message string
-	Age     string
-	Count   int32
+	Age     string // "" when the event reports no occurrence time
+	Count   int32  // 0 when the event reports no occurrence count
 }
 
 // investigationSidebarFields is the sidebar/navigation state shared by the
@@ -105,7 +109,10 @@ type investigationPageData struct {
 	Severity      string
 	OwnerKind     string // Deployment / StatefulSet / Job / (none)
 	OwnerName     string
-	ContainerName string // set when the finding is container-scoped (e.g. privileged_container); empty otherwis
+	ContainerName string // the focus container (investigation_focus.go)
+	// FocusNote says when the focus container is not established by the
+	// evidence alone (investigation_focus.go).
+	FocusNote     string
 	LogContainers []investigationLogContainer
 	LogsAvailable bool
 	// EvidencePreviewAvailable shows "Evidence to send" in Container Logs: logs and AI
@@ -117,10 +124,21 @@ type investigationPageData struct {
 	// viewer: "disabled" (log preview is off) or "inactive" (the finding is
 	// not in the latest scan). Empty when logs are available.
 	LogsUnavailableReason string
-	WorkloadLabel         string
-	TrackingLabel         string
-	PodAge                string
-	DescribeCommand       string
+	// FindingActive reports that the latest scan lists this finding for the
+	// pod; StaleFinding describes a live page whose finding is not listed.
+	FindingActive bool
+	StaleFinding  *staleFinding
+	// CommandNote explains a command context placeholder, once per page.
+	CommandNote   string
+	WorkloadLabel string
+	TrackingLabel string
+	// LegacyIdentity names the name-grouped workload record this Pod-scoped
+	// pod's legacy key reaches: it may hold the pod's findings from before
+	// ownership was verified, or belong to another workload. It is
+	// disclosed, never shown as this pod's history.
+	LegacyIdentity  string
+	PodAge          string
+	DescribeCommand string
 
 	// Status
 	Phase         string
@@ -136,6 +154,9 @@ type investigationPageData struct {
 	// FailureEvidence is the most specific failure the read pod and its events
 	// support for the focus container; nil for classifications without one.
 	FailureEvidence *failureEvidence
+	// LocalDiagnosis is the Kubernetes-only local investigation of the same
+	// pod and events; nil when no live pod was read. It reads no log.
+	LocalDiagnosis *localDiagnosisView
 
 	// Namespace-scoped findings (unprotected_namespace, idle_namespace) — no pod involved
 	NamespaceScoped              bool
@@ -270,13 +291,13 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Evaluate a default-deny NetworkPolicy",
 			Reason:     "Review existing NetworkPolicy selectors and intended ingress and egress controls before considering a default-deny policy.",
-			Command:    fmt.Sprintf("kubectl get networkpolicies -n %s", namespace),
+			Command:    fmt.Sprintf("kubectl get networkpolicies -n %s", shellQuote(namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
 			Title:      "Review pods and intended network access",
 			Reason:     "Confirm the pod count and whether any of them handle sensitive data or traffic.",
-			Command:    fmt.Sprintf("kubectl get pods -n %s", namespace),
+			Command:    fmt.Sprintf("kubectl get pods -n %s", shellQuote(namespace)),
 		})
 
 	case "idle_namespace":
@@ -284,7 +305,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "medium",
 			Title:      "Confirm this namespace is genuinely unused",
 			Reason:     "Idle namespaces consuming resources may be forgotten test environments or decommissioned projects.",
-			Command:    fmt.Sprintf("kubectl get all -n %s", namespace),
+			Command:    fmt.Sprintf("kubectl get all -n %s", shellQuote(namespace)),
 		})
 
 	case "crash_loop":
@@ -292,7 +313,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Check previous container logs",
 			Reason:     "Container is exiting after start — previous logs capture the failure before restart.",
-			Command:    fmt.Sprintf("kubectl logs %s -n %s --previous", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl logs %s -n %s --previous", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		if restarts > 100 {
 			hints = append(hints, investigationHint{
@@ -308,7 +329,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "medium",
 			Title:      "Verify ConfigMaps and Secrets exist",
 			Reason:     "Missing or misconfigured references cause immediate container exit with no log output.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
@@ -319,7 +340,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "low",
 			Title:      "Check for OOMKill in events",
 			Reason:     "If memory limit is too low, container is killed before writing logs.",
-			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", pod.Namespace, pod.Name),
+			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", shellQuote(pod.Namespace), shellQuote(pod.Name)),
 		})
 
 	case "image_pull_backoff":
@@ -327,13 +348,13 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Verify image tag exists in registry",
 			Reason:     "Deleted or mistyped image tags are the most common cause of ImagePullBackOff.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "high",
 			Title:      "Check imagePullSecrets in namespace",
 			Reason:     "Private registries require a valid pull secret referenced by the pod spec.",
-			Command:    fmt.Sprintf("kubectl get secrets -n %s", pod.Namespace),
+			Command:    fmt.Sprintf("kubectl get secrets -n %s", shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
@@ -346,7 +367,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Memory limit is below actual usage",
 			Reason:     "Container was killed by the kernel OOM killer — raise resources.limits.memory.",
-			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", pod.Name, pod.Namespace),
+			Command:    fmt.Sprintf("kubectl describe pod %s -n %s", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
@@ -364,21 +385,13 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "high",
 			Title:      "Confirm privileged mode is actually required",
 			Reason:     "Most workloads do not need privileged: true — verify with the owning team.",
-			Command: fmt.Sprintf(
-				"kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tprivileged=\"}{.securityContext.privileged}{\"\\n\"}{end}'",
-				pod.Name,
-				pod.Namespace,
-			),
+			Command:    fmt.Sprintf("kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tprivileged=\"}{.securityContext.privileged}{\"\\n\"}{end}'", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 		hints = append(hints, investigationHint{
 			Confidence: "medium",
 			Title:      "Replace with specific capabilities",
 			Reason:     "Use securityContext.capabilities.add for specific needs instead of full privileged access.",
-			Command: fmt.Sprintf(
-				"kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tadd=\"}{.securityContext.capabilities.add}{\"\\tdrop=\"}{.securityContext.capabilities.drop}{\"\\n\"}{end}'",
-				pod.Name,
-				pod.Namespace,
-			),
+			Command:    fmt.Sprintf("kubectl get pod %s -n %s -o jsonpath='{range .spec.containers[*]}{.name}{\"\\tadd=\"}{.securityContext.capabilities.add}{\"\\tdrop=\"}{.securityContext.capabilities.drop}{\"\\n\"}{end}'", shellQuote(pod.Name), shellQuote(pod.Namespace)),
 		})
 	case "probe_failure":
 		hints = probeInvestigationHints(pod, containerName)
@@ -388,7 +401,7 @@ func investigationHints(issueType string, containerName string, restarts int32, 
 			Confidence: "medium",
 			Title:      "Inspect pod events",
 			Reason:     "Events contain the most recent failure reason from the Kubernetes control plane.",
-			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", pod.Namespace, pod.Name),
+			Command:    fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s", shellQuote(pod.Namespace), shellQuote(pod.Name)),
 		})
 	}
 	for i := range hints {
@@ -402,51 +415,71 @@ type replicaSetOwnerKey struct {
 	name      string
 }
 
-type ownerResolution struct {
-	kind string
-	name string
-}
-
-// ownerResolver caches successful ReplicaSet lookups for one Investigation
-// request. A resolver is never stored on server or shared across requests.
+// ownerResolver resolves owners for one Investigation request with the
+// shared ownership resolution (pkg/ownership), so this page names the same
+// workload as War Room and the incident writer. Parent objects come from
+// the latest pass's snapshot index first. A ReplicaSet missing there (for
+// example a rollout newer than the pass) is read live once per request,
+// the page's existing read, and cached; Jobs are never read live. A
+// resolver is never stored on server or shared across requests.
 type ownerResolver struct {
-	clientset   kubernetes.Interface
-	replicaSets map[replicaSetOwnerKey]ownerResolution
+	clientset kubernetes.Interface
+	snapshot  *ownership.Index
+	// replicaSets caches live reads: a nil value is a confirmed NotFound.
+	replicaSets map[replicaSetOwnerKey]*appsv1.ReplicaSet
 }
 
-func newOwnerResolver(clientset kubernetes.Interface) *ownerResolver {
-	return &ownerResolver{clientset: clientset, replicaSets: make(map[replicaSetOwnerKey]ownerResolution)}
+func newOwnerResolver(clientset kubernetes.Interface, snapshot *ownership.Index) *ownerResolver {
+	return &ownerResolver{clientset: clientset, snapshot: snapshot, replicaSets: make(map[replicaSetOwnerKey]*appsv1.ReplicaSet)}
 }
 
-// resolve walks Pod → ReplicaSet → Deployment (or returns the direct owner).
+// ReplicaSet implements ownership.Parents.
+func (r *ownerResolver) ReplicaSet(namespace, name string) (*appsv1.ReplicaSet, bool) {
+	if rs, _ := r.snapshot.ReplicaSet(namespace, name); rs != nil {
+		return rs, true
+	}
+	key := replicaSetOwnerKey{namespace: namespace, name: name}
+	if rs, ok := r.replicaSets[key]; ok {
+		return rs, true
+	}
+	if r.clientset == nil {
+		return nil, false
+	}
+	rs, err := r.clientset.AppsV1().ReplicaSets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		r.replicaSets[key] = rs
+		return rs, true
+	case apierrors.IsNotFound(err):
+		r.replicaSets[key] = nil
+		return nil, true
+	}
+	return nil, false // read failed: evidence unavailable, not absent
+}
+
+// Job implements ownership.Parents from the snapshot only.
+func (r *ownerResolver) Job(namespace, name string) (*batchv1.Job, bool) {
+	return r.snapshot.Job(namespace, name)
+}
+
+// identify returns pod's workload identity.
+func (r *ownerResolver) identify(pod *corev1.Pod) ownership.Identity {
+	return ownership.Resolve(pod, r)
+}
+
+// resolve returns the verified owning workload's kind and name, or empty
+// strings for a standalone pod or unknown ownership. A partial chain names
+// its strongest verified controller (e.g. the ReplicaSet).
 func (r *ownerResolver) resolve(pod *corev1.Pod) (kind, name string) {
-	if len(pod.OwnerReferences) == 0 {
+	id := r.identify(pod)
+	if !id.Verified() || id.Kind == ownership.KindPod {
 		return "", ""
 	}
-	ref := pod.OwnerReferences[0]
-	kind, name = ref.Kind, ref.Name
-
-	// If owned by a ReplicaSet, walk up to the Deployment
-	if ref.Kind == "ReplicaSet" {
-		key := replicaSetOwnerKey{namespace: pod.Namespace, name: ref.Name}
-		if cached, ok := r.replicaSets[key]; ok {
-			return cached.kind, cached.name
-		}
-		rs, err := r.clientset.AppsV1().ReplicaSets(pod.Namespace).Get(
-			context.TODO(), ref.Name, metav1.GetOptions{})
-		if err == nil && len(rs.OwnerReferences) > 0 {
-			parent := rs.OwnerReferences[0]
-			kind, name = parent.Kind, parent.Name
-		}
-		if err == nil {
-			r.replicaSets[key] = ownerResolution{kind: kind, name: name}
-		}
-	}
-	return kind, name
+	return id.Kind, id.Name
 }
 
 func resolveOwner(clientset kubernetes.Interface, pod *corev1.Pod) (kind, name string) {
-	return newOwnerResolver(clientset).resolve(pod)
+	return newOwnerResolver(clientset, nil).resolve(pod)
 }
 
 // podEvents returns the last n events for a specific pod, newest first.
@@ -455,39 +488,56 @@ func resolveOwner(clientset kubernetes.Interface, pod *corev1.Pod) (kind, name s
 // read" are different facts.
 // listPodEvents is the page's one event read for the pod. The page lists the
 // newest few (recentPodEvents) and derives failure evidence from all of them.
-func listPodEvents(ctx context.Context, clientset kubernetes.Interface, namespace, podName string) ([]corev1.Event, error) {
-	evList, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: fmt.Sprintf("involvedObject.name=%s,involvedObject.kind=Pod", podName),
-	})
+// Events outlive their pod, so a pod recreated under the same name would
+// otherwise be shown its predecessor's events: an event naming another pod
+// UID is excluded, as investigationEvents does for AI evidence.
+func listPodEvents(ctx context.Context, clientset kubernetes.Interface, namespace, podName, podUID string) ([]corev1.Event, error) {
+	selector := fields.Set{"involvedObject.kind": "Pod", "involvedObject.name": podName}
+	if podUID != "" {
+		selector["involvedObject.uid"] = podUID
+	}
+	evList, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{FieldSelector: selector.AsSelector().String()})
 	if err != nil {
 		log.Printf("investigation: listing events for %s/%s: %v", namespace, podName, err)
 		return nil, err
 	}
-	return evList.Items, nil
+	events := evList.Items[:0:0]
+	for _, ev := range evList.Items {
+		if podUID == "" || ev.InvolvedObject.UID == "" || string(ev.InvolvedObject.UID) == podUID {
+			events = append(events, ev)
+		}
+	}
+	return events, nil
 }
 
+// recentPodEvents lists the newest events by the occurrence each reports,
+// read as the evidence blocks read it (eventOccurrence). Scheduler events
+// recorded through events.k8s.io carry their time and repeats in eventTime
+// and series, leaving the deprecated count and timestamps unset; metadata an
+// event does not report is left empty rather than shown as 0 or unknown.
 func recentPodEvents(all []corev1.Event, n int, now time.Time) []investigationEvent {
 	events := append([]corev1.Event(nil), all...)
-	sort.Slice(events, func(i, j int) bool {
-		return events[i].LastTimestamp.After(events[j].LastTimestamp.Time)
+	sort.SliceStable(events, func(i, j int) bool {
+		a, _ := eventOccurrence(&events[i])
+		b, _ := eventOccurrence(&events[j])
+		return a.After(b)
 	})
 	if len(events) > n {
 		events = events[:n]
 	}
 
 	var out []investigationEvent
-	for _, e := range events {
-		age := "unknown"
-		if !e.LastTimestamp.IsZero() {
-			age = elapsedWords(now.Sub(e.LastTimestamp.Time))
+	for i := range events {
+		e := &events[i]
+		age := ""
+		if at, known := eventOccurrence(e); known {
+			age = elapsedWords(now.Sub(at))
 		}
-		out = append(out, investigationEvent{
-			Type:    e.Type,
-			Reason:  e.Reason,
-			Message: e.Message,
-			Age:     age,
-			Count:   e.Count,
-		})
+		count := e.Count
+		if e.Series != nil && e.Series.Count > 0 {
+			count = e.Series.Count
+		}
+		out = append(out, investigationEvent{Type: e.Type, Reason: e.Reason, Message: e.Message, Age: age, Count: count})
 	}
 	return out
 }
@@ -905,10 +955,10 @@ func (srv *server) handleNodeInvestigation(w http.ResponseWriter, ctx, nodeName,
 	data.PodName = nodeName // retained as the existing page-title value
 	data.WorkloadLabel = "Node/" + nodeName
 	data.TrackingLabel = "Node condition scoped"
-	data.DescribeCommand = fmt.Sprintf("kubectl describe node %s", nodeName)
+	data.DescribeCommand = "kubectl describe node " + shellQuote(nodeName)
 	data.Commands = []string{
 		data.DescribeCommand,
-		fmt.Sprintf("kubectl get pods -A --field-selector spec.nodeName=%s -o wide", nodeName),
+		"kubectl get pods -A --field-selector " + shellQuote("spec.nodeName="+nodeName) + " -o wide",
 	}
 	data.Severity, _ = nodeWarRoomSeverity(issueType)
 	fp := store.Fingerprint("cluster", "Node", nodeName, issueType)
@@ -946,7 +996,7 @@ func (srv *server) handleNodeInvestigation(w http.ResponseWriter, ctx, nodeName,
 	} else {
 		data.OperationalSummary = "No active Kubernetes condition is currently reported for this node."
 	}
-	renderInvestigation(w, data)
+	srv.renderInvestigation(w, data)
 }
 
 func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Request) {
@@ -986,18 +1036,21 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	backURL := "/warroom?cluster=" + url.QueryEscape(ctx)
 	if from == "incidents" {
 		backURL = "/incidents?cluster=" + url.QueryEscape(ctx)
+	} else if returned := srv.warRoomReturn(r.URL.Query().Get("return")); returned != "" {
+		backURL = returned
 	}
 	data := investigationPageData{
 		investigationSidebarFields: srv.buildInvestigationSidebar(ctx, scan, from),
 		PodName:                    podName,
 		Namespace:                  namespace,
 		IssueType:                  issueType,
-		WorkloadLabel:              "Workload/" + store.OwnerNameFromPod(podName),
-		TrackingLabel:              "Workload scoped",
 		BackURL:                    backURL,
 		ScannedAtMs:                time.Now().UnixMilli(),
 	}
 	data.investigationTabs = srv.buildInvestigationTabs(ctx, scan, issueType, namespace, podName, nodeName, from)
+	if returned := srv.warRoomReturn(r.URL.Query().Get("return")); returned != "" && from != "incidents" {
+		data.investigationTabs = withInvestigationReturn(data.investigationTabs, returned)
+	}
 	if nodeName != "" || namespaceScopedTypes[issueType] {
 		// Node and namespace pages show the last scan, not a live read, so
 		// their freshness is the last successful scan.
@@ -1029,7 +1082,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 			data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 		}
 		srv.loadTimeline(&data, ctx, fp)
-		renderInvestigation(w, data)
+		srv.renderInvestigation(w, data)
 		return
 	}
 
@@ -1038,6 +1091,10 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		data.ContainerName = podName[idx+1:]
 		podName = podName[:idx]
 	}
+	// Until live data says otherwise, the workload is the last pass's
+	// resolved ownership — never derived from the pod name.
+	scanOwnership, _ := scan.podIdentity(namespace, podName)
+	data.WorkloadLabel, data.TrackingLabel = investigationIdentityLabels(scanOwnership, podName)
 	// Live cluster data — fresh client, not scan cache. The local recorder is
 	// unique to this HTML request, so concurrent API traffic cannot enter it.
 	// Every live read shares one bounded context derived from the request.
@@ -1069,39 +1126,36 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		data.NotFound = true
 		data.Hints = []investigationHint{
 			{Confidence: "high", Title: "Pod no longer exists", Reason: "This pod may have been deleted or recreated with a new name since the last scan."},
-			{Confidence: "high", Title: "Check current pods in namespace", Reason: "A replacement pod likely exists with a different suffix.", Command: fmt.Sprintf("kubectl get pods -n %s", namespace)},
-			{Confidence: "medium", Title: "Check recent events", Reason: "Events may show why the pod was terminated.", Command: fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace)},
+			{Confidence: "high", Title: "Check current pods in namespace", Reason: "A replacement pod likely exists with a different suffix.", Command: "kubectl get pods -n " + shellQuote(namespace)},
+			{Confidence: "medium", Title: "Check recent events", Reason: "Events may show why the pod was terminated.", Command: "kubectl get events -n " + shellQuote(namespace) + " --sort-by='.lastTimestamp'"},
 		}
 		for i := range data.Hints {
 			data.Hints[i].Step = i + 1
 		}
 		data.Commands = []string{
-			fmt.Sprintf("kubectl get pods -n %s", namespace),
-			fmt.Sprintf("kubectl get events -n %s --sort-by='.lastTimestamp'", namespace),
+			"kubectl get pods -n " + shellQuote(namespace),
+			"kubectl get events -n " + shellQuote(namespace) + " --sort-by='.lastTimestamp'",
 		}
-		// The pod is gone, but its retained incident history is not.
-		srv.loadTimeline(&data, ctx, store.WorkloadFingerprintForPod(namespace, podName, issueType))
+		// The pod is gone, but its retained incident history is not. The
+		// scan may still hold its last resolved ownership.
+		id, observed := scan.podIdentity(namespace, podName)
+		fp := srv.historyFingerprint(ctx, namespace, podName, issueType, id, observed)
+		data.LegacyIdentity = srv.legacyIdentity(ctx, namespace, podName, issueType, fp)
+		if !observed {
+			data.WorkloadLabel, data.TrackingLabel = retainedIdentityLabels(podName, fp)
+		}
+		srv.loadTimeline(&data, ctx, fp)
 		data.RecordedSeverity = lastRecordedSeverity(data.Timeline)
-		renderInvestigation(w, data)
+		srv.renderInvestigation(w, data)
 		return
 	}
 
-	// For a probe finding prefer an unambiguous target from the live status over the
-	// log viewer's default (the first container in the pod spec).
-	probeTarget := ""
-	if issueType == store.IssueProbeFailure {
-		probeTarget = probeInvestigationContainer(pod, data.ContainerName)
-		if probeTarget != "" {
-			data.ContainerName = probeTarget
-		}
-	}
-	// An init container that has not completed is why the app cannot start; its
-	// status outranks the app's PodInitializing placeholder as the default focus.
-	if data.ContainerName == "" {
-		if blocking, _ := blockingInitContainer(pod); blocking != nil {
-			data.ContainerName = blocking.Name
-		}
-	}
+	// The page's evidence describes one focus container, chosen from this pod
+	// and its events (investigation_focus.go). The events are the page's one
+	// events read, used again below.
+	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName, string(pod.UID))
+	focus := selectInvestigationFocus(pod, issueType, data.ContainerName, rawEvents)
+	data.ContainerName, data.FocusNote = focus.Container, focusNote(pod, focus)
 	// Status
 	data.Phase = string(pod.Status.Phase)
 	data.AgeDays = int(time.Since(pod.CreationTimestamp.Time).Hours() / 24)
@@ -1112,13 +1166,12 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	if issue, ok := activeInvestigationIssue(scan, namespace, podName, issueType); ok {
 		data.Severity = issue.Severity
 	}
+	// Restarts counts every application container, the pod-wide figure;
+	// StateReason is the focus container's own state.
 	for _, cs := range pod.Status.ContainerStatuses {
 		data.Restarts += cs.RestartCount
-		if state := effectiveContainerState(cs); state != "" && data.StateReason == "" && (issueType != store.IssueProbeFailure || cs.Name == probeTarget) {
-			data.StateReason = state
-			if data.ContainerName == "" {
-				data.ContainerName = cs.Name
-			}
+		if cs.Name == data.ContainerName {
+			data.StateReason = effectiveContainerState(cs)
 		}
 	}
 	// Current Observation describes one container. When that container is an init
@@ -1132,8 +1185,11 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	populateInvestigationLogContainers(&data, pod)
-	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 &&
-		isActiveInvestigationTarget(scan, namespace, podName, issueType)
+	data.FindingActive = isActiveInvestigationTarget(scan, namespace, podName, issueType)
+	if !data.FindingActive {
+		data.StaleFinding = staleFindingFor(scan, ctx, from, namespace, podName, issueType)
+	}
+	data.LogsAvailable = srv.logsEnabled && len(data.LogContainers) > 0 && data.FindingActive
 	switch {
 	case data.LogsAvailable || len(data.LogContainers) == 0:
 	case !srv.logsEnabled:
@@ -1150,29 +1206,19 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.EvidencePreviewEndpoint = evidencePreviewEndpoint(ctx)
 
 	// Owner, events, related resources, hints
-	ownerResolver := newOwnerResolver(clientset)
+	ownerResolver := newOwnerResolver(clientset, scan.ownershipIndex())
+	podOwnership := ownerResolver.identify(pod)
 	data.OwnerKind, data.OwnerName = ownerResolver.resolve(pod)
-	if data.OwnerKind != "" {
-		data.WorkloadLabel = data.OwnerKind + "/" + data.OwnerName
-		if data.OwnerKind == "StatefulSet" {
-			data.TrackingLabel = "StatefulSet instance scoped"
-		} else {
-			data.TrackingLabel = data.OwnerKind + " scoped"
-		}
-	} else {
-		data.WorkloadLabel = "Pod/" + podName
-		data.TrackingLabel = "Pod scoped"
-	}
-	data.DescribeCommand = fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace)
-	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName)
+	data.WorkloadLabel, data.TrackingLabel = investigationIdentityLabels(podOwnership, podName)
+	data.DescribeCommand = "kubectl describe pod " + shellQuote(podName) + " -n " + shellQuote(namespace)
 	data.Events = recentPodEvents(rawEvents, 10, time.Now())
 	if eventsErr != nil {
 		data.EventsUnavailable = true
 		data.PartialUnavailable = append(data.PartialUnavailable, "Kubernetes events ("+liveFailureLabel(eventsErr)+")")
 	}
 	data.FailureEvidence = buildFailureEvidence(issueType, pod, data.ContainerName, rawEvents, eventsErr == nil, time.Now())
+	data.LocalDiagnosis = srv.pageLocalDiagnosis(ctx, pod, podOwnership, rawEvents, eventsErr, time.Now().UTC())
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
-	data.Hints = investigationHints(issueType, probeTarget, data.Restarts, pod, namespace)
 
 	// Blast radius
 	namespacePods, err := clientset.CoreV1().Pods(namespace).List(liveCtx, metav1.ListOptions{})
@@ -1206,33 +1252,39 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	// from real OwnerReferences and is correct for display/blast radius, but
 	// diverges from stored fingerprints for StatefulSets (owner "prometheus"
 	// vs stored instance "prometheus-0"), so it must not be used here.
-	fp := store.WorkloadFingerprintForPod(namespace, podName, issueType)
+	fp := srv.historyFingerprint(ctx, namespace, podName, issueType, podOwnership, true)
 	if rec, err := srv.db.GetIncidentHistory(ctx, fp); err == nil && rec != nil {
 		data.FirstDetected = firstDetectedLabel(rec.FirstSeen)
 	}
+	data.LegacyIdentity = srv.legacyIdentity(ctx, namespace, podName, issueType, fp)
 	srv.loadTimeline(&data, ctx, fp)
 	data.RecordedSeverity = lastRecordedSeverity(data.Timeline)
 	// ── END NEW
 
 	// Investigation commands
 	data.OperationalSummary = buildOperationalSummary(&data)
+	ns := shellQuote(namespace)
 	data.Commands = []string{
-		fmt.Sprintf("kubectl describe pod %s -n %s", podName, namespace),
-		fmt.Sprintf("kubectl get events -n %s --field-selector involvedObject.name=%s --sort-by='.lastTimestamp'", namespace, podName),
+		data.DescribeCommand,
+		"kubectl get events -n " + ns + " --field-selector " + shellQuote("involvedObject.name="+podName) + " --sort-by='.lastTimestamp'",
 	}
-	if issueType != store.IssueProbeFailure && data.Restarts > 0 {
-		data.Commands = append(data.Commands, fmt.Sprintf("kubectl logs %s -n %s --previous", podName, namespace))
+	// The log command reads the run the Evidence page would load for the
+	// focus container: the one that best investigates its latest failure.
+	if run := data.LogJumpRun(); run != "" && data.ContainerName != "" {
+		logs := "kubectl logs " + shellQuote(podName) + " -n " + ns + " -c " + shellQuote(data.ContainerName)
+		if run == "previous" {
+			logs += " --previous"
+		}
+		data.Commands = append(data.Commands, logs)
 	}
 	if data.OwnerKind == "Deployment" {
 		data.Commands = append(data.Commands,
-			fmt.Sprintf("kubectl rollout history deployment/%s -n %s", data.OwnerName, namespace),
-			fmt.Sprintf("kubectl get deployment %s -n %s -o yaml", data.OwnerName, namespace),
+			"kubectl rollout history "+shellQuote("deployment/"+data.OwnerName)+" -n "+ns,
+			"kubectl get deployment "+shellQuote(data.OwnerName)+" -n "+ns+" -o yaml",
 		)
 	}
-	data.Commands = append(data.Commands,
-		fmt.Sprintf("kubectl top pod %s -n %s", podName, namespace),
-	)
-	renderInvestigation(w, data)
+	data.Commands = append(data.Commands, "kubectl top pod "+shellQuote(podName)+" -n "+ns)
+	srv.renderInvestigation(w, data)
 }
 
 func effectiveContainerState(status corev1.ContainerStatus) string {
@@ -1270,6 +1322,7 @@ var getInvestigationTmpl = sync.OnceValue(func() *template.Template {
 				"templates/investigation_tabs.html",
 				"templates/investigation_header.html",
 				"templates/investigation_summary.html",
+				"templates/investigation_intelligence.html",
 				"templates/investigation_scope.html",
 				"templates/investigation_logs.html",
 				"templates/investigation_supporting.html",
@@ -1298,7 +1351,10 @@ func deriveCustomerImpact(ingresses []blastIngressRule, services []blastRadiusSe
 	return "unknown"
 }
 
-func renderInvestigation(w http.ResponseWriter, data investigationPageData) {
+// renderInvestigation renders an Evidence tab page. Every command it shows
+// names the cluster's kubeconfig context.
+func (srv *server) renderInvestigation(w http.ResponseWriter, data investigationPageData) {
+	srv.pageCommandContext(data.ClusterName, &data)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 	var buf strings.Builder
@@ -1364,7 +1420,10 @@ func buildOperationalSummary(data *investigationPageData) string {
 			focus += fmt.Sprintf(" is %s old", data.PodAge)
 		}
 	}
-	focus += fmt.Sprintf(", and has restarted %d times.", data.Restarts)
+	if data.Restarts > 0 {
+		focus += fmt.Sprintf(", and has restarted %d times", data.Restarts)
+	}
+	focus += "."
 	return summary + focus
 }
 

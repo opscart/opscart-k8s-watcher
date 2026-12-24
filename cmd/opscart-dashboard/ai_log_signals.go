@@ -1,10 +1,6 @@
 package main
 
-import (
-	"bufio"
-	"bytes"
-	"regexp"
-)
+import "github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 
 const (
 	aiLogSignalsSourceCurrentContainer       = "current_container"
@@ -12,140 +8,48 @@ const (
 	aiLogSignalsContainerRoleTargetContainer = "target_container"
 )
 
-// logSignalCategory is one of the fixed, OpsCart-controlled diagnostic
-// signal categories. This vocabulary is exhaustive and frozen: the
-// classifier below must never emit a category outside this list, and
-// nothing outside this list may be added without revisiting the frozen
-// design this file implements.
-type logSignalCategory string
+// logSignalCategory is one of the fixed diagnostic signal categories. The
+// frozen vocabulary and its classifier live in pkg/logsignal, the single
+// local implementation; these names keep the dashboard's preview and evidence
+// code in its own terms.
+type logSignalCategory = logsignal.Category
 
 const (
-	logSignalToken401              logSignalCategory = "token_acquisition_http_401"
-	logSignalExpiredCredential     logSignalCategory = "credential_expired_reported"
-	logSignalPanic                 logSignalCategory = "panic"
-	logSignalFatalError            logSignalCategory = "fatal_error"
-	logSignalUncaughtException     logSignalCategory = "uncaught_exception"
-	logSignalDependencyTimeout     logSignalCategory = "dependency_timeout"
-	logSignalDNSFailure            logSignalCategory = "dns_failure"
-	logSignalConnectionRefused     logSignalCategory = "connection_refused"
-	logSignalConnectionReset       logSignalCategory = "connection_reset"
-	logSignalTLSFailure            logSignalCategory = "tls_failure"
-	logSignalAuthenticationFailure logSignalCategory = "authentication_failure"
-	logSignalAuthorizationFailure  logSignalCategory = "authorization_failure"
-	logSignalConfigurationError    logSignalCategory = "configuration_error"
-	logSignalOutOfMemorySignal     logSignalCategory = "out_of_memory_signal"
-	logSignalDiskFull              logSignalCategory = "disk_full"
-	logSignalProcessTermination    logSignalCategory = "process_termination"
-	logSignalApplicationStartup    logSignalCategory = "application_startup_complete"
-	logSignalServerStartup         logSignalCategory = "server_startup"
-	logSignalGracefulShutdown      logSignalCategory = "graceful_shutdown"
-	logSignalSeverityError         logSignalCategory = "severity_error"
-	logSignalSeverityWarning       logSignalCategory = "severity_warning"
-	logSignalUnknownErrorMarker    logSignalCategory = "unknown_error_marker"
+	logSignalToken401              = logsignal.TokenHTTP401
+	logSignalExpiredCredential     = logsignal.CredentialExpired
+	logSignalPanic                 = logsignal.Panic
+	logSignalFatalError            = logsignal.FatalError
+	logSignalUncaughtException     = logsignal.UncaughtException
+	logSignalDependencyTimeout     = logsignal.DependencyTimeout
+	logSignalDNSFailure            = logsignal.DNSFailure
+	logSignalConnectionRefused     = logsignal.ConnectionRefused
+	logSignalConnectionReset       = logsignal.ConnectionReset
+	logSignalTLSFailure            = logsignal.TLSFailure
+	logSignalAuthenticationFailure = logsignal.AuthenticationFailure
+	logSignalAuthorizationFailure  = logsignal.AuthorizationFailure
+	logSignalConfigurationError    = logsignal.ConfigurationError
+	logSignalOutOfMemorySignal     = logsignal.OutOfMemory
+	logSignalDiskFull              = logsignal.DiskFull
+	logSignalProcessTermination    = logsignal.ProcessTermination
+	logSignalApplicationStartup    = logsignal.ApplicationStartup
+	logSignalServerStartup         = logsignal.ServerStartup
+	logSignalGracefulShutdown      = logsignal.GracefulShutdown
+	logSignalSeverityError         = logsignal.SeverityError
+	logSignalSeverityWarning       = logsignal.SeverityWarning
+	logSignalUnknownErrorMarker    = logsignal.UnknownErrorMarker
 )
 
 // logSignalCategoryOrder is the fixed, deterministic output order for every
 // safe preview and evidence representation this file produces.
-var logSignalCategoryOrder = []logSignalCategory{
-	logSignalToken401, logSignalExpiredCredential, logSignalPanic, logSignalFatalError, logSignalUncaughtException,
-	logSignalDependencyTimeout, logSignalDNSFailure, logSignalConnectionRefused,
-	logSignalConnectionReset, logSignalTLSFailure, logSignalAuthenticationFailure,
-	logSignalAuthorizationFailure, logSignalConfigurationError, logSignalOutOfMemorySignal,
-	logSignalDiskFull, logSignalProcessTermination,
-	logSignalApplicationStartup, logSignalServerStartup, logSignalGracefulShutdown,
-	logSignalSeverityError, logSignalSeverityWarning, logSignalUnknownErrorMarker,
-}
-
-// logSignalKeywords is the fixed, lowercase keyword vocabulary a line is
-// tested against. A line may match more than one category. This is a
-// deliberately simple substring classifier, not a log-parsing framework:
-// it exists to produce fixed integer counters, never to extract or
-// reproduce any part of the matched line.
-var logSignalKeywords = map[logSignalCategory][]string{
-	logSignalPanic:                 {"panic"},
-	logSignalFatalError:            {"fatal error", "fatal:"},
-	logSignalUncaughtException:     {"uncaught exception", "unhandled exception"},
-	logSignalDependencyTimeout:     {"timeout", "timed out"},
-	logSignalDNSFailure:            {"no such host", "dns resolution failed", "nxdomain", "could not resolve host"},
-	logSignalConnectionRefused:     {"connection refused"},
-	logSignalConnectionReset:       {"connection reset"},
-	logSignalTLSFailure:            {"tls handshake", "ssl handshake", "certificate verify failed", "x509:"},
-	logSignalAuthenticationFailure: {"authentication failed", "invalid credentials", "401 unauthorized", "login failed"},
-	logSignalAuthorizationFailure:  {"permission denied", "403 forbidden", "access denied", "not authorized"},
-	logSignalConfigurationError:    {"configuration error", "invalid configuration", "missing required config", "config validation failed"},
-	logSignalOutOfMemorySignal:     {"out of memory", "cannot allocate memory", "oomkilled", "oom-killer"},
-	logSignalDiskFull:              {"no space left on device", "disk full", "disk quota exceeded"},
-	logSignalProcessTermination:    {"sigkill", "sigterm", "signal: killed", "signal: terminated"},
-}
-
-// A generic marker must be a standalone message word. This deliberately
-// excludes class, bean, method, and channel names such as ExampleErrorSink
-// and error-channel.
-var logSignalGenericErrorMarker = regexp.MustCompile(`(?:^|[\s:([{])(?:error|exception|failure|failed)(?:$|[\s:,;!?)}\]])`)
-
-// Allowlisted outcomes of a single structured token acquisition failure.
-var (
-	tokenOperation      = regexp.MustCompile(`(?:^|\s)operation=acquire_token(?:\s|$)`)
-	tokenUnauthorized   = regexp.MustCompile(`(?:^|\s)status=401(?:\s|$)`)
-	expiredClientSecret = regexp.MustCompile(`(?:^|\s)detail=invalid_client:\s+(?:simulated\s+)?client secret (?:has )?expired(?:[.!]?)(?:\s*$)`)
-)
+var logSignalCategoryOrder = logsignal.CategoryOrder
 
 // classifyLogSignals inspects data locally, line by line, and returns only
-// a line count and fixed category counters — never a line, a captured substring, or any
-// other value derived from the content itself. The caller must discard
-// data immediately after this call returns (see handleAILogSignalsPreview,
-// ai_log_signal_preview.go).
+// a line count and fixed category counters, each capped at the tail length —
+// never a line, a captured substring, or any other value derived from the
+// content itself. The caller must discard data immediately after this call
+// returns (see handleAILogSignalsPreview, ai_log_signal_preview.go).
 func classifyLogSignals(data []byte) (map[logSignalCategory]int, int) {
-	linesInspected := 0
-	counts := make(map[logSignalCategory]int, len(logSignalCategoryOrder))
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 64*1024), len(data)+1)
-	for scanner.Scan() {
-		linesInspected++
-		line := bytes.ToLower(scanner.Bytes())
-		matched := false
-		if bytes.Contains(line, []byte("operation=acquire_token")) && tokenOperation.Match(line) && tokenUnauthorized.Match(line) {
-			incrementLogSignal(counts, logSignalToken401)
-			if expiredClientSecret.Match(line) {
-				incrementLogSignal(counts, logSignalExpiredCredential)
-			}
-			matched = true
-		}
-		for _, category := range classifyLogLifecycle(line) {
-			incrementLogSignal(counts, category)
-			matched = true
-		}
-		switch structuredLogSeverity(line) {
-		case logSeverityError:
-			incrementLogSignal(counts, logSignalSeverityError)
-			matched = true
-		case logSeverityWarning:
-			incrementLogSignal(counts, logSignalSeverityWarning)
-			matched = true
-		}
-		for category, keywords := range logSignalKeywords {
-			for _, keyword := range keywords {
-				if bytes.Contains(line, []byte(keyword)) {
-					incrementLogSignal(counts, category)
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
-			continue
-		}
-		if logSignalGenericErrorMarker.Match(line) {
-			incrementLogSignal(counts, logSignalUnknownErrorMarker)
-		}
-	}
-	return counts, linesInspected
-}
-
-func incrementLogSignal(counts map[logSignalCategory]int, category logSignalCategory) {
-	if counts[category] < int(investigationLogTailLines) {
-		counts[category]++
-	}
+	return logsignal.Categories(data, int(investigationLogTailLines))
 }
 
 // logSignalCountBucket maps an exact, potentially volatile count to one of

@@ -163,9 +163,20 @@ func resolveAILogSignalsTargetWithFallback(scan *clusterScan, cluster string, db
 		Resource:  entry.ResolvedPodName,
 		Type:      entry.ResolvedIssueType,
 	}
+	// The selector names the issue's own container, which is empty for
+	// pod-level findings and the resolved container for container findings.
+	fingerprint, ok := selectorFingerprint(cluster, selector, fallbackIssue)
+	if !ok {
+		withContainer := fallbackIssue
+		withContainer.Container = entry.ResolvedContainerName
+		fingerprint, ok = selectorFingerprint(cluster, selector, withContainer)
+	}
+	if !ok {
+		return warRoomAISelection{}, "", aiLogSignalsSourceCachedContext, errAILogSignalsContextExpired
+	}
 	fallbackSelection := warRoomAISelection{
 		Selector:    selector,
-		Fingerprint: warRoomAIFingerprint(fallbackIssue),
+		Fingerprint: fingerprint,
 		Identity:    entry.IssueIdentity,
 		Issue:       fallbackIssue,
 	}
@@ -422,10 +433,17 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 	if !srv.requireReportingClusterForAI(w, cluster) {
 		return
 	}
-	logBytes, err := srv.podLogReader(requestCtx, clientset, selection.Issue.Namespace, selection.Issue.Resource, options)
+	logBytes, err := srv.readContainerLog(requestCtx, clientset, selection.Issue.Namespace, selection.Issue.Resource, options)
 	if err != nil {
 		if requestCtx.Err() == context.DeadlineExceeded {
 			writeWarRoomAIError(w, http.StatusGatewayTimeout, "log request timed out")
+			return
+		}
+		if unavailable, _ := kubeletLogUnavailable(err, ""); unavailable {
+			// The kubelet's error text is not container output: no signal is
+			// derived from it.
+			log.Printf("[%s] ai log signals: rejected reason=%s", displayName(cluster), aiReasonNoPreviousLogs)
+			writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonNoPreviousLogs, "Kubernetes no longer retains this run's log")
 			return
 		}
 		log.Printf("[%s] ai log signals: reading container logs: request failed", displayName(cluster))

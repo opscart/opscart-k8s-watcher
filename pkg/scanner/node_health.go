@@ -8,6 +8,7 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/kube"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -111,7 +112,11 @@ func (s *Scanner) findNodeHealthConditions(pods []corev1.Pod, jobs []batchv1.Job
 	if err != nil {
 		return nil, fmt.Errorf("failed to list pods for node correlation: %w", err)
 	}
-	return correlateNodeWorkloadsWithOwners(findings, podList.Items, s.jobOwnerIndex("")), nil
+	var jobEvidence []*batchv1.Job
+	if s.jobOwnerIndex("") != nil {
+		jobEvidence = jobPointers(s.jobs)
+	}
+	return correlateNodeWorkloadsWithOwners(findings, podList.Items, ownership.NewIndex(nil, jobEvidence)), nil
 }
 
 // NodeSnapshot returns a copy of the Node snapshot most recently retrieved by
@@ -129,9 +134,10 @@ func (s *Scanner) NodeSnapshot() []corev1.Node {
 // persistence, and no presentation work, and produces equivalent findings
 // to FindNodeHealthConditions for equivalent inputs.
 //
-// jobs supplies Job -> CronJob owner resolution purely from each Job's own
-// OwnerReferences (see ownerForJob in cluster.go) — no separate CronJob
-// read is needed or used anywhere in this correlation.
+// owners supplies the ReplicaSet and Job evidence for workload ownership
+// (ownership.Resolve): Job -> CronJob and ReplicaSet -> Deployment are
+// followed only through those objects, never inferred from pod names. A nil
+// owners attributes such pods to their verified ReplicaSet or Job.
 //
 // FindNodeHealthConditions is intentionally NOT rewritten to call this: its
 // own "skip the Pods LIST entirely when there are no unhealthy findings"
@@ -140,12 +146,12 @@ func (s *Scanner) NodeSnapshot() []corev1.Node {
 // jobs are already in the caller's memory (a ClusterSnapshot) either way, so
 // the same short-circuit below is a compute shortcut only, not something to
 // preserve at the cost of two divergent algorithms.
-func AnalyzeNodeHealth(nodes []corev1.Node, pods []corev1.Pod, jobs []batchv1.Job) []models.NodeConditionFinding {
+func AnalyzeNodeHealth(nodes []corev1.Node, pods []corev1.Pod, owners *ownership.Index) []models.NodeConditionFinding {
 	findings := DetectUnhealthyNodeConditions(nodes)
 	if len(findings) == 0 {
 		return findings
 	}
-	return CorrelateNodeWorkloads(findings, pods, jobs)
+	return correlateNodeWorkloadsWithOwners(findings, pods, owners)
 }
 
 // DetectUnhealthyNodeConditions returns one finding per unhealthy Kubernetes
@@ -191,19 +197,31 @@ func isUnhealthyNodeCondition(condition corev1.NodeCondition) bool {
 
 // CorrelateNodeWorkloads attaches pods to findings solely by current
 // spec.nodeName placement. Unscheduled pods are intentionally ignored. Jobs
-// supply the existing Job-to-CronJob owner resolution used by pod scanning.
+// supply Job-to-CronJob ownership; without ReplicaSet evidence a
+// ReplicaSet-controlled pod is attributed to its ReplicaSet.
 func CorrelateNodeWorkloads(findings []models.NodeConditionFinding, pods []corev1.Pod, jobs []batchv1.Job) []models.NodeConditionFinding {
-	return correlateNodeWorkloadsWithOwners(findings, pods, jobOwnersFromJobs(jobs))
+	return correlateNodeWorkloadsWithOwners(findings, pods, ownership.NewIndex(nil, jobPointers(jobs)))
 }
 
-func correlateNodeWorkloadsWithOwners(findings []models.NodeConditionFinding, pods []corev1.Pod, jobOwners map[string]workloadOwner) []models.NodeConditionFinding {
+func jobPointers(jobs []batchv1.Job) []*batchv1.Job {
+	if jobs == nil {
+		return nil
+	}
+	out := make([]*batchv1.Job, len(jobs))
+	for i := range jobs {
+		out[i] = &jobs[i]
+	}
+	return out
+}
+
+func correlateNodeWorkloadsWithOwners(findings []models.NodeConditionFinding, pods []corev1.Pod, owners *ownership.Index) []models.NodeConditionFinding {
 	result := append([]models.NodeConditionFinding(nil), findings...)
 	byNode := make(map[string]map[models.CorrelatedWorkload]int)
 	for _, pod := range pods {
 		if pod.Spec.NodeName == "" {
 			continue
 		}
-		workload := correlatedWorkloadForPod(pod, jobOwners)
+		workload := correlatedWorkloadForPod(pod, owners)
 		if byNode[pod.Spec.NodeName] == nil {
 			byNode[pod.Spec.NodeName] = make(map[models.CorrelatedWorkload]int)
 		}
@@ -231,13 +249,9 @@ func correlateNodeWorkloadsWithOwners(findings []models.NodeConditionFinding, po
 	return result
 }
 
-func correlatedWorkloadForPod(pod corev1.Pod, jobOwners map[string]workloadOwner) models.CorrelatedWorkload {
-	owner := podWorkloadOwner(pod, jobOwners)
-	if owner.kind == "ReplicaSet" {
-		return models.CorrelatedWorkload{Namespace: pod.Namespace, Kind: "Deployment", Name: store.OwnerNameFromPod(pod.Name)}
-	}
-	if owner.name != "" {
-		return models.CorrelatedWorkload{Namespace: pod.Namespace, Kind: owner.kind, Name: owner.name}
-	}
-	return models.CorrelatedWorkload{Namespace: pod.Namespace, Kind: "Workload", Name: store.OwnerNameFromPod(pod.Name)}
+// correlatedWorkloadForPod names the pod's verified workload. A standalone
+// pod, or one whose ownership is unknown, is named as the Pod itself.
+func correlatedWorkloadForPod(pod corev1.Pod, owners *ownership.Index) models.CorrelatedWorkload {
+	id := owners.Resolve(&pod)
+	return models.CorrelatedWorkload{Namespace: pod.Namespace, Kind: id.Kind, Name: id.Name}
 }

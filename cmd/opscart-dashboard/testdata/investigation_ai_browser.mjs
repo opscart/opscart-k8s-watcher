@@ -316,15 +316,30 @@ try {
     await control('');
     return (await calls()) - n;
   };
-  await regenerate('remediation');
-  s = await js(`return { steps: [...document.querySelectorAll('.ai-step h3')].map(h => h.textContent), label: document.querySelector('.ai-steps').getAttribute('aria-label') };`);
-  check('remediation is labelled only when the result says so', s.steps.join() === 'Remediation,Verify' && s.label === 'Remediation and verification', JSON.stringify(s));
+  const steps = `return { steps: [...document.querySelectorAll('.ai-step h3')].map(h => h.textContent), label: document.querySelector('.ai-steps').getAttribute('aria-label'), text: document.querySelector('.ai-steps').textContent };`;
+  await regenerate('unsupported');
+  s = await js(steps);
+  check('a change the evidence does not support is withheld and is no remediation', s.steps.join() === 'Next check,Verify' && s.label === 'Next check and verification' &&
+    /OpsCart withheld the AI's advice/.test(s.text) && !/Correct the failing/.test(s.text), JSON.stringify(s));
+  // A useful check longer than the earlier 220-byte limit is shown whole.
+  await regenerate('long');
+  s = await js(`return { status: document.getElementById('ai-status').dataset.status, action: document.querySelector('.ai-step p')?.textContent || '',
+    error: document.getElementById('ai-error').hidden ? '' : document.getElementById('ai-error').textContent };`);
+  check('a longer useful recommendation is accepted and shown whole', s.status === 'GENERATED' && !s.error &&
+    s.action.includes('note the bean, property or configuration source it names before comparing it with the deployed application configuration.'),
+    JSON.stringify(s).slice(0, 400));
   // Each failure after OpsCart contacted the provider: one request, the retained
-  // result untouched, the preview marked Delivery unconfirmed, one error message.
+  // result untouched, one error message. The preview reads Provider responded
+  // when the endpoint answered, and Delivery unconfirmed when it did not.
   const retained = `({ used: document.querySelector('.ai-used').innerHTML, times: document.querySelector('.ai-times').textContent,
     finding: document.querySelector('.ai-finding-text').textContent })`;
-  for (const [mode, want, secret] of [['denied', /authentication|authoriz|credential|API key/i, 'FAKE-PROVIDER-SECRET'],
-    ['fail', /AI analysis could not be generated\./, 'FAKE-INTERNAL-DETAIL'], ['invalid', /finding_sources/, 'window'], ['hang', /AI analysis timed out\./, '']]) {
+  for (const [mode, want, secret, answered] of [['denied', /authentication|authoriz|credential|API key/i, 'FAKE-PROVIDER-SECRET', true],
+    ['fail', /The AI provider reported a server error \(HTTP 500\)\./, 'FAKE-INTERNAL-DETAIL', true],
+    ['invalid', /The AI provider responded, but its finding cited evidence that is not part of this request\./, 'finding_sources', true],
+    ['overlong', /The AI provider responded, but its recommendation exceeded the permitted length \(\d+ bytes; the limit is 400\)\./, 'FAKE-OVERLONG-TEXT', true],
+    ['refusal', /The AI provider responded, but declined to produce an analysis\./, 'FAKE-REFUSAL-TEXT', true],
+    ['incomplete', /The AI provider responded, but its output reached the output token limit before it was complete\./, '', true],
+    ['hang', /AI analysis timed out\./, '', false]]) {
     await open(servers.excerpts + href);
     await js(`document.getElementById('ai-preview-evidence').click();`);
     await until(`!document.getElementById('ai-evidence-preview').hidden`);
@@ -341,11 +356,18 @@ try {
     const sent = (await calls()) - n;
     check(`provider ${mode}: one request, no retry, sanitized`, sent === 1 && want.test(s.error) && (!secret || !s.text.includes(secret)) &&
       !/stack|panic|goroutine/i.test(s.text), `${sent} ${s.error}`);
-    check(`provider ${mode}: preview reads Analysis failed · Delivery unconfirmed`, s.badge === 'Analysis failed · Delivery unconfirmed' &&
-      s.delivery === 'unconfirmed' && /cannot confirm whether the provider received this request\. Nothing is retried automatically/.test(s.note) && s.snapshot,
-      JSON.stringify([s.badge, s.note]));
+    if (answered) {
+      check(`provider ${mode}: preview reads Analysis failed · Provider responded`, s.badge === 'Analysis failed · Provider responded' &&
+        s.delivery === 'responded' && /provider endpoint received this request and answered, but no result was accepted\. Nothing is retried automatically/.test(s.note) &&
+        s.snapshot && !/unconfirmed|cannot confirm/i.test(s.badge + s.note + s.error), JSON.stringify([s.badge, s.note, s.error]));
+    } else {
+      check(`provider ${mode}: preview reads Analysis failed · Delivery unconfirmed`, s.badge === 'Analysis failed · Delivery unconfirmed' &&
+        s.delivery === 'unconfirmed' && /cannot confirm whether the provider received this request\. Nothing is retried automatically/.test(s.note) && s.snapshot,
+        JSON.stringify([s.badge, s.note]));
+    }
+    const deliveryText = answered ? 'The provider endpoint received this request and answered\\.' : 'Delivery to the provider is unconfirmed\\.';
     check(`provider ${mode}: the earlier result is kept and the failure is reported once`, s.status === 'GENERATED' && s.attempt &&
-      /^Latest attempt failed at .+ Delivery to the provider is unconfirmed\. The result below is from the earlier investigation and is unchanged\.$/.test(s.error) &&
+      new RegExp(`^Latest attempt failed at .+ ${deliveryText} The result below is from the earlier investigation and is unchanged\\.$`).test(s.error) &&
       JSON.stringify(s.kept) === JSON.stringify(kept) && s.text.split(s.error.slice(0, 40)).length === 2,
       JSON.stringify([s.status, s.error]));
     if (mode === 'fail') {
@@ -356,9 +378,19 @@ try {
       s = await js(`return { badge: document.getElementById('ai-delivery').textContent, delivery: document.getElementById('ai-delivery').dataset.delivery,
         note: document.getElementById('ai-evidence-note').textContent, snapshot: document.getElementById('ai-generate').dataset.snapshot || '',
         hidden: document.getElementById('ai-evidence-preview').hidden, url: new URLSearchParams(location.search).get('snapshot') };`);
-      check('refresh after a failed submission restores the snapshot as Delivery unconfirmed', s.delivery === 'unconfirmed' &&
-        s.badge === 'Delivery unconfirmed' && /cannot confirm whether the provider received it/.test(s.note) && !s.hidden &&
+      check('refresh after a failed submission the provider answered restores the snapshot as Provider responded', s.delivery === 'responded' &&
+        s.badge === 'Provider responded' && /the provider endpoint received it and answered, but no result was accepted/.test(s.note) && !s.hidden &&
         !!s.snapshot && s.snapshot === s.url && (await calls()) === n1, JSON.stringify(s));
+      await shot('ai-08-refreshed-responded', false);
+    }
+    if (mode === 'overlong') await shot('ai-08-overlong-recommendation');
+    if (mode === 'hang') {
+      // A timed-out submission is never shown as answered after a refresh.
+      await open(await js(`return location.href;`));
+      s = await js(`return { badge: document.getElementById('ai-delivery').textContent, delivery: document.getElementById('ai-delivery').dataset.delivery,
+        note: document.getElementById('ai-evidence-note').textContent };`);
+      check('refresh after a timed-out submission restores the snapshot as Delivery unconfirmed', s.delivery === 'unconfirmed' &&
+        s.badge === 'Delivery unconfirmed' && /cannot confirm whether the provider received it/.test(s.note), JSON.stringify(s));
       await shot('ai-08-refreshed-unconfirmed', false);
     }
   }
@@ -395,7 +427,7 @@ try {
   await regenerate('hostile');
   s = await js(`return { xss: window.__aiXss, el: document.querySelectorAll('.ai-finding script, .ai-finding img').length,
     text: document.querySelector('.ai-finding-text').textContent, over: document.documentElement.scrollWidth - innerWidth };`);
-  check('hostile model text renders as text', s.xss === undefined && s.el === 0 && /<script>window.__aiXss=1<\/script>/.test(s.text) && s.over === 0, JSON.stringify(s).slice(0, 200));
+  check('hostile model text renders as text', s.xss === undefined && s.el === 0 && /<script>__aiXss=1<\/script>/.test(s.text) && s.over === 0, JSON.stringify(s).slice(0, 200));
   await viewport(390, 900);
   check('hostile long text does not overflow on mobile', (await overflow()) === 0);
   await viewport(1440);
@@ -460,8 +492,9 @@ try {
   await until(`!document.getElementById('ai-error').hidden`);
   await control('');
   s = await js(`return { ...${page}, badge: document.getElementById('ai-delivery').textContent };`);
-  check('a failed first attempt: Failed, Delivery unconfirmed, one error message', (await calls()) === n0 + 1 && s.status === 'ERROR' && s.label === 'Failed' &&
-    s.badge === 'Analysis failed · Delivery unconfirmed' && s.error === 'AI analysis could not be generated. Delivery to the provider is unconfirmed.' &&
+  check('a failed first attempt: Failed, Provider responded, one error message', (await calls()) === n0 + 1 && s.status === 'ERROR' && s.label === 'Failed' &&
+    s.badge === 'Analysis failed · Provider responded' &&
+    s.error === 'The AI provider reported a server error (HTTP 500). The provider endpoint received this request and answered.' &&
     s.message === firstMessage, JSON.stringify([s.status, s.badge, s.error, s.message]));
   await shot('ai-10b-first-attempt-failed', false);
 

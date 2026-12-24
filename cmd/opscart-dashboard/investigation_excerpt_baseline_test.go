@@ -51,12 +51,13 @@ func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 			`  File "/app/main.py", line 10, in <module>`,
 			"ValueError: could not connect to db password=SEED-PW-1",
 		}, "Traceback (most recent call last):\n  File \"main.py\", line 10, in <module>\nValueError: could not connect to db password=[REDACTED]"},
-		// The panic reason survives with its endpoint; the stack does not.
+		// The endpoint survives. The reason after the unquoted password does not,
+		// since nothing says where that password ends; nor does the stack.
 		{"go panic", []string{
 			"panic: dial 10.1.2.3:5432 password=SEED-PW-1: connection refused",
 			"goroutine 1 [running]:",
 			"main.main()",
-		}, "panic: dial 10.1.2.3:5432 password=[REDACTED] connection refused"},
+		}, "panic: dial 10.1.2.3:5432 password=[WITHHELD]\n[withheld: credential_boundary_unclear]"},
 		// Nothing but routine records: no excerpt is sent, only an availability note.
 		{"routine records only", []string{"INFO started", "INFO ready"}, ""},
 		// A logfmt failure and a Node error keep their endpoints; the structured

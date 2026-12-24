@@ -164,7 +164,10 @@ func (line changeLine) TargetName() string {
 	if isNamespaceFinding(warRoomIssue{Type: e.IssueType}) {
 		return "Namespace"
 	}
-	return store.OwnerNameFromPod(e.Resource)
+	if store.IsPodFingerprint(e.Fingerprint) {
+		return e.Resource // a Pod-scoped record is its own subject
+	}
+	return store.OwnerNameFromPod(e.Resource) // the record's legacy grouping key
 }
 func (line changeLine) ActivityNamespace() string { return line.event.Namespace }
 

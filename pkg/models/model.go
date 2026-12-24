@@ -17,6 +17,10 @@ type EmergencyIssue struct {
 	OwnerKind      string        `json:"-"`
 	OwnerName      string        `json:"-"`
 	OwnerExecution string        `json:"-"`
+	// PodScoped is true when the pod is its own incident subject
+	// (ownership.Identity.PodScoped). Incident identity then uses the exact
+	// pod name.
+	PodScoped bool `json:"-"`
 	// FailureObservedAt is the container termination time for a failed pod.
 	// It is deliberately separate from Age, which is Kubernetes object age.
 	FailureObservedAt time.Time `json:"-"`

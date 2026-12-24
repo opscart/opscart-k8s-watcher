@@ -29,6 +29,10 @@ func TestSafeProviderFailure(t *testing.T) {
 		if !strings.Contains(failure.OperatorMessage(), tc.want) || strings.Contains(failure.Error()+failure.OperatorMessage(), "private-data") {
 			t.Fatalf("unexpected diagnostic: %s %s", failure, failure.OperatorMessage())
 		}
+		// A token that could not be acquired means nothing was sent.
+		if failure.Kind() != FailureAuthentication || failure.Responded() != (tc.status != 0) {
+			t.Fatalf("status %d: kind=%s responded=%v", tc.status, failure.Kind(), failure.Responded())
+		}
 	}
 }
 

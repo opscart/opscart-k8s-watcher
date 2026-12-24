@@ -137,7 +137,11 @@ a time, including separate application and sidecar containers such as
 `app` and `istio-proxy`. Current and previous container logs are selectable;
 previous logs are available only after that container has restarted.
 
-The feature is enabled by default. Because application logs may contain
+**Analyze logs locally** on the same page uses the same access to diagnose one
+selected container run. It runs in the dashboard, stores no log content and
+contacts no AI provider.
+
+Log access is enabled by default. Because application logs may contain
 sensitive data, disable it when dashboard users should not have access to
 application logs:
 
@@ -156,10 +160,13 @@ OpsCart SQLite database. There is no combined-container view or download.
 ## AI analysis
 
 AI analysis is disabled by default. It is manual and read-only: an operator
-must select Generate or Regenerate for a supported active issue. The dashboard
-sends only the sanitized evidence assembled by OpsCart. It does not send
-Secrets, environment variables, raw Kubernetes objects, or raw logs, and it
-does not execute cluster actions.
+must request each analysis of a supported active issue. The dashboard sends
+evidence it has selected and sanitized, not Secret objects, whole Kubernetes
+objects or unsanitized logs, and it does not execute cluster actions.
+Sanitization is best effort and does not guarantee complete credential
+removal: review the outgoing evidence with **Preview evidence** before sending
+it. Local diagnosis does not need AI. See
+[how the settings combine](../../docs/AI-Investigation.md#how-the-settings-combine).
 
 Local log viewing is controlled by `logs.enabled` and its existing RBAC and authentication. AI log sharing is separately controlled by the quoted string `logs.transmission` (`OPSCART_AI_LOG_TRANSMISSION` locally). The default `"off"` sends no log-derived data to any provider. `"signals"` allows only operator-initiated structured signal refinement. `"excerpts"` also permits bounded sanitized excerpts in incident investigations when `ai.incidentEvidence=true`. No mode shares logs when `logs.enabled=false`.
 
@@ -279,14 +286,14 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 | `kubeconfig.existingSecret` | empty | Existing Secret holding dashboard kubeconfigs. See [multi-cluster setup](../../docs/Multi-Cluster.md). |
 | `kubeconfig.keys` | `[config]` | Secret keys to mount as kubeconfig files, in merge order. |
 | `image.repository` | `ghcr.io/opscart/opscart-dashboard` | Image repository |
-| `image.tag` | `v1.18.0` | Image tag |
+| `image.tag` | `v1.19.0` | Image tag |
 | `image.pullPolicy` | `Always` | Pull policy |
 | `persistence.enabled` | `true` | Persist incident history on a PVC |
 | `persistence.size` | `1Gi` | PVC size |
 | `persistence.storageClassName` | `""` | StorageClass (empty = cluster default) |
 | `persistence.existingClaim` | `""` | Use a pre-created PVC |
 | `pricing.source` | `none` | Dashboard pricing source. `none` makes no external pricing request. `auto`/`embedded` (identical for Azure) both query the public Azure Retail Prices API for Azure nodes; only `none` guarantees no requests; `aws-api` queries the AWS Price List API. The CLI is unaffected. |
-| `logs.enabled` | `true` | Enable bounded, non-persistent current/previous container log preview |
+| `logs.enabled` | `true` | Enable bounded, non-persistent container log reads for the viewer and local analysis |
 | `logs.transmission` | `"off"` | Maximum AI log sharing: `"off"`, `"signals"`, or `"excerpts"` |
 | `ai.enabled` | `false` | Enable manual AI analysis |
 | `ai.incidentEvidence` | `false` | Enable incident-specific evidence; excerpts also require explicit `logs.transmission="excerpts"` |

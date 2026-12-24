@@ -1,6 +1,6 @@
 # OpsCart Watcher
 
-**Kubernetes incident investigation and operational visibility, backed by evidence.**
+**Kubernetes incident investigation with local diagnostic intelligence, across one cluster or many.**
 
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/opscart/opscart-k8s-watcher)](https://github.com/opscart/opscart-k8s-watcher/releases)
@@ -9,13 +9,14 @@
 
 **Read-only** · **No agents** · **Credential-free core** · **Single container**
 
-OpsCart shows what is failing in your clusters, what changed, and the evidence behind each
-diagnosis. It remembers incident history across pod restarts, lets you read container logs on
-demand, and tells you what to investigate next. It never changes your workloads.
+OpsCart shows what is failing across your clusters, diagnoses workload failures from the evidence
+Kubernetes and your containers provide, and recommends what to check next. Diagnosis runs locally
+and needs no AI provider. Incident history survives pod restarts, and OpsCart never changes your
+workloads.
 
-![War Room: prioritized workload findings with the selected incident's evidence and a read-only kubectl command](docs/media/dashboard-war-room.png)
+![All Clusters War Room: workload findings from several clusters in one queue, with the selected finding's rank explained](docs/media/dashboard-war-room.png)
 
-<sub>Screenshots use a synthetic fixture cluster rendered by the dashboard.</sub>
+<sub>Screenshots show the dashboard rendering synthetic fixture data.</sub>
 
 ---
 
@@ -26,27 +27,27 @@ failures, probe failures, unhealthy nodes, missing NetworkPolicies and unattache
 spread across `kubectl`, events and several tools. OpsCart answers the questions an operator asks
 during triage:
 
-- **What is failing?** A prioritized queue of workload, namespace and node findings.
+- **What is failing, and where?** One prioritized queue of workload, namespace and node findings, for one cluster or all of them.
+- **Why?** A local diagnosis from pod state, events and, when you ask, bounded container logs.
+- **What supports it?** The evidence behind each finding, and what that evidence does not establish.
+- **What next?** A recommended next check, read-only commands and a way to verify recovery.
 - **What changed?** A per-incident timeline: first detected, restart milestones, resolved, reoccurred.
-- **What supports the diagnosis?** Observed state, events, configuration and bounded container logs.
-- **What next?** Read-only investigation steps, with optional AI analysis that cites its evidence.
-- **Which resources need attention?** Resource Hygiene and Security findings.
-- **Can workloads fit?** Request-based node pool capacity simulation.
+- **What else needs attention?** Resource Hygiene, Security findings and node pool capacity simulation.
 
 A replacement pod may be five minutes old while the workload's incident is weeks old. OpsCart
-tracks the incident at the workload level and keeps that history.
+tracks the incident across pod replacements and keeps that history.
 
 ## Core capabilities
 
 | Capability | What it gives you |
 |------------|-------------------|
-| Fleet and cluster visibility | One dashboard for several Kubernetes contexts, with a fleet overview and a cluster selector. |
-| War Room | Prioritized findings with severity, restarts and the reason for each rank. |
-| Workload-scoped incidents | Incident identity follows the workload, not the current pod. |
-| Incident history and timeline | Every incident the cluster has seen, active and resolved, persisted in SQLite. |
-| Evidence-based investigation | State, events, configuration, resources and probes, blast radius and next steps. |
-| On-demand container logs | Bounded current or previous logs for one container, fetched live and never stored. |
-| AI Analysis (optional) | A finding, next check and verification, citing numbered evidence. Off by default. |
+| OpsCart Intelligence | Local, evidence-based diagnosis of a workload failure with a next check and a recovery check. No AI provider needed. |
+| On-demand log analysis | Extracts the application failure or exception from one selected container run. Logs are read on request and not stored. |
+| Multi-cluster War Room | Findings from every reporting cluster in one queue, balanced across clusters or ranked by global priority. |
+| Fleet and cluster visibility | A fleet overview, a cluster selector, and explicit reporting, stale and unavailable states. |
+| Incident history and timeline | Active and resolved incidents, tracked across pod replacements and persisted in SQLite. |
+| Investigation evidence | State, events, resources and probes, blast radius, related resources and a bounded log viewer. |
+| AI Analysis (optional) | A second opinion that cites numbered evidence. Off by default and sent only when an operator asks. |
 | Resource Hygiene | Read-only review of resource states and drift, with exports. |
 | Capacity Simulation | Could a node pool run on one fewer node, based on resource requests? |
 | Security findings | Workload security posture findings and NetworkPolicy coverage. |
@@ -79,36 +80,93 @@ Other options, such as the raw manifest, a developer build, your own credentials
 and the multi-cluster setup, are in [Installation](docs/Installation.md) and the
 [chart README](helm/opscart-watcher/README.md). Images support `linux/amd64` and `linux/arm64`.
 
+## OpsCart Intelligence
+
+OpsCart Intelligence is the diagnosis at the top of a workload investigation. It is rule-based, runs
+inside the dashboard and works with AI disabled.
+
+![OpsCart Intelligence: a partial diagnosis naming the exception found in the previous run's logs, with a next check, impact and recovery check](docs/media/opscart-intelligence.png)
+
+- **Kubernetes evidence first.** Opening an investigation diagnoses scheduling, image, configuration, memory, termination
+  and probe failures from pod state and events. It does not read logs.
+- **Log analysis on demand.** **Analyze logs locally** reads one selected container run (at most 200 lines and 256 KiB) and
+  discards the content after the analysis.
+- **Application failures and exceptions.** Failures are recognized by structure, such as exception chains, Python
+  tracebacks, Go panics and structured error records, so an unfamiliar exception type can still be reported.
+- **Recommended next check.** One action aimed at the primary finding, with further checks under **View supporting evidence**.
+- **Recovery verification.** What to observe before treating the failure as recovered. OpsCart does not run the check for you.
+- **Stated limits.** Results are labelled **Supported finding**, **Partial diagnosis** or **Insufficient evidence**, and list
+  what is not established, for example whether an application error caused the restarts. When no rule applies, OpsCart says so.
+
+It does not find every root cause. Logs with no recognized failure are not evidence of a healthy application.
+
+## Multi-cluster operations
+
+Select **All clusters** in War Room to triage every configured cluster in one queue.
+
+- **Across clusters** (default) ranks by severity, then lets clusters take turns so one busy cluster cannot fill the first page.
+- **Priority** ranks by severity, then restart count, across all clusters.
+- **Coverage is explicit.** Only reporting clusters contribute findings. Stale and unavailable clusters are named, not counted as healthy.
+- **Navigation keeps context.** Filters, order, page and page size stay in the URL, and an investigation returns to the same view.
+- **Page size** is 10, 25, 50 or 100 rows in War Room and Incidents.
+
+**Incidents** is the full record, active and resolved, grouped by resource or listed by incident. Each entry links to its
+investigation and timeline.
+
+<details>
+<summary>Incidents across clusters</summary>
+
+![Incidents across clusters, with cluster coverage and one workload expanded to its finding](docs/media/incidents.png)
+
+</details>
+
+See [Multi-cluster](docs/Multi-Cluster.md).
+
 ## Investigation workflow
 
-1. **Start in War Room.** Pick the top finding and read why it ranks first.
-2. **Open the investigation.** Check the timeline, state, events, resources and probes.
-3. **Read the logs.** In Evidence, load the previous or current logs of one container.
-4. **Decide the next check.** Follow the recommended read-only steps and `kubectl` commands.
-5. **Optionally ask AI Analysis.** Preview the outbound evidence first, then review the cited result.
+1. **Start in War Room.** Choose one cluster or all of them, pick a finding and read why it ranks there.
+2. **Select Investigate.** **Evidence** opens with the OpsCart Intelligence diagnosis from Kubernetes evidence.
+3. **Analyze the logs locally.** Choose a container and its current or previous run. The diagnosis updates in place.
+4. **Check the evidence.** Compare the current observation, events, resources and probes, and read the container logs if needed.
+5. **Do the next check, then verify recovery.** You run the commands. The incident timeline records what changed.
+6. **Optionally get an AI second opinion.** Preview the outgoing request first, then review the cited result.
+
+<details>
+<summary>Container logs, events and probes</summary>
 
 ![Container logs, events and resource configuration for a crash-looping workload](docs/media/investigation-logs.png)
 
+</details>
+
 ## Optional AI and privacy controls
 
-AI Analysis is optional and disabled by default. It needs a configured provider and model.
+AI Analysis is a separate, optional step and is disabled by default. Local diagnosis, log viewing and local log analysis
+never start an AI provider request, and the local diagnosis is not added to one.
 
-- **Local log viewing is separate from AI.** Viewing logs in the dashboard never sends them anywhere.
-- **AI log transmission defaults to off,** for every provider, including private models.
-- **Signals and excerpts are separate permissions.** `logs.transmission` is `off`, `signals` (structured signals only) or `excerpts`.
-  Sanitized excerpts also require `ai.incidentEvidence`.
-- **Previews disclose what leaves the cluster.** **Preview evidence** shows the provider, destination origin, model and the
-  full request body before anything is sent. Previewing makes no provider call.
-- **Recommendations never execute.** OpsCart does not change Kubernetes resources; the operator decides.
+| Setting | Default | Controls |
+|---------|---------|----------|
+| `OPSCART_LOGS_ENABLED` (`logs.enabled`) | `true` | Whether the dashboard may read container logs at all |
+| `OPSCART_AI_LOG_TRANSMISSION` (`logs.transmission`) | `off` | The most log-derived data an AI request may carry: `off`, `signals` or `excerpts` |
+| `OPSCART_AI_INCIDENT_EVIDENCE` (`ai.incidentEvidence`) | `false` | Whether an AI request may include live incident evidence. Excerpts also require this. |
 
-Credential redaction applies before excerpts enter the evidence snapshot, but application messages can still contain
-sensitive data, so review the preview. Configuration and transport rules are in
-[AI investigation](docs/AI-Investigation.md).
+- **`signals`** sends fixed categories and counts, only through the separate **Investigate deeper** refinement, which is
+  available when incident evidence is off.
+- **`excerpts`** with incident evidence on can add one sanitized log excerpt to the request.
+- **Preview evidence** shows the destination, model and full request body, and makes no provider call. It is optional, so
+  choosing **Investigate** or **Generate** directly also sends a request.
+
+> [!IMPORTANT]
+> Sanitization is best effort. It does not guarantee that every credential, identifier or personal detail is removed.
+> Review the outgoing evidence against your own policy before sending it.
+
+The full setting matrix and transport rules are in [AI investigation](docs/AI-Investigation.md).
 
 <details>
-<summary>AI Analysis with evidence citations</summary>
+<summary>AI second opinion (simulated result)</summary>
 
-![AI Analysis showing a finding, a next check, a verification step and the numbered evidence used](docs/media/ai-analysis.png)
+![Simulated AI Analysis result showing a finding, a next check, a verification step and the numbered evidence used](docs/media/ai-analysis.png)
+
+<sub>Simulated: the answer came from a local stub provider and a synthetic workload. No AI provider was called.</sub>
 
 </details>
 
@@ -134,38 +192,70 @@ See [Capacity Simulation](docs/Capacity-Simulation.md).
 
 ## Architecture
 
-OpsCart uses an event-driven architecture built on Kubernetes
-informers. Each cluster maintains independent snapshots for
-local analysis, incident tracking and operational investigation.
+Each cluster has its own informers, snapshots and analysis. Investigations add targeted reads only when an operator opens
+or requests them. Solid lines are local processing and dashboard traffic; dotted lines are on-demand Kubernetes reads and
+optional AI provider calls.
 
 ```mermaid
 flowchart TB
     K[Kubernetes API]
+    UI[Web dashboard]
     CLI[opscart-scan CLI]
+    AI[Configured AI provider]
 
-    subgraph OPS[OpsCart Dashboard]
+    subgraph OPS[OpsCart dashboard]
         direction TB
 
-        I[Client-go Informers]
-        S[Immutable Cluster Snapshots]
-        A[Local Analysis Engine]
-        DB[(SQLite Incident History)]
-        D[Dashboard Server]
-        E[Investigation and Evidence]
+        subgraph BG[Background analysis, per cluster]
+            I[client-go informers]
+            S[Immutable cluster snapshots]
+            A[Local analyzers]
+        end
 
-        I --> S
-        S -->|Coalesced changes| A
-        A --> D
-        A --> DB
-        DB -->|Incident history| D
-        D <--> E
+        DB[(SQLite incident history)]
+        P[Published findings]
+        D[Dashboard server]
+
+        subgraph LOCAL[OpsCart Intelligence, local]
+            E[Kubernetes evidence]
+            L[Log failure extraction]
+            R[Diagnostic rules]
+        end
+
+        subgraph OPTAI[Optional AI Analysis]
+            B[Evidence selection and sanitization]
+            G[Log sharing policy]
+            V[Response validation]
+        end
     end
 
     K -->|List and watch| I
+    I --> S
+    S -->|Coalesced changes and clock| A
+    A --> P
+    A --> DB
+    P --> D
+    DB --> D
+    UI <--> D
+
+    D -->|Open investigation| E
+    E -.->|Pod and event reads| K
+    E --> R
+    D -->|Analyze logs locally| L
+    L -.->|One bounded log read| K
+    L --> R
+    R -->|Diagnosis| D
+
+    D -->|Operator request| B
+    P --> B
+    DB --> B
+    B -.->|Live evidence, if enabled| K
+    B --> G
+    G -.->|Permitted request| AI
+    AI -.->|Response| V
+    V --> D
+
     CLI -->|One-shot reads| K
-    E -.->|On-demand reads| K
-    E -.->|Optional AI requests| AI[AI Provider]
-    D <--> UI[Web Dashboard]
 
     classDef kube fill:#326CE5,color:#fff,stroke:#2656b8
     classDef engine fill:#164e63,color:#fff,stroke:#0891b2
@@ -174,18 +264,16 @@ flowchart TB
     classDef client fill:#065f46,color:#fff,stroke:#10b981
 
     class K kube
-    class I,S,A,D,E engine
+    class I,S,A,P,D,E,L,R engine
     class DB storage
-    class AI ai
+    class AI,B,G,V ai
     class CLI,UI client
 ```
 
-- **Event-driven acquisition** — Informers maintain per-cluster caches without repeatedly listing all Kubernetes resources.
-- **Local analysis** — Kubernetes health, security, resource hygiene and capacity simulations are evaluated locally.
-- **Incident history** — SQLite retains incident episodes,
-  transitions and historical observations when persistence is enabled.
-- **Evidence collection** — Operators can request targeted Kubernetes evidence and container logs.
-- **Optional AI** — Provider requests are operator-initiated and governed by configurable evidence-sharing policies.
+- **Event-driven acquisition:** informers keep per-cluster caches without repeatedly listing all Kubernetes resources.
+- **Local analysis:** health, security, resource hygiene, capacity and incident diagnosis are evaluated in the dashboard.
+- **Incident history:** SQLite retains incidents and their transitions when persistence is enabled. Log content is not stored.
+- **Optional AI:** requests are operator-initiated, checked against the log sharing policy and validated before display.
 
 The dashboard operates without an AI provider or external cloud pricing services by default. Cluster access remains read-only.
 
@@ -193,7 +281,7 @@ The dashboard operates without an AI provider or external cloud pricing services
 
 | Property | Detail |
 |----------|--------|
-| **Cluster permissions** | Read-only ClusterRole: `get`, `list` and `watch`, plus an optional `get` on `pods/log` (cluster-wide, on by default in both Helm and the raw manifest; disable with Helm `logs.enabled=false`, or in the raw manifest by setting `OPSCART_LOGS_ENABLED=false` and removing the rule, see [upgrade notes](docs/Upgrade-v1.18.0.md#log-viewing-in-helm-and-the-raw-manifest)) |
+| **Cluster permissions** | Read-only ClusterRole: `get`, `list` and `watch`, plus an optional `get` on `pods/log` (cluster-wide, on by default in both Helm and the raw manifest; used by the log viewer, local log analysis and, when permitted, AI evidence; disable with Helm `logs.enabled=false`, or in the raw manifest by setting `OPSCART_LOGS_ENABLED=false` and removing the rule, see [upgrade notes](docs/Upgrade-v1.18.0.md#log-viewing-in-helm-and-the-raw-manifest)) |
 | **Mutations** | None. OpsCart never modifies cluster state. |
 | **Container** | `scratch` base, non-root (UID 65534), statically compiled binary. CI scans every image build with Trivy and fails on fixable HIGH or CRITICAL findings. |
 | **Authentication** | Basic auth on by default with no disable path; front it with oauth2-proxy for teams |
@@ -212,9 +300,10 @@ See [Security](docs/05-Security.md) for the threat model.
 | AI configuration and privacy | [AI investigation](docs/AI-Investigation.md) |
 | Dashboard features | [Dashboard features](docs/Dashboard-Features.md) |
 | Capacity Simulation | [Capacity Simulation](docs/Capacity-Simulation.md) |
-| Architecture diagram | [Current architecture](docs/opscart-architecture-current.png) |
+| Background analysis diagram | [Event-driven cluster state](docs/opscart-architecture-current.png) |
+| Upgrading from v1.18.0 | [Upgrade notes for v1.19.0](docs/Upgrade-v1.19.0.md) |
 | Upgrading from v1.17.0 | [Upgrade notes for v1.18.0](docs/Upgrade-v1.18.0.md) |
-| Incident identity (internal design; not a v1.18.0 feature) | [Investigation episode identity](docs/Investigation-Episode-Identity.md) |
+| Incident identity (internal design; not an available feature) | [Investigation episode identity](docs/Investigation-Episode-Identity.md) |
 | CLI | [CLI reference](docs/CLI.md) |
 | Cost analysis (CLI; dashboard opt-in) | [Cost Intelligence](docs/07-Cost-Intelligence.md), [Azure Billing](docs/08-Azure-Billing.md) |
 | Reproduce findings | [Failure lab](examples/failure-lab/README.md) |

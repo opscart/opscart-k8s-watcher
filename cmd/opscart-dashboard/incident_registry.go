@@ -23,16 +23,16 @@ type incidentsPage struct {
 	Q           incidentsQuery
 	ScopeLabel  string
 	LastScan    timeLabel
-	Clusters    []clusterEvidence
+	Clusters    []clusterCoverage // clusters needing attention first
 	Reporting   int
 	NotCurrent  int
 	LiveCrit    int
-	WarRoom     []struct{ Label, Href string }
+	WarRoomHref string // the page's one War Room destination; empty hides it
 	Counts      store.RegistryCounts
 	Facets      store.RegistryFacets
 	Groups      []groupView
 	Findings    []findingView
-	Pager       incidentsPager
+	Pager       pager
 	Unsupported bool
 	LoadError   bool
 	Severities  []string
@@ -40,10 +40,11 @@ type incidentsPage struct {
 	Scopes      []struct{ Value, Label string }
 }
 
-type incidentsPager struct {
-	From, To, Total, Page, Pages int
-	PrevHref, NextHref           string
-	Noun                         string
+// clusterCoverage is one configured cluster's reporting state and its own
+// War Room.
+type clusterCoverage struct {
+	clusterEvidence
+	WarRoomHref string
 }
 
 var errIncidentScope = errors.New("invalid incidents scope")
@@ -135,16 +136,21 @@ func (srv *server) handleIncidentsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *incidentsPage) describeScope(clusters []string, ev map[string]clusterEvidence, now time.Time) {
+	var reporting []clusterCoverage
 	for _, ctx := range clusters {
-		c := ev[ctx]
-		p.Clusters = append(p.Clusters, c)
+		c := clusterCoverage{ev[ctx], "/warroom?" + url.Values{"cluster": {displayName(ctx)}}.Encode()}
 		if c.Reporting {
-			p.Reporting++
-			p.WarRoom = append(p.WarRoom, struct{ Label, Href string }{
-				c.Label, "/warroom?" + url.Values{"cluster": {displayName(ctx)}}.Encode()})
+			reporting = append(reporting, c)
 		} else {
-			p.NotCurrent++
+			p.Clusters = append(p.Clusters, c)
 		}
+	}
+	p.Reporting, p.NotCurrent = len(reporting), len(p.Clusters)
+	p.Clusters = append(p.Clusters, reporting...)
+	if p.Q.AllScope {
+		p.WarRoomHref = "/warroom?scope=all"
+	} else if p.Reporting > 0 {
+		p.WarRoomHref = p.Clusters[0].WarRoomHref
 	}
 	if p.Q.AllScope {
 		p.ScopeLabel = "All clusters"
@@ -165,51 +171,74 @@ func (p *incidentsPage) load(reg store.IncidentRegistry, clusters []string, ev m
 	if p.Counts, err = reg.CountRegistry(rq); err != nil {
 		return err
 	}
-	var total int
+	noun, fetch := "resource", p.loadGroups
 	if p.Q.View == incidentViewIncident {
-		var items []store.RegistryIncident
-		if items, total, err = reg.QueryRegistryIncidents(rq); err != nil {
-			return err
-		}
-		for _, inc := range items {
-			p.Findings = append(p.Findings, newFindingView(inc, ev[inc.Cluster], now))
-		}
-		p.Pager = newIncidentsPager(p.Q, total, len(items), rq.PerPage, "incident record")
-		return nil
+		noun, fetch = "incident record", p.loadRecords
 	}
-	var groups []store.IncidentGroup
-	if groups, total, err = reg.QueryIncidentGroups(rq); err != nil {
+	total, err := fetch(reg, rq, ev, now)
+	if err != nil {
 		return err
 	}
+	p.Pager = newPager(total, p.Q.Page, rq.PerPage, p.Q.PageHref, p.Q.SizeHref)
+	if p.Pager.Page != p.Q.Page {
+		// The requested page is past the end, for example because records
+		// resolved since the link was made: show the last page instead.
+		p.Q.Page, rq.Page = p.Pager.Page, p.Pager.Page
+		if _, err = fetch(reg, rq, ev, now); err != nil {
+			return err
+		}
+	}
+	p.Pager.Noun, p.Pager.Label, p.Pager.Filtered = noun, "Incident pages", p.Q.Filtered()
+	return nil
+}
+
+func (p *incidentsPage) loadGroups(reg store.IncidentRegistry, rq store.RegistryQuery, ev map[string]clusterEvidence, now time.Time) (int, error) {
+	groups, total, err := reg.QueryIncidentGroups(rq)
+	p.Groups = nil
 	for _, g := range groups {
 		p.Groups = append(p.Groups, newGroupView(g, ev[g.Cluster], p.Q.Open, now))
 	}
-	p.Pager = newIncidentsPager(p.Q, total, len(groups), rq.PerPage, "resource")
-	return nil
+	return total, err
+}
+
+func (p *incidentsPage) loadRecords(reg store.IncidentRegistry, rq store.RegistryQuery, ev map[string]clusterEvidence, now time.Time) (int, error) {
+	items, total, err := reg.QueryRegistryIncidents(rq)
+	p.Findings = nil
+	for _, inc := range items {
+		p.Findings = append(p.Findings, newFindingView(inc, ev[inc.Cluster], now))
+	}
+	return total, err
 }
 
 // failed keeps the page frame but drops every partially loaded result.
 func (p incidentsPage) failed() incidentsPage {
 	p.LoadError = true
 	p.Counts, p.Facets, p.Groups, p.Findings = store.RegistryCounts{}, store.RegistryFacets{}, nil, nil
-	p.Pager = incidentsPager{}
+	p.Pager = pager{}
 	return p
 }
 
-func newIncidentsPager(q incidentsQuery, total, shown, size int, noun string) incidentsPager {
-	pages := max((total+size-1)/size, 1)
-	p := incidentsPager{Total: total, Page: q.Page, Pages: pages, Noun: noun}
-	if shown > 0 {
-		p.From = (q.Page-1)*size + 1
-		p.To = p.From + shown - 1
+// attentionGroup is the clusters that share one state other than reporting.
+type attentionGroup struct {
+	State string
+	Names []string
+}
+
+func (g attentionGroup) Title() string { return strings.Join(g.Names, ", ") }
+
+// Attention groups clusters that are not reporting by state, in the order
+// first met, so the collapsed summary names them.
+func (p incidentsPage) Attention() []attentionGroup {
+	var groups []attentionGroup
+	for _, c := range p.Clusters[:p.NotCurrent] {
+		i := slices.IndexFunc(groups, func(g attentionGroup) bool { return g.State == c.State })
+		if i < 0 {
+			i = len(groups)
+			groups = append(groups, attentionGroup{State: c.State})
+		}
+		groups[i].Names = append(groups[i].Names, c.Label)
 	}
-	if q.Page > 1 {
-		p.PrevHref = q.PageHref(min(q.Page-1, pages))
-	}
-	if q.Page < pages {
-		p.NextHref = q.PageHref(q.Page + 1)
-	}
-	return p
+	return groups
 }
 
 // Filtered reports whether filters other than the default status apply.
@@ -261,7 +290,7 @@ var incidentsTmpl = sync.OnceValue(func() *template.Template {
 			}
 			return strings.ToUpper(s[:1]) + s[1:]
 		},
-	}).ParseFS(templateFS, "templates/base.html", "templates/incidents.html"))
+	}).ParseFS(templateFS, "templates/base.html", "templates/pager.html", "templates/incidents.html"))
 })
 
 func writeIncidentsPage(w http.ResponseWriter, page incidentsPage, status int) {

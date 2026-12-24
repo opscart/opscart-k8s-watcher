@@ -4,6 +4,7 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 )
 
 // This file is docs/08 Phase 4D.1: Resource Analyzer migrated off direct
@@ -21,8 +22,12 @@ import (
 // analysis algorithm AnalyzeClusterResources itself now delegates to
 // (pkg/analyzer/resources.go) — sourced from one ClusterSnapshot
 // generation's Pods/Nodes instead of direct Kubernetes calls.
-func buildResourceAnalysis(resources clusterstate.ClusterResources, namespace string) *models.ClusterResourceAnalysis {
+//
+// owners is the pass's ownership index (analysis.go), so PodWorkloads and
+// the workload rollup follow the same verified controller chains as every
+// other identity consumer.
+func buildResourceAnalysis(resources clusterstate.ClusterResources, namespace string, owners *ownership.Index) *models.ClusterResourceAnalysis {
 	pods := snapshotResourceCopy(resources.Pods)
 	nodes := snapshotResourceCopy(resources.Nodes)
-	return analyzer.AnalyzeResources(pods, nodes, namespace)
+	return analyzer.AnalyzeResourcesWithOwners(pods, nodes, namespace, owners)
 }

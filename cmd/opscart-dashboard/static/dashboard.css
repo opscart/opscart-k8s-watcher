@@ -56,6 +56,15 @@
 .oc-ui table {width:100%;border-collapse:collapse;text-align:left}
 .oc-ui :is(th,td) {padding:.42rem .85rem;border-bottom:1px solid var(--rule);font-size:.96rem}
 .oc-ui th {color:#e5edf8;background:#142438;font-size:.82rem;text-transform:uppercase;font-weight:600}
+/* Pagination footer: visible range, page size, numbered pages. */
+.oc-pager {display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1.4rem;padding:.75rem 1.1rem;border-top:1px solid var(--rule);color:var(--quiet);font-size:.92rem}
+.oc-pager>span:first-child {margin-right:auto}
+.oc-pager :is(nav,.oc-sizes) {display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}
+.oc-pager :is(a,b,.off,.gap) {min-width:2rem;padding:.2rem .5rem;border:1px solid transparent;border-radius:6px;text-align:center;line-height:1.3}
+.oc-pager nav a {border-color:var(--edge);background:var(--raised);color:var(--ink)}
+.oc-pager a:hover {background:#203052;text-decoration:none}
+.oc-pager :is(b,[aria-current]) {background:#424ccf;border-color:#808bff;color:#fff;font-weight:700}
+.oc-pager .off {opacity:.45}
 .oc-ui tbody tr:has(.ov-target) {position:relative}
 .oc-ui .ov-target::after {content:"";position:absolute;inset:0}
 .oc-ui tbody tr:has(.ov-target):is(:hover,:focus-within) {background:#203052}

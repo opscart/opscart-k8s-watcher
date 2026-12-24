@@ -1,20 +1,40 @@
-package main
+package logsignal
 
 import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
-// Structured record parsing for the readiness classifier. Only top-level
-// scalar fields are read, keyed in lower case. A duplicated key, trailing
-// data or a broken quote makes the record malformed rather than read by
-// whichever value happens to win.
+// Structured record parsing shared by every recognizer. Only top-level scalar
+// fields are read. A duplicated key, trailing data or a broken quote makes a
+// record malformed rather than read by whichever value happens to win.
 
-// jsonFields reads one JSON object. Nested objects and arrays are skipped.
-func jsonFields(data []byte) (map[string]string, bool) {
+// fieldLabel is the grammar of a leading field key and of a safe label value.
+var fieldLabel = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
+
+// SplitTimestamp separates the kubelet's RFC 3339 timestamp, which starts
+// every line of a read requested with timestamps, from the record. It is the
+// only line time used: never the application's own time field.
+func SplitTimestamp(line []byte) (time.Time, []byte, bool) {
+	cut := bytes.IndexByte(line, ' ')
+	if cut <= 0 || cut > len("2006-01-02T15:04:05.999999999-07:00") {
+		return time.Time{}, nil, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, string(line[:cut]))
+	if err != nil {
+		return time.Time{}, nil, false
+	}
+	return at.UTC(), line[cut+1:], true
+}
+
+// JSONFields reads one JSON object, keyed in lower case. Nested objects and
+// arrays are skipped.
+func JSONFields(data []byte) (map[string]string, bool) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
@@ -74,10 +94,11 @@ func skipNested(dec *json.Decoder) error {
 	return nil
 }
 
-// logfmtFields reads a record made only of key=value pairs, at least two.
-// ok is false for anything else, which is then read as text; malformed is
-// true for a pair whose quoted value is broken or a duplicated key.
-func logfmtFields(msg []byte) (fields map[string]string, ok, malformed bool) {
+// LogfmtFields reads a record made only of key=value pairs, at least two,
+// keyed in lower case. ok is false for anything else, which is then read as
+// text; malformed is true for a pair whose quoted value is broken or a
+// duplicated key.
+func LogfmtFields(msg []byte) (fields map[string]string, ok, malformed bool) {
 	s := string(msg)
 	fields = map[string]string{}
 	for i := 0; i < len(s); {
@@ -139,4 +160,32 @@ func quotedLen(s string) int {
 		}
 	}
 	return 0
+}
+
+// LeadingFields reads only a leading sequence of key=value fields, never
+// apparent fields inside a quoted message or arbitrary trailing prose. A
+// detail field takes the rest of the line. ok is false for a duplicated key.
+func LeadingFields(line string) (map[string]string, bool) {
+	fields := make(map[string]string)
+	for line != "" {
+		key, remaining, ok := strings.Cut(line, "=")
+		if !ok || !fieldLabel.MatchString(key) {
+			break
+		}
+		if key == "detail" {
+			fields[key] = remaining
+			break
+		}
+		if strings.HasPrefix(remaining, "\"") || strings.HasPrefix(remaining, "'") {
+			break
+		}
+		var value string
+		value, line, _ = strings.Cut(remaining, " ")
+		line = strings.TrimLeft(line, " ")
+		if _, duplicate := fields[key]; duplicate {
+			return nil, false
+		}
+		fields[key] = value
+	}
+	return fields, true
 }

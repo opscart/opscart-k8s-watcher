@@ -1,6 +1,8 @@
 // Package investigation assesses collected evidence for one incident target and
-// proposes at most one next check. It is pure: it reads no cluster, log or
-// provider and executes nothing.
+// proposes at most one next check. It also defines Result, the
+// provider-independent record of one investigation's evidence, findings,
+// recommendations and gaps. It is pure: it reads no cluster, log or provider
+// and executes nothing.
 //
 // The planner adds only fixed codes, times, counts and durations. It echoes
 // identifiers that trusted adapters assign: the Scope, the Pod snapshot and
@@ -43,16 +45,34 @@ type Run struct {
 	RestartsKnown bool
 }
 
+// Recency says which run of a container a statement describes. Kubernetes
+// reports the current run and at most the last terminated one.
+type Recency string
+
+const (
+	RecencyUnknown  Recency = ""
+	RecencyCurrent  Recency = "current_run"
+	RecencyPrevious Recency = "previous_run"
+)
+
 // Target binds an observation or check to one incident subject. Empty or zero
 // fields are unknown. Every field is copied from adapter-assigned input.
+// Workload is the incident fingerprint; WorkloadKind, WorkloadName,
+// WorkloadUID and PodName are Kubernetes metadata. The readiness planner sets
+// none of these four or Recency.
 type Target struct {
-	Cluster   string
-	Namespace string
-	Workload  string // workload fingerprint
-	Episode   Episode
-	PodUID    string
-	Container string
-	Run       Run
+	Cluster      string
+	Namespace    string
+	Workload     string // workload fingerprint
+	WorkloadKind string
+	WorkloadName string
+	WorkloadUID  string
+	Episode      Episode
+	PodUID       string
+	PodName      string
+	Container    string
+	Run          Run
+	Recency      Recency
 }
 
 // Scope is the incident the assessment is for.
@@ -160,7 +180,10 @@ const (
 	SourceKubeletEvent Source = "kubelet_event"
 	SourceContainerLog Source = "container_log"
 	SourceRunbook      Source = "runbook"
-	SourceDerived      Source = "derived" // computed from cited observations
+	SourceDerived      Source = "derived"        // computed from cited observations
+	SourceClusterEvent Source = "cluster_event"  // event from a component other than the kubelet
+	SourceResource     Source = "resource_state" // another Kubernetes object, from the snapshot or a read
+	SourceConfig       Source = "workload_configuration"
 )
 
 // Strength is how much an observation establishes, independent of its source.
@@ -186,10 +209,38 @@ const (
 	CodeExpirySimulated   Code = "expiry_simulated"
 	CodeDependencyDoc     Code = "dependency_documented"
 	CodeFailuresProximate Code = "failures_within_window"
+
+	// CodeRequestFailed is a request the application reported as failed with
+	// Status 400-599. Detail carries its operation, dependency, method, path
+	// and direction as the application labelled them.
+	CodeRequestFailed Code = "application_request_failed"
+	// CodeInitContainer: the pod specification runs Target.Container as an
+	// init container.
+	CodeInitContainer Code = "init_container"
+	// CodeClaimFound, CodeClaimNotFound and CodeClaimLookupFailed are the
+	// outcomes of reading the claim in Detail.Resource that the pod in Target
+	// references. A failed lookup carries its cause in Detail.Reason and
+	// leaves existence unknown; only not found establishes absence. A found
+	// claim's Detail.Reason is its phase when the lookup reported one.
+	CodeClaimFound        Code = "volume_claim_found"
+	CodeClaimNotFound     Code = "volume_claim_not_found"
+	CodeClaimLookupFailed Code = "volume_claim_lookup_failed"
+	// CodePodUnscheduled is the pod's own scheduling condition; CodeSchedulingFailed
+	// is a FailedScheduling event.
+	CodePodUnscheduled   Code = "pod_unscheduled"
+	CodeSchedulingFailed Code = "scheduling_failed"
+	// CodeRouteDeclared: configuration declares Detail.Method and Detail.Path
+	// for Detail.Operation on Detail.Dependency. Target names the workload that
+	// owns the route configuration; without one, ownership is not established.
+	CodeRouteDeclared Code = "dependency_route_declared"
 )
 
-// Observation is one supported statement about the target.
+// Observation is one supported statement about the target. An unavailable
+// fact is never an observation: it is a Gap. ID is the observation's reference
+// inside a Result and is empty in planner assessments. Support cites the
+// collected evidence items it was derived from.
 type Observation struct {
+	ID          string
 	Code        Code
 	Source      Source
 	Strength    Strength
@@ -199,6 +250,43 @@ type Observation struct {
 	Support     []string      // evidence IDs
 	Status      int           // HTTP status, when the code carries one
 	Interval    time.Duration // proximity only
+	Detail      Detail
+}
+
+// Detail holds the structured values an observation states. Empty or zero
+// fields are unknown. Each string is one bounded token without whitespace or
+// control characters, which keeps log lines and object dumps out; it does not
+// prove that a value carries no sensitive data, and a Detail is not reviewed
+// for disclosure to an AI provider.
+type Detail struct {
+	Reason        string // Kubernetes reason or a reported error code
+	ExitCode      int
+	ExitCodeKnown bool
+	Exception     string // exception or error type the application reported
+	File          string // source file the application reported
+	Line          int    // source line in File
+	Key           string // configuration key the evidence names
+	Host          string // network host the evidence names, without user or path
+	Path          string // HTTP path of a probe or request, without query
+	Resource      Ref    // Kubernetes object the evidence refers to
+	Operation     string // operation label the application reported
+	Dependency    string // dependency label the application reported
+	Method        string // HTTP method
+	Outbound      bool   // the application reported the request as outbound
+	Expiry        Expiry // what the application said about credential expiry
+	Image         string // container image reference the evidence names
+	Signal        int    // signal Kubernetes reported for a termination
+	Count         int    // occurrences or nodes the evidence reports; zero is unknown
+	Probe         ProbeDetail
+	Resources     ResourceDetail
+	Failure       FailureDetail // structure of an application-reported failure
+	Message       KubeMessage   `json:"-"` // what Kubernetes says with Reason
+}
+
+// Ref names a Kubernetes object in the target's namespace.
+type Ref struct {
+	Kind string
+	Name string
 }
 
 // GapCode names missing, excluded or untrustworthy evidence.
@@ -233,6 +321,13 @@ const (
 	GapLogTimeout       GapCode = "log_read_timeout" // no answer; not staleness
 	GapNoProbe          GapCode = "no_current_probe_failure"
 	GapCauseUnverified  GapCode = "cause_not_verified"
+	GapLogUnavailable   GapCode = "log_unavailable" // answered, but no log is retained
+	GapAccessDenied     GapCode = "access_denied"   // a non-log read was refused
+	GapExpired          GapCode = "evidence_expired"
+	GapConfigUnknown    GapCode = "configuration_unknown"
+	GapConflict         GapCode = "conflicting_evidence"
+	GapReadTimeout      GapCode = "read_timeout" // a non-log read got no answer
+	GapReadFailed       GapCode = "read_failed"  // a non-log read failed otherwise
 )
 
 // Gap is one limitation of the assessment.
@@ -269,6 +364,9 @@ const (
 	StopBudget     StopReason = "budget_exhausted"
 	StopCanceled   StopReason = "canceled"
 	StopDeadline   StopReason = "deadline_exceeded"
+	// StopComplete ends an investigation whose selected steps all ran. The
+	// readiness planner never returns it.
+	StopComplete StopReason = "complete"
 )
 
 // Assessment is the result of one pass. Next is nil unless Stop is StopProposed.

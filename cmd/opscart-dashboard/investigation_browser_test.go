@@ -111,12 +111,16 @@ func (s *invLogScript) read(ctx context.Context, _ kubernetes.Interface, _, pod 
 	return []byte(invLogLines[pod+"/"+o.Container+"/"+run]), nil
 }
 
+// invOwnedPod is controlled by ReplicaSet rs; the reference's UID matches
+// investigationReplicaSet, so ownership resolves to its Deployment.
 func invOwnedPod(name, rs string, spec corev1.PodSpec, status corev1.PodStatus, age time.Duration) *corev1.Pod {
+	controller := true
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: invNS, Labels: map[string]string{"app": rs},
 			UID:               types.UID(name + "-uid"),
 			CreationTimestamp: metav1.NewTime(time.Now().Add(-age)),
-			OwnerReferences:   []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs}}},
+			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs,
+				UID: types.UID(invNS + "/" + rs), Controller: &controller}}},
 		Spec: spec, Status: status,
 	}
 }
@@ -150,6 +154,8 @@ func invWaiting(name, reason string, restarts int32, last *corev1.ContainerState
 	s := corev1.ContainerStatus{Name: name, RestartCount: restarts,
 		State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}
 	if last != nil {
+		// The kubelet names every run it reports; the log viewer reads by it.
+		last.ContainerID = fmt.Sprintf("containerd://%s-%d", name, restarts)
 		s.LastTerminationState.Terminated = last
 	}
 	return s
@@ -189,7 +195,7 @@ func invClusterObjects() []runtime.Object {
 		ReadinessProbe: invOneFailure(invHTTPProbe("/ready", 8080)),
 		StartupProbe:   &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"sh", "-c", "check --token synthetic"}}}, PeriodSeconds: 5},
 	}}}, corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
-		Name: "app", Ready: false, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{
+		Name: "app", Ready: false, ContainerID: "containerd://orders-app-1", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{
 			StartedAt: metav1.NewTime(time.Now().Add(-25 * time.Minute))}},
 	}}}, 90*time.Minute)
 	inventory := invOwnedPod(invInventory, "inventory-sync-58c7d9f6b", corev1.PodSpec{Containers: []corev1.Container{{
@@ -202,7 +208,7 @@ func invClusterObjects() []runtime.Object {
 		{Name: "istio-proxy", Image: "registry.example/proxy:1.22"},
 	}}, corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{
 		invWaiting("app", "CrashLoopBackOff", 4, &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 2}),
-		{Name: "istio-proxy", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+		{Name: "istio-proxy", Ready: true, ContainerID: "containerd://fraud-proxy-1", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 	}}, 5*time.Hour)
 	// The liveness probe targets a path the app does not serve; the previous
 	// run ended Completed with exit code 0 and the container is backing off.
@@ -234,6 +240,7 @@ func invClusterObjects() []runtime.Object {
 	incomplete := invOwnedPod(invIncomplete, "report-builder-6c8d7f9b5", corev1.PodSpec{Containers: []corev1.Container{{
 		Name: "builder", Image: "registry.example/report-builder:1.0"}}}, corev1.PodStatus{Phase: corev1.PodPending}, 2*time.Minute)
 	incomplete.Namespace = invIncompleteNS
+	incomplete.OwnerReferences[0].UID = types.UID(invIncompleteNS + "/report-builder-6c8d7f9b5")
 	objects = append(objects, incomplete, investigationReplicaSet(invIncompleteNS, "report-builder-6c8d7f9b5", "report-builder"))
 	return objects
 }
@@ -251,7 +258,8 @@ func invEventsByField(client *fake.Clientset) k8stesting.ReactionFunc {
 		list := obj.(*corev1.EventList)
 		var kept []corev1.Event
 		for _, e := range list.Items {
-			if selector == nil || selector.Matches(fields.Set{"involvedObject.name": e.InvolvedObject.Name, "involvedObject.kind": e.InvolvedObject.Kind}) {
+			if selector == nil || selector.Matches(fields.Set{"involvedObject.name": e.InvolvedObject.Name,
+				"involvedObject.kind": e.InvolvedObject.Kind, "involvedObject.uid": string(e.InvolvedObject.UID)}) {
 				kept = append(kept, e)
 			}
 		}

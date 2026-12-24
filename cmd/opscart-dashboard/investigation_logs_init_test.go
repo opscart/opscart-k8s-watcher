@@ -35,10 +35,11 @@ func initBlockedPod() *corev1.Pod {
 		Status: corev1.PodStatus{
 			Phase: corev1.PodPending,
 			InitContainerStatuses: []corev1.ContainerStatus{
-				{Name: "fetch", RestartCount: 2, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}}},
+				{Name: "fetch", RestartCount: 2, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", ContainerID: "containerd://fetch-2"}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, ContainerID: "containerd://fetch-1"}}},
 				{Name: "setup", RestartCount: 4,
 					State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
-					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, ContainerID: "containerd://setup-4"}}},
 			},
 			ContainerStatuses: []corev1.ContainerStatus{{
 				Name: "app", RestartCount: 0,
@@ -81,7 +82,7 @@ func newInitBlockedHarness(t *testing.T) *evidenceHarness {
 }
 
 var (
-	optionPattern   = regexp.MustCompile(`<option value="([^"]*)" data-previous="(true|false)"( selected)?>([^<]*)</option>`)
+	optionPattern   = regexp.MustCompile(`<option value="([^"]*)" data-previous="(true|false)"[^>]*?( selected)?>([^<]*)</option>`)
 	buttonPattern   = regexp.MustCompile(`<button class="inv-evidence-preview" id="inv-evidence-preview" type="button" data-endpoint="([^"]*)" data-selector="([^"]*)">Evidence to send</button>`)
 	observationRows = regexp.MustCompile(`<span class="inv-scope-key">([^<]*)</span><span class="inv-scope-value[^"]*">([^<]*)</span>`)
 )
