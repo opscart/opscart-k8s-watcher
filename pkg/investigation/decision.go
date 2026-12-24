@@ -103,6 +103,9 @@ func recoveredClause(o Observation) string {
 		return "the " + request + " succeeds"
 	}
 	verb, object := operationWords(d.Operation)
+	if first, _, _ := strings.Cut(object, "_"); slices.Contains([]string{"against", "to", "from", "in", "on", "at", "with", "for"}, first) {
+		verb, object = "", "" // the words after a verb that takes no object
+	}
 	switch f := d.Failure; {
 	case sharedLibrary(f.Named):
 		return "a new run loads " + f.Named

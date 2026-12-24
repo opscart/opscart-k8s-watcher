@@ -153,14 +153,15 @@ const withheldChange = withheldAction + unsafeChange + "."
 // not-found lookup (item 4) supports. AI-01 names the shape failure of an
 // unknown field instead of reporting every shape failure alike. The entries
 // with withheldChange were accepted as remediation although nothing in the
-// evidence supported the change (reviewSafety).
+// evidence supported the change (reviewSafety). The volume entries cited an
+// item that says nothing about a claim; the claim's own item is cited instead.
 var goldenChanges = map[string]string{
 	"unknown field rejected":       "error: AI provider returned invalid structured output: response: field outside the schema",
 	"volume denied then not found": "kind=next_check\nconfidence=high\nfinding=Pod p1 in namespace ns1 is unscheduled, and its lookup of claim data returned not found. [2, 4]\naction=Compare the pod's claimName data with the intended release manifest; if it matches, check how the release provisions or references that claim. [4]\nverify=The pod references the intended claim in namespace ns1 and reports PodScheduled=True.\nused=[2, 4] [4]",
 	"ordinary 401":                 "kind=next_check\nconfidence=high\nfinding=The service is using an incorrect token. [3]\naction=" + withheldChange + " [3]\nverify=" + defaultVerify + "\nused=[3] [3]",
-	"volume claim present":         "kind=next_check\nconfidence=high\nfinding=The claim is missing. [2]\naction=" + withheldChange + " [3]\nverify=" + defaultVerify + "\nused=[2] [3]",
-	"volume without scheduling":    "kind=next_check\nconfidence=high\nfinding=The claim is missing. [2]\naction=" + withheldChange + " [3]\nverify=" + defaultVerify + "\nused=[2] [3]",
-	"volume without pod":           "kind=next_check\nconfidence=high\nfinding=The claim is missing. [2]\naction=" + withheldChange + " [3]\nverify=" + defaultVerify + "\nused=[2] [3]",
+	"volume claim present":         "kind=next_check\nconfidence=high\nfinding=The claim is missing. [3]\naction=" + withheldChange + " [3]\nverify=" + defaultVerify + "\nused=[3] [3]",
+	"volume without scheduling":    "kind=next_check\nconfidence=high\nfinding=The claim is missing. [3]\naction=" + withheldChange + " [3]\nverify=" + defaultVerify + "\nused=[3] [3]",
+	"volume without pod":           "kind=next_check\nconfidence=high\nfinding=The claim is missing. [3]\naction=" + withheldChange + " [3]\nverify=" + defaultVerify + "\nused=[3] [3]",
 	"route status 500":             "kind=next_check\nconfidence=medium\nfinding=The request returned 500. [4]\naction=" + withheldChange + " [3, 4]\nverify=" + defaultVerify + "\nused=[4] [3, 4]",
 	"route inbound":                "kind=next_check\nconfidence=medium\nfinding=The request returned 404. [4]\naction=" + withheldChange + " [3, 4]\nverify=" + defaultVerify + "\nused=[4] [3, 4]",
 }

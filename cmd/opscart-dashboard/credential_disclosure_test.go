@@ -55,7 +55,13 @@ func TestCredentialWordsReachNoOutput(t *testing.T) {
 		"option":             "exec refused: tool --password marmot tapioca quarrel --quiet",
 		"exception inside":   "bind refused password: marmot QuarrelError: tapioca for the upstream",
 		"past every limit":   strings.Repeat("harmless padding ", 40) + "password: " + strings.Repeat("marmot tapioca quarrel ", 60),
-		"at the line limit":  strings.Repeat("harmless padding ", 23) + "redis://svc:marmot_tapioca_quarrel@cache.example.test/0",
+		// Nothing but the sentence says that a value follows.
+		"announced":         "cannot go on. The phrase for the night desk was left here: marmot tapioca quarrel",
+		"announced abroad":  "cannot go on. La frase del turno es esta: marmot tapioca quarrel",
+		"neutral":           "cannot go on. Somebody left this beside the form: marmot tapioca quarrel",
+		"named after it":    "cannot go on: marmot tapioca quarrel is no valid passphrase",
+		"in a cell":         "cannot go on | phrase of the desk | marmot / tapioca / quarrel",
+		"at the line limit": strings.Repeat("harmless padding ", 23) + "redis://svc:marmot_tapioca_quarrel@cache.example.test/0",
 	}
 	layouts := map[string]func(string) []string{
 		"record": func(m string) []string { return []string{"ERROR " + m} },
@@ -72,6 +78,13 @@ func TestCredentialWordsReachNoOutput(t *testing.T) {
 		},
 	}
 	h := newTraceLabHarness(t, traceTerminated, map[string]string{"opscart": "opscart"})
+	// A run's last lines, which no severity marks as a failure.
+	for form, message := range messages {
+		h.srv.podLogReader = kubeletLogReader(map[string][]byte{traceLatestRun: []byte(stamped("loading trays", message, "worker stopped because the tray is empty"))}, func(bool) { h.reads++ })
+		for _, accept := range []string{"", "text/html"} {
+			assertNoPlanted(t, form+"/last output", h.analyze(store.IssueCrashLoop, "current", traceLatestRun, accept).Body.String(), plantedWords)
+		}
+	}
 	excerpts := 0
 	for form, message := range messages {
 		for layout, lines := range layouts {

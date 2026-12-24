@@ -32,6 +32,11 @@
   <h3 class="inv-intel-headline" id="inv-intel-headline">{{.Headline}}{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}</h3>
   {{with .Summary}}<p class="inv-intel-summary">{{.}}</p>{{end}}
   {{with .Reported}}{{template "inv-intel-reported" .}}{{end}}
+  {{with .Output}}<div class="inv-intel-reason inv-intel-output" data-state="{{.State}}">
+<p class="inv-intel-reason-label">Last application output — not interpreted</p>
+{{with .Text}}<blockquote class="inv-intel-reported">{{.}}</blockquote>{{end}}
+{{with .Note}}<p class="inv-intel-reason-note">{{.}}</p>{{end}}
+</div>{{end}}
   {{with .Caveat}}<p class="inv-intel-caveat">{{.}}</p>{{end}}
   {{if ne .State "diagnosed"}}
   {{with .Observed}}<p class="inv-intel-observed"><span>Kubernetes reports</span> {{.}}</p>{{end}}
@@ -111,7 +116,7 @@
 {{/* The application's own words, quoted as text; receives an intelReported.
      Its note is OpsCart's. */}}
 {{define "inv-intel-reported"}}<div class="inv-intel-reason" data-state="{{.State}}">
-{{if .Text}}<p class="inv-intel-reason-label">Reason reported by the application</p>
+{{if .Text}}<p class="inv-intel-reason-label">Reason reported by {{if .Kubernetes}}Kubernetes{{else}}the application{{end}}</p>
 <blockquote class="inv-intel-reported">{{.Text}}</blockquote>{{end}}
 {{with .Context}}<p class="inv-intel-reported inv-intel-reason-context"><span>Logged with</span> {{.}}</p>{{end}}
 {{with .Note}}<p class="inv-intel-reason-note">{{.}}</p>{{end}}

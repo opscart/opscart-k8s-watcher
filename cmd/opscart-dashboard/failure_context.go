@@ -66,7 +66,7 @@ func failureContextExcerpt(data []byte) failureContext {
 		if out.Text != "" {
 			out.Text += "\n"
 		}
-		out.Text += line.text
+		out.Text += logsignal.Disclose(line.text)
 	}
 	if out.Text != "" && len(out.Withheld) > 0 {
 		out.Text += "\n[withheld: " + strings.Join(out.Withheld, ", ") + "]"

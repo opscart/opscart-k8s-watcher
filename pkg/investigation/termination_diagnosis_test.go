@@ -80,6 +80,40 @@ func TestDiagnoseTerminationEndings(t *testing.T) {
 	}
 }
 
+// An exit code stands for a signal only when that signal exists; 137 alone
+// is never an OOM kill, and an explicit OOMKilled always is.
+func TestExitCodeSignals(t *testing.T) {
+	f := pods()[0]
+	for _, tc := range []struct {
+		exit, signal int
+		reason       string
+		want         FindingCode
+		text         string
+	}{
+		{1, 0, "Error", FindingExitNonZero, "exit code 1"}, {127, 0, "Error", FindingExitNonZero, "exit code 127"},
+		{128, 0, "Error", FindingExitNonZero, "exit code 128"}, {129, 0, "Error", FindingSignalTermination, "on signal 1,"},
+		{139, 0, "Error", FindingSignalTermination, "on signal 11,"}, {143, 0, "Error", FindingSignalTermination, "on signal 15,"},
+		{192, 0, "Error", FindingSignalTermination, "on signal 64,"}, {193, 0, "Error", FindingExitNonZero, "exit code 193"},
+		{254, 0, "Error", FindingExitNonZero, "exit code 254"}, {255, 0, "Error", FindingExitNonZero, "exit code 255"},
+		{255, 9, "Error", FindingSignalTermination, "reports signal 9"}, {1, 127, "Error", FindingExitNonZero, "exit code 1"},
+		{137, 0, "Error", FindingSigkill, "memory exhaustion is not established"},
+		{137, 0, "OOMKilled", FindingOOMKilled, "OOMKilled"}, {1, 0, "OOMKilled", FindingOOMKilled, "OOMKilled"},
+	} {
+		t.Run(itoa(tc.exit)+"/"+itoa(tc.signal)+"/"+tc.reason, func(t *testing.T) {
+			end := f.ended("app", RecencyPrevious, tc.reason, tc.exit, -100, -90)
+			end.Detail.Signal = tc.signal
+			r := mustMatch(t, DiagnoseKubernetes, f.newCase(end, f.waiting("app", "CrashLoopBackOff", 3)))
+			got := finding(t, r, tc.want)
+			if !strings.Contains(got.Summary, tc.text) {
+				t.Errorf("summary %q lacks %q", got.Summary, tc.text)
+			}
+			if tc.want == FindingExitNonZero && strings.Contains(resultText(r), "on signal") {
+				t.Errorf("a signal was inferred: %s", resultText(r))
+			}
+		})
+	}
+}
+
 func TestDiagnoseTerminationWithoutDetails(t *testing.T) {
 	f := pods()[1]
 	t.Run("backoff without termination", func(t *testing.T) {

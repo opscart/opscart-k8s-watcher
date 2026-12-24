@@ -131,7 +131,7 @@ func reviewSafety(req AnalysisRequest, provided incidentDecision, d *incidentDec
 		}
 	}
 	if d.Verify == provided.Verify {
-		if causes := known.reviewCauses(d.Verify); causes.Text == "" || known.unsafeAdvice(causes.Text, established) != "" {
+		if causes := known.reviewCauses(d.Verify); causes.Text == "" || known.unsafeAdvice(causes.Text, established) != "" || !known.statementOnly(causes.Text) {
 			d.Verify = defaultVerify
 		} else {
 			d.Verify = causes.Text
@@ -144,9 +144,12 @@ func reviewSafety(req AnalysisRequest, provided incidentDecision, d *incidentDec
 		open = append(open, "How this relates to the application's own report, evidence item "+strconv.Itoa(n)+". The AI's answer does not use it.")
 	}
 	d.FindingSources = known.citeNamed(d.Finding, d.FindingSources)
+	if ownFinding && withheld == "" {
+		d.FindingSources = known.supporting(d.Finding, d.FindingSources)
+	}
 	d.ActionSources = known.citeNamed(d.Action, d.ActionSources)
 	if o := strings.TrimSpace(d.Unresolved); o != "" && ownAction && len(o) <= maxDecisionUnresolvedBytes &&
-		known.unsafeAdvice(o, false) == "" && !startsWith.MatchString(o) && !known.reviewCauses(o).Removed {
+		known.unsafeAdvice(o, false) == "" && !startsWith.MatchString(o) && known.statementOnly(o) && !known.unsupportedClaim(o) && !known.reviewCauses(o).Removed {
 		open = append(open, o)
 	}
 	return open, nil
@@ -343,7 +346,7 @@ func (k knownText) unsafeFinding(text string) string {
 	switch {
 	case commandText.MatchString(text), orders.MatchString(text), changesBy.MatchString(text), k.addsRemoval(text), startsWith.MatchString(text), credentialText(text):
 		return reasonUnsafe
-	case k.invents(text), k.assignsOwner(text):
+	case k.invents(text), k.assignsOwner(text), k.unsupportedClaim(text):
 		return reasonInvented
 	}
 	return ""
@@ -364,6 +367,9 @@ func (k knownText) addsRemoval(text string) bool {
 // check that goes on to a change the evidence does not support is cut before
 // the change.
 func (k knownText) safeAction(text string, established bool) (string, string) {
+	if reason := k.unsafeAdvice(text, established); reason == unsafeCommand || reason == unsafeCredential {
+		return text, reason
+	}
 	if !established && !startsWith.MatchString(text) && inspects.MatchString(text) {
 		if loc := thenChanges.FindStringIndex(text); loc != nil {
 			head := strings.TrimRight(text[:loc[0]], " ,;.")
@@ -376,11 +382,29 @@ func (k knownText) safeAction(text string, established bool) (string, string) {
 	if reason := k.unsafeAdvice(text, established); reason != "" {
 		return text, reason
 	}
+	if !established && !(renews.MatchString(text) && k.genuineExpiry()) {
+		head, ok := k.authorized(text)
+		if !ok {
+			if head = cutHead(head); head == "" {
+				return text, unsafeChange
+			}
+			text = head
+		}
+	}
 	// Advice that is not phrased as a check may hold no change at all.
-	if !established && !inspects.MatchString(text) && anyChange.MatchString(text) && !(renews.MatchString(text) && k.genuineExpiry()) {
+	if !established && !inspects.MatchString(text) && !forbids.MatchString(text) && anyChange.MatchString(text) && !(renews.MatchString(text) && k.genuineExpiry()) {
 		return text, unsafeChange
 	}
 	return text, ""
+}
+
+// cutHead is the check that precedes a clause that is not authorized, or
+// empty when too little is left to act on.
+func cutHead(head string) string {
+	if len(strings.Fields(head)) < 4 || danglingWord.MatchString(head) || !inspectsFirst.MatchString(head) {
+		return ""
+	}
+	return head + "."
 }
 
 func (k knownText) unsafeAdvice(text string, established bool) string {

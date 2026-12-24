@@ -120,7 +120,7 @@ func parseRecord(msg []byte) (record, bool) {
 		text = "acquire token " + text
 	}
 	rec := record{text: text, statuses: textStatuses(text, nil), inbound: inboundRE.MatchString(text)}
-	if fields, ok := LeadingFields(string(trimmed)); ok && SafeLabel(fields["dependency"]) {
+	if fields, ok := LeadingFields(string(trimmed)); ok && safeName(fields["dependency"]) {
 		rec.dependency = fields["dependency"]
 	}
 	return rec, true
@@ -174,7 +174,7 @@ func fieldRecord(fields map[string]string) record {
 		}
 	}
 	rec.inbound = rec.inbound || inboundRE.MatchString(rec.text)
-	if SafeLabel(fields["dependency"]) {
+	if safeName(fields["dependency"]) {
 		rec.dependency = fields["dependency"]
 	}
 	return rec

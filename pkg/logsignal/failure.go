@@ -47,6 +47,9 @@ type failure struct {
 	stated    string // the message that explains the failure, when it is more than selected
 	wrapper   string // the message of the exception or record that reported it
 	vague     bool   // an error record that names no operation and no known condition
+	// unlabelled: stated on the last plain output of a failed run (terminal_output.go)
+	unlabelled bool
+	continued  bool // the application did ordinary work after its latest report
 
 	first, end  int // first line of its first report; line after its latest report
 	at          time.Time
@@ -71,10 +74,15 @@ type recovery struct {
 // application failed to start, or the log shows the application starting
 // and not yet started. A read that begins after startup shows neither, so a
 // runtime "failed to initialize" is not called a startup failure.
-func extractFailures(lines []logLine) (out []failure, omitted int) {
+//
+// When the run ended in failure and no report explains it, its last output
+// may (terminal_output.go); output is that text when nothing was read as
+// the failure.
+func extractFailures(lines []logLine, ending Ending) (out []failure, output []closingLine, omitted int) {
 	starting, started, stopping := false, false, false
 	index := map[string]int{}
 	var recoveries []recovery
+	var works []workRecord // before the application stops
 	for _, r := range segment(lines) {
 		f, ok := readReport(r.lines)
 		if !ok {
@@ -83,6 +91,9 @@ func extractFailures(lines []logLine) (out []failure, omitted int) {
 			started = started || done
 			starting = starting || !done && startingText.MatchString(header)
 			stopping = stopping || shutdownMarker.MatchString(header) || gracefulShutdown.MatchString(header)
+			if !stopping && (done || workText.MatchString(header)) {
+				works = append(works, workRecord{line: r.first, header: header, done: done})
+			}
 			if recoveryText.MatchString(header) && !stopping {
 				recoveries = append(recoveries, recovery{first: r.first, words: contentWords(header)})
 			}
@@ -104,6 +115,8 @@ func extractFailures(lines []logLine) (out []failure, omitted int) {
 			f.disposition = investigation.DispositionSimulated
 		case containsAny(text, "ignor", "expected", "handled", "without") && handledText.MatchString(text):
 			f.disposition = investigation.DispositionHandled
+		case goesOnAfter(lines, r.last):
+			f.disposition = investigation.DispositionHandled
 		}
 		for i := r.first; i <= r.last; i++ {
 			lines[i].read = true
@@ -123,14 +136,17 @@ func extractFailures(lines []logLine) (out []failure, omitted int) {
 		index[key] = len(out)
 		out = append(out, f)
 	}
+	worked := lastWork(works)
 	for i := range out {
 		out[i].recover(recoveries)
+		out[i].continued = worked >= out[i].end
 	}
+	out, output = withClosing(lines, out, ending)
 	if len(out) > MaxFailures {
 		omitted = len(out) - MaxFailures
 		out = append(out[:MaxFailures/2:MaxFailures/2], out[len(out)-MaxFailures/2:]...)
 	}
-	return out, omitted
+	return out, output, omitted
 }
 
 // readReport reads one report by the first structure that applies. A
@@ -143,7 +159,7 @@ func readReport(lines []string) (failure, bool) {
 	}
 	sev := reportSeverity(header)
 	if sev == severityInformational {
-		return failure{}, false
+		return raisedFailure(maskReport(lines)) // an exit report names its exception whatever its level
 	}
 	lines = maskReport(lines)
 	f, ok := textFailure(lines)
@@ -193,6 +209,9 @@ func textFailure(lines []string) (failure, bool) {
 	if f, ok := rustFailure(lines); ok {
 		return f, true
 	}
+	if f, ok := raisedFailure(lines); ok {
+		return f, true
+	}
 	if m := shellError.FindStringSubmatch(header); m != nil {
 		return recordFailure(m[1], true)
 	}
@@ -202,6 +221,9 @@ func textFailure(lines []string) (failure, bool) {
 	body := recordBody(header)
 	if body == "" || netConsole.MatchString(header) {
 		body = bannerText(lines[1:])
+	}
+	if strings.HasSuffix(body, ":") && len(lines) > 1 {
+		body += " " + bannerText(lines[1:min(len(lines), 4)]) // it announces what follows
 	}
 	if i := strings.Index(body, "{\""); i > 0 && strings.HasSuffix(body, "}") {
 		// A console logger's fields follow the message as one JSON object.
@@ -238,27 +260,6 @@ var (
 	// slashDate is the date and time Go's standard logger prints.
 	slashDate = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+`)
 )
-
-// reportSeverity is the severity a report's header declares, including the
-// klog and Go standard logger headers the shared reader does not parse.
-func reportSeverity(header string) severity {
-	if m := netConsole.FindStringSubmatch(header); m != nil {
-		return failureLevel(map[string]string{"fail": "error", "crit": "fatal", "warn": "warn"}[m[1]])
-	}
-	if alarm.MatchString(header) {
-		return severityError
-	}
-	if m := klogHeader.FindStringSubmatch(header); m != nil {
-		switch m[1] {
-		case "E", "F":
-			return severityError
-		case "W":
-			return severityWarning
-		}
-		return severityInformational
-	}
-	return structuredSeverity([]byte(strings.ToLower(slashDate.ReplaceAllString(header, ""))))
-}
 
 // chainFailure reads an exception chain. Its deepest explicitly linked
 // cause is the selected exception; the operation is the nearest one stated
@@ -442,6 +443,17 @@ func (f failure) message() string {
 	return f.selected
 }
 
+// standing is what kind of report the messages of f come from.
+func (f failure) standing() standing {
+	switch {
+	case f.unlabelled:
+		return printed
+	case f.exception != "":
+		return thrown
+	}
+	return reported
+}
+
 // detail is the observation detail of a failure: validated values, and its
 // reason as s sanitizes it.
 func (f failure) detail(s *Sanitizer) investigation.Detail {
@@ -450,8 +462,12 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 	for i := 0; i < len(f.context) && host == ""; i++ {
 		host, entity = failingHost(f.context[i]) // the report names the peer elsewhere
 	}
-	reason := s.reportedReason(f.message(), f.wrapper, f.exception)
+	reason := s.reportedReason(f.message(), f.wrapper, f.exception, f.standing())
+	f.releaseFields(&host, &entity)
 	named := namedResource(reason.Text)
+	if lib := sharedFile.FindString(reason.Text); lib != "" && cond == investigation.ConditionNotFound {
+		named = lib
+	}
 	if named == host {
 		named = ""
 	}
@@ -459,6 +475,14 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 		f.outer = ""
 	}
 	stated := statement(reason.Text)
+	for _, text := range []string{reason.Text, reason.Context} {
+		if stated.Asserts == investigation.AssertNone && text != "" {
+			stated = reasonSubject(text)
+		}
+	}
+	if stated.Asserts == investigation.AssertFact && 2*len(stated.State) > len(reason.Text) && reason.Context == "" {
+		stated.State = "" // the reason itself, which is shown beside the check
+	}
 	if f.code != "" && (f.code == named || f.code == stated.Subject) {
 		f.code = "" // a setting's name read as an error code
 	}
@@ -467,7 +491,30 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 		Failure: investigation.FailureDetail{Format: f.format, Kind: f.kind, Outer: f.outer, Chain: f.chain,
 			Phase: f.phase, Condition: cond, Subject: subject, Entity: entity, Uncaught: f.uncaught,
 			Warning: f.warning, Partial: f.partial, Disposition: f.disposition, Vague: f.vague,
+			Unlabelled: f.unlabelled, Continued: f.continued,
 			Reported: reason, Named: named, Statement: stated}}
+}
+
+// releaseFields drops from the values derived from the report's messages
+// whatever release does not keep in those messages, so that no field shows
+// what the reason withholds.
+func (f *failure) releaseFields(host, entity *string) {
+	var kept strings.Builder
+	for _, text := range append([]string{f.selected, f.stated, f.wrapper}, f.context...) {
+		kept.WriteString(release(oneLine(text), f.standing()) + "\n")
+	}
+	said := kept.String()
+	if !vouched(*host, said) {
+		*host, *entity = "", ""
+	} else if !vouched(*entity, said) {
+		*entity = ""
+	}
+	if verb, object, named := strings.Cut(f.operation, "_"); named && !vouched(object, said) {
+		f.operation = verb
+	}
+	if f.code != "" && !errorForm.MatchString(f.code) && generated(f.code) {
+		f.code = ""
+	}
 }
 
 // failureObservation is the observation of one failure of read r.

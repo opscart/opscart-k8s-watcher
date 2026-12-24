@@ -107,3 +107,39 @@ func TestReportedRelationWording(t *testing.T) {
 		t.Errorf("%q", finding)
 	}
 }
+
+// What ranks a failure is what the log shows about it, not its class or its
+// position: an uncaught one outranks a logged one, and one the application
+// worked on after ranks behind one it did not. Ties keep the earlier report.
+func TestRankFailures(t *testing.T) {
+	typed := FailureDetail{Kind: KindException}
+	plain := FailureDetail{Kind: KindErrorRecord}
+	with := func(f FailureDetail, edit func(*FailureDetail)) FailureDetail { edit(&f); return f }
+	continued := func(f *FailureDetail) { f.Continued = true }
+	uncaught := func(f *FailureDetail) { f.Uncaught = true }
+	warning := func(f *FailureDetail) { f.Warning = true }
+	recovered := func(f *FailureDetail) { f.Disposition = DispositionRecovered }
+	shutdown := func(f *FailureDetail) { f.Phase = PhaseShutdown }
+	for name, tc := range map[string]struct {
+		in   []FailureDetail
+		want int // index of the primary; -1 means none
+	}{
+		"plain first, class later":         {[]FailureDetail{plain, typed}, 0},
+		"class first, plain later":         {[]FailureDetail{typed, plain}, 0},
+		"worked on after a class":          {[]FailureDetail{with(typed, continued), plain}, 1},
+		"uncaught, whatever the class":     {[]FailureDetail{typed, with(plain, uncaught)}, 1},
+		"uncaught even if work was logged": {[]FailureDetail{with(with(typed, uncaught), continued), plain}, 0},
+		"cleanup is later but no cause":    {[]FailureDetail{plain, with(typed, shutdown)}, 0},
+		"recovered":                        {[]FailureDetail{with(typed, recovered), plain}, 1},
+		"only a handled warning":           {[]FailureDetail{with(typed, warning)}, -1},
+	} {
+		var obs []Observation
+		for i, f := range tc.in {
+			obs = append(obs, Observation{ID: string(rune('a' + i)), Detail: Detail{Failure: f}})
+		}
+		r, ok := rankFailures(obs)
+		if ok != (tc.want >= 0) || ok && r.primary.ID != obs[tc.want].ID {
+			t.Errorf("%s: %v primary %q", name, ok, r.primary.ID)
+		}
+	}
+}

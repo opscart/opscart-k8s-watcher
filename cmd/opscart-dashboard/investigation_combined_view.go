@@ -81,6 +81,9 @@ type diagLogStatus struct {
 	// when it ran or ended, so the result stays identifiable after the
 	// container restarts and "previous" names another run.
 	RunLabel string `json:"run_label,omitempty"`
+	// Output is the run's last output when no failure was recognized in it.
+	// It exists only in this response.
+	Output *diagReported `json:"last_output,omitempty"`
 }
 
 // diagDecision is the engine's prioritized reading (investigation.Decision):
@@ -194,6 +197,9 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 		v.Logs.Omitted, v.Logs.Truncated = r.Omitted, r.Truncated
 		v.Logs.Analyzed = r.Outcome == investigation.ReadLines || r.Outcome == investigation.ReadEmpty
 		v.Logs.RunLabel = executionLabel(pod, r.Target)
+		if out := r.Output; out.State != investigation.ReasonUnknown {
+			v.Logs.Output = &diagReported{State: string(out.State), Text: out.Text, Truncated: out.Truncated, Redacted: out.Redacted}
+		}
 	}
 	if !d.Local.Matched {
 		return v

@@ -215,7 +215,7 @@ try {
     },
     spring: {
       before: SPRING_BEFORE, run: 'Analyze previous logs locally', target: 'relay · previous run',
-      after: s => /^Previous run of container relay · exited .* with code 137$/.test(s.note) && s.stats === '200 lines examined, 2 signals recognized · 1 log finding' &&
+      after: s => /^Previous run of container relay · exited .* with code 137$/.test(s.note) && s.stats === '200 lines examined, 2 signals recognized · 1 log finding · bounded read' &&
         decision(s, 'Messaging entity could not be found',
           /^Compare the messaging entity the application names, example\.servicebus\.windows\.net\/orders\/subscriptions\/order-consumer, and its parent scope with the resources deployed in the intended environment/,
           'Exit code 137 without OOMKilled · Startup probe HTTP 500 · CrashLoopBackOff · 6 restarts',

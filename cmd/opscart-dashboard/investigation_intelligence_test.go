@@ -394,6 +394,21 @@ func TestIntelligenceAnalysisSelection(t *testing.T) {
 	if a := newIntelligencePanel(v, "crash_loop", investigationPageData{}, true).Analysis; a.Action != "Analyze again" || !a.Targets[2].Selected {
 		t.Fatalf("analyzed run not selected: %+v", a)
 	}
+	// The run a failed probe ended shows why it failed; the run that replaced
+	// it cannot yet. The operator's analyzed run still comes first.
+	v.Result.Findings = []investigation.Finding{{ID: "F1", Code: investigation.FindingProbeRestart, Target: investigation.Target{Container: "app"}}}
+	v.Primary = &diagFinding{Container: "app", Run: "current"}
+	if a := newIntelligencePanel(v, "", investigationPageData{}, true).Analysis; !a.Targets[2].Selected {
+		t.Fatalf("the analyzed run lost its selection: %+v", a)
+	}
+	v.Logs = diagLogStatus{Access: "not_requested", Permitted: true}
+	if a := newIntelligencePanel(v, "", investigationPageData{}, true).Analysis; !a.Targets[1].Selected {
+		t.Fatalf("the run the probe ended is not selected: %+v", a)
+	}
+	v.Result.Findings[0].Code = investigation.FindingExitNonZero
+	if a := newIntelligencePanel(v, "", investigationPageData{}, true).Analysis; !a.Targets[2].Selected {
+		t.Fatalf("the previous run became a general default: %+v", a)
+	}
 	v.Logs.Permitted = false
 	if a := newIntelligencePanel(v, "crash_loop", investigationPageData{}, true).Analysis; a.Targets != nil ||
 		a.Unavailable != "Application log analysis is disabled in this deployment." {

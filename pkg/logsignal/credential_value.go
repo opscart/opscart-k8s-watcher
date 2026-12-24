@@ -132,7 +132,11 @@ func maskCredentials(text string) (masked string, withheld, open bool) {
 		text, w, o = l.mask(text)
 		withheld, open = withheld || w, open || o
 	}
-	return logger + text, withheld, open
+	if !containsAny(lower, secretStems...) {
+		return logger + text, withheld, open
+	}
+	text, w, o := maskSentence(text) // after the labels, which say more surely where a value ends
+	return logger + text, withheld || w, open || o
 }
 
 // classLogger is a qualified class name in the logger's place of a record.

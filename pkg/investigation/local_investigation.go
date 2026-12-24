@@ -64,6 +64,9 @@ type LogRead struct {
 	Recognized  int
 	Omitted     int
 	Truncated   bool
+	// Output is the run's last output when nothing in the read was recognized
+	// as a failure: sanitized, uninterpreted and used by no rule.
+	Output ReportedReason `json:"-"`
 }
 
 // LocalInput is one local investigation: the Case and what happened to its
@@ -371,8 +374,7 @@ func (l *localDiagnosis) coverLogChecks() {
 				noun = cv.lowerNoun()
 			}
 			a.Summary = "OpsCart examined the " + runPhrase(o) + " log of " + noun +
-				" and recognized no failure it can interpret; read that log for the error the application reported," +
-				" since the application-level cause remains unresolved."
+				" and recognized no failure it can interpret" + unexplainedCheck(l.endOf(read.Target), noun)
 			if read.Truncated || read.Omitted > 0 {
 				a.Summary = "OpsCart examined part of the " + runPhrase(o) + " log of " + noun +
 					" and recognized no failure it can interpret; read the full log for the error the application reported," +
@@ -380,6 +382,27 @@ func (l *localDiagnosis) coverLogChecks() {
 			}
 		}
 	}
+}
+
+// unexplainedCheck is what is left to look at when a run's whole log does
+// not say why it ended: how it was started and what its exit code, zero when
+// unknown, means to the program itself.
+func unexplainedCheck(exitCode int, noun string) string {
+	check := ". Compare the command, arguments and environment " + noun + " starts with against the intended ones"
+	if exitCode != 0 {
+		check += ", and look up what exit code " + itoa(exitCode) + " means in that program"
+	}
+	return check + ". If neither explains it, the application-level cause remains unresolved until a run logs more, such as at a more detailed log level."
+}
+
+// endOf is the exit code Kubernetes reports for the run t, zero when none.
+func (l *localDiagnosis) endOf(t Target) int {
+	if cv := l.containerOf(t); cv != nil {
+		if run := cv.lastRun(); run != nil && run.Detail.ExitCodeKnown && run.Target.Run.ContainerID == t.Run.ContainerID {
+			return run.Detail.ExitCode
+		}
+	}
+	return 0
 }
 
 // examined returns the read with content that covers a log check: the same

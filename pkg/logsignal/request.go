@@ -78,13 +78,13 @@ func NewRequest(fields map[string]string) (Request, bool) {
 		return Request{}, false
 	}
 	r := Request{Status: status, Route: Route(fields["route"]), Expiry: SecretExpiry(fields["detail"])}
-	if v := fields["operation"]; SafeLabel(v) {
+	if v := fields["operation"]; safeName(v) {
 		r.Operation = v
 	}
 	if v := fields["direction"]; v == "outbound" || v == "inbound" {
 		r.Direction = v
 	}
-	if v := fields["dependency"]; SafeLabel(v) {
+	if v := fields["dependency"]; safeName(v) {
 		r.Dependency = v
 	}
 	switch method := fields["method"]; method {
@@ -137,6 +137,12 @@ func SafeLabel(s string) bool {
 	return true
 }
 
+// copyName is a name in words with the hash of one copy or release.
+var copyName = regexp.MustCompile(`^[a-z]{3,}(?:-[a-z]{2,}){0,4}-[0-9a-f]{4,10}$`)
+
+// safeName is a safe label that does not look like a generated secret.
+func safeName(s string) bool { return SafeLabel(s) && (!generated(s) || copyName.MatchString(s)) }
+
 var apiVersion = regexp.MustCompile(`^v[0-9]{1,3}$`)
 
 // Route retains the API version and resource collection of a request path.
@@ -156,7 +162,7 @@ func Route(raw string) string {
 		parts = parts[1:]
 	}
 	if len(parts) > 0 && parts[0] != "" {
-		if !SafeLabel(parts[0]) {
+		if !safeName(parts[0]) {
 			return ""
 		}
 		result += "/" + parts[0]

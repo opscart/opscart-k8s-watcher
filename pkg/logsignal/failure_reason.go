@@ -16,7 +16,7 @@ import (
 var (
 	// recordLead is one leading piece of log metadata before a message: a
 	// time, a level, a bracketed thread or a process number.
-	recordLead = regexp.MustCompile(`^(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|\s?[+-]\d{2}:?\d{2}\b)?|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?|[IWEF]\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d+\s+[^\]\s]+\]|\[?(?i:trace|debug|info|notice|warn|warning|error|severe|fatal|critical|panic|emerg|alert|crit|abort(?:ed)?)\]?:?|\[[^\]]{1,80}\]:?|\d+#\d+:|\d{1,7}|---|-|\|)(?:\s+|$)`)
+	recordLead = regexp.MustCompile(`^(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|\s?[+-]\d{2}:?\d{2}\b)?|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?|[IWEF]\d{4} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+\d+\s+[^\]\s]+\]|\[?(?i:trace|debug|info|notice|warn|warning|error|severe|fatal|critical|panic|emerg|alert|crit|abort(?:ed)?)\]?:?|(?:\[[^\]]{1,80}\])+:?|(?:PHP )?(?:Fatal|Parse|Recoverable fatal) error:|\d+#\d+:|\d{1,7}|---|-|\|)(?:\s+|$)`)
 	// contextLabel is a bracketed request or correlation id before a message.
 	contextLabel = regexp.MustCompile(`^\[[\w -]{1,40}: [^\]]{1,60}\]\s+`)
 	// loggerName is the emitter before a message: "c.e.jobs.Runner : ",
@@ -65,7 +65,7 @@ var (
 		"not": true, "denied": true, "code": true, "unauthorized": true, "forbidden": true, "unsupported": true, "status": true}
 
 	// problem are words by which a record states that something is wrong.
-	problem = regexp.MustCompile(`(?i)\b(?:not|no|never|cannot|can't|couldn't|won't|isn't|refus\w+|reject\w+|abort\w*|halt\w*|stopp\w+|fail(?:ed|ure|s)?|invalid|missing|unable|exceed\w*|mismatch\w*|den(?:ied|ies)|expired?|unknown|block\w*|locked|disabled|unsupported|lost|behind|corrupt\w*|broken|exhausted|conflict\w*|incompatible|unexpected|undefined|unavailable|unreachable|closed|suspended|revoked|violat\w+|too (?:many|large|long|old|small)|out of|only)\b`)
+	problem = regexp.MustCompile(`(?i)\b(?:not|no|never|cannot|can't|couldn't|won't|isn't|refus\w+|reject\w+|abort\w*|halt\w*|stopp\w+|fail(?:ed|ure|s)?|invalid|missing|unable|exceed\w*|mismatch\w*|den(?:ied|ies)|expired?|unknown|block\w*|locked|disabled|unsupported|lost|behind|corrupt\w*|broken|exhausted|unbound|conflict\w*|incompatible|unexpected|undefined|unavailable|unreachable|closed|suspended|revoked|violat\w+|too (?:many|large|long|old|small)|out of|only)\b`)
 	// vague are words that report a failure without explaining it.
 	vague = map[string]bool{"error": true, "errors": true, "exception": true, "failed": true, "failure": true, "fail": true,
 		"fatal": true, "unexpected": true, "unknown": true, "internal": true, "server": true, "null": true, "none": true,
@@ -93,7 +93,11 @@ func recordBody(header string) string {
 		if loc == nil {
 			break
 		}
-		body = strings.TrimSpace(body[loc[1]:])
+		rest := strings.TrimSpace(body[loc[1]:])
+		if strings.Trim(body[:loc[1]], digits+" \t") == "" && rest != "" && !recordLead.MatchString(rest) {
+			break // "12 rows were refused": a count, not a process or thread
+		}
+		body = rest
 	}
 	if loc := loggerColon.FindStringIndex(body); loc != nil {
 		body = strings.TrimSpace(body[loc[1]:])

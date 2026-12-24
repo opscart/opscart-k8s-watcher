@@ -62,14 +62,14 @@ func diagnoseCombined(subject investigation.Target, ev kubernetesEvidence, acces
 			CollectedAt: read.collectedAt, Truncated: read.truncated}
 		if read.outcome == investigation.ReadLines {
 			reading := logsignal.Observe(read.data, logsignal.Read{Target: t, Evidence: r.ID,
-				CollectedAt: read.collectedAt, Truncated: read.truncated})
+				CollectedAt: read.collectedAt, Truncated: read.truncated, Ending: runEnding(ev, read)})
 			obs := reading.Observations
 			if keep := max(room, 0); len(obs) > keep {
 				reading.Omitted += len(obs) - keep
 				obs = obs[len(obs)-keep:]
 			}
 			room -= len(obs)
-			r.Lines, r.Recognized, r.Omitted = reading.Lines, reading.Recognized, reading.Omitted
+			r.Lines, r.Recognized, r.Omitted, r.Output = reading.Lines, reading.Recognized, reading.Omitted, reading.Output
 			if reading.Lines == 0 {
 				r.Outcome = investigation.ReadEmpty
 			}
@@ -84,6 +84,46 @@ func diagnoseCombined(subject investigation.Target, ev kubernetesEvidence, acces
 	}
 	d.Local = local
 	return d, nil
+}
+
+// runEnding is how the run a read covers stands or ended, from the pod
+// status and events already read. A run the kubelet stopped for a failed
+// probe did not end by itself, whatever its exit code.
+func runEnding(ev kubernetesEvidence, read localLogRead) logsignal.Ending {
+	_, status, found := focusedLogTarget(ev.pod, read.container)
+	if !found || status == nil {
+		return logsignal.EndingUnknown
+	}
+	ended := status.State.Terminated
+	if last := status.LastTerminationState.Terminated; last != nil && last.ContainerID == read.containerID {
+		ended = last
+	}
+	switch {
+	case ended == nil || ended.ContainerID != read.containerID:
+		if status.State.Running == nil || status.ContainerID != read.containerID {
+			return logsignal.EndingUnknown
+		}
+		if status.Ready {
+			return logsignal.EndingHealthy
+		}
+		return logsignal.EndingUnready
+	case ended.ExitCode == 0:
+		return logsignal.EndingClean
+	case ended.Reason == "OOMKilled" || ended.Signal > 0 || ended.ExitCode == 137 || ended.ExitCode == 143 || killedInRun(ev, read.container, ended):
+		return logsignal.EndingStopped
+	}
+	return logsignal.EndingFailed
+}
+
+// killedInRun reports a kubelet Killing event for the container's failed
+// probe between the run's start and its end.
+func killedInRun(ev kubernetesEvidence, container string, ended *corev1.ContainerStateTerminated) bool {
+	const skew = 5 * time.Second
+	return slices.ContainsFunc(ev.events, func(e corev1.Event) bool {
+		at, known := eventOccurrence(&e)
+		return known && e.Reason == "Killing" && kubeletReported(&e) && aboutPod(&e, ev.pod) && probeKillKind(e.Message) != "" &&
+			eventContainerName(&e, ev.pod) == container && !at.Before(ended.StartedAt.Time) && !at.After(ended.FinishedAt.Add(skew))
+	})
 }
 
 // investigationSubject is the investigated workload as ownership resolved

@@ -95,6 +95,10 @@ type FailureDetail struct {
 	Disposition FailureDisposition
 	Vague       bool   // an error record that names neither an operation nor a known condition
 	Named       string // the first resource, setting or file the reported reason names
+	// Unlabelled: no record marks it as an error. It is the last output of a
+	// run that Kubernetes reports as failed, and states a problem.
+	Unlabelled bool `json:"-"`
+	Continued  bool `json:"-"` // the application reported ordinary work after it
 
 	Reported ReportedReason `json:"-"`
 	// Statement is what Reported asserts, when its sentence can be read.
@@ -153,7 +157,8 @@ const maxOtherFailures = 2
 // DiagnoseApplicationFailure restates, for each log read, the application
 // failure its structure ranks first. Ranking uses only structure: a real
 // failure precedes a simulated one; a failure reported while the
-// application stopped is never preferred over an earlier one; a startup
+// application stopped is never preferred over an earlier one; a failure the
+// application worked on after does not precede one it did not; a startup
 // failure precedes runtime failures; an unhandled report precedes a handled
 // one; an error precedes a warning; a report that names an operation, a
 // condition or an exception precedes a vague one; and an earlier report
@@ -210,7 +215,7 @@ func DiagnoseApplicationFailure(c Case) (Result, bool, error) {
 
 // failureRank orders candidates; lower ranks first. The order of the
 // fields is the documented ranking.
-func failureRank(o Observation) [6]int {
+func failureRank(o Observation) [7]int {
 	f := o.Detail.Failure
 	flag := func(b bool) int {
 		if b {
@@ -218,7 +223,7 @@ func failureRank(o Observation) [6]int {
 		}
 		return 0
 	}
-	return [6]int{flag(f.Disposition == DispositionSimulated), flag(f.Phase == PhaseShutdown),
+	return [7]int{flag(f.Disposition == DispositionSimulated), flag(f.Phase == PhaseShutdown), flag(f.Continued && !f.Uncaught),
 		flag(f.Phase != PhaseStartup), flag(!f.Uncaught), flag(f.Warning), flag(f.Vague)}
 }
 
@@ -273,7 +278,7 @@ func rankFailures(obs []Observation) (ranking, bool) {
 	return r, true
 }
 
-func rankLess(a, b [6]int) bool {
+func rankLess(a, b [7]int) bool {
 	for i := range a {
 		if a[i] != b[i] {
 			return a[i] < b[i]

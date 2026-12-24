@@ -366,7 +366,7 @@ func (d Detail) valid() bool {
 	case d.Expiry != ExpiryNone && d.Expiry != ExpiryReported && d.Expiry != ExpirySimulated:
 		return false
 	}
-	return d.Failure.valid()
+	return d.Failure.valid() && d.Message.valid()
 }
 
 // validToken accepts one short value of printable ASCII without spaces, which

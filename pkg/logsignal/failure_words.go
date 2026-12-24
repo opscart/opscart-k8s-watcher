@@ -48,7 +48,7 @@ var (
 	startupDone  = regexp.MustCompile(`\b(?:listening on (?:port\b|:?\d|http)|startup complete|application started|server started|application startup complete|started [\w.$-]+ in \d+(?:\.\d+)? ?(?:s|ms|seconds)\b)`)
 	shutdownText = regexp.MustCompile(`\b(?:in destruction|being destroyed|shutting down|during shutdown|while (?:closing|stopping)|has been closed|already closed)\b`)
 	// shutdownMarker is a non-failure record that announces stopping.
-	shutdownMarker = regexp.MustCompile(`\b(?:stopping|shutting down|graceful shutdown|shutdown (?:initiated|requested|hook)|closing (?:application|context|server)|destroying|received (?:signal|sigterm))\b`)
+	shutdownMarker = regexp.MustCompile(`\b(?:stopping|shutting down|graceful shutdown|shutdown (?:initiated|requested|hook)|closing (?:application|context|server)|destroying|received (?:signal|sigterm)|(?:worker|process|server|application|service|master)(?: \S+)? exiting)\b`)
 
 	// recoveryText is a record that something succeeded after failing.
 	recoveryText = regexp.MustCompile(`\b(?:recovered|reconnected|re-?established|restored|succeeded|connected|resumed|retry successful|back online)\b`)
@@ -218,7 +218,7 @@ var messageConditions = []struct {
 }{
 	{[]string{"expired"}, expiredText, investigation.ConditionExpired},
 	{[]string{"found", "exist", "no such"}, regexp.MustCompile(`\b(?:could not|cannot|can't) be found\b|\b(?:was|were|is|are) not found\b|\bnot found\b|\bdoes not exist\b|\bdo not exist\b|\bno such\b`), investigation.ConditionNotFound},
-	{[]string{"missing", "not set"}, regexp.MustCompile(`\b(?:is|are|was) (?:missing|not set)\b|\bmissing required\b`), investigation.ConditionMissing},
+	{[]string{"missing", "not set", "unbound"}, regexp.MustCompile(`\b(?:is|are|was) (?:missing|not set)\b|\bmissing required\b|\bunbound variable\b`), investigation.ConditionMissing},
 	{[]string{"available"}, regexp.MustCompile(`\bunavailable\b|\bnot available\b`), investigation.ConditionUnavailable},
 	{[]string{"timed out", "timeout", "deadline"}, regexp.MustCompile(`\btimed out\b|\btimeout\b|\bdeadline exceeded\b`), investigation.ConditionTimedOut},
 	{[]string{"refused"}, regexp.MustCompile(`\brefused (?:the |our |a )?connections?\b|\bconnections? (?:was |were |is |to \S+ )?(?:actively )?refused\b|\bactively refused\b`), investigation.ConditionRefused},
@@ -300,7 +300,7 @@ func reference(msg string) (host, path string) {
 			continue
 		case len(segments) == 6:
 			segments = append(segments, "[redacted]")
-		case len(s) <= 63 && SafeLabel(strings.ToLower(s)) && nameLike(s):
+		case len(s) <= 63 && SafeLabel(strings.ToLower(s)) && nameLike(s) && !generated(s):
 			segments = append(segments, s)
 		default:
 			segments = append(segments, "[redacted]")
@@ -323,7 +323,7 @@ func safeType(t string) string {
 		return ""
 	}
 	for _, seg := range strings.FieldsFunc(t, func(r rune) bool { return r == '.' || r == '+' }) {
-		if len(seg) > 80 || !SafeLabel(strings.ToLower(seg)) && strings.ContainsAny(seg, "0123456789") || credentialShaped(seg) {
+		if len(seg) > 80 || !SafeLabel(strings.ToLower(seg)) && strings.ContainsAny(seg, "0123456789") || credentialShaped(seg) || generated(seg) {
 			return ""
 		}
 		lower := strings.ToLower(seg)
@@ -343,7 +343,7 @@ func sourceFile(path, line string) (string, int) {
 		path = path[i+1:]
 	}
 	n, err := strconv.Atoi(line)
-	if !fileName.MatchString(path) || err != nil || n <= 0 || n > 10_000_000 {
+	if !fileName.MatchString(path) || generated(path) || err != nil || n <= 0 || n > 10_000_000 {
 		return "", 0
 	}
 	return path, n

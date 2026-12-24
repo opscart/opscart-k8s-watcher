@@ -1,5 +1,7 @@
 package investigation
 
+import "strings"
+
 // Memory findings and actions.
 const (
 	FindingOOMKilled          FindingCode = "container_oom_killed"
@@ -58,7 +60,7 @@ func (d *diagnosis) memoryTerminated(cv *containerView, run Observation) int {
 		if !killed {
 			d.act(Recommendation{Kind: ActionNextCheck, Code: ActionCheckKillSource, Target: run.Target, Support: ids(run),
 				Command: describeCommand(cv.pod),
-				Summary: "Check the pod's events around" + atPhrase(run.EvidenceAt) + " for what stopped " + cv.lowerNoun() +
+				Summary: "Check the pod's events" + strings.Replace(atPhrase(run.EvidenceAt), " at ", " around ", 1) + " for what stopped " + cv.lowerNoun() +
 					": Killing events from failed liveness or startup probes, eviction, preemption or deletion."}, i)
 		}
 		if t != tierHistorical {

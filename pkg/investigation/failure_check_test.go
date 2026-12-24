@@ -16,7 +16,8 @@ func TestUnfamiliarFailureCheck(t *testing.T) {
 		want string
 	}{
 		"names a resource": {FailureDetail{Reported: stated, Named: "ledger-2026"},
-			"Compare ledger-2026, which the reported reason names, with what the application requires while settling batch (error code LX42); WindowGate was reported at Gate.java line 7."},
+			"Look up ledger-2026, which the reported reason names, where the application gets it from while settling batch (error code LX42). " +
+				"If it is not as the reason requires, that explains the failure; if it is, the application reads another or an older copy; WindowGate was reported at Gate.java line 7."},
 		"stated": {FailureDetail{Reported: stated},
 			"Start at Gate.java line 7, where WindowGate was reported, and identify which input or outside state decides the outcome while settling batch; compare its present value with the reason the application gave (error code LX42). OpsCart has no more specific check for this reason."},
 		"withheld": {FailureDetail{Reported: ReportedReason{State: ReasonWithheld}},
@@ -57,6 +58,9 @@ func TestStatementCheck(t *testing.T) {
 		"denial":        {ConditionDenied, Statement{AssertDenied, "role w", "PutObject", "ledger"}, "Check whether the role w is granted PutObject on ledger.", ""},
 		"untrusted":     {ConditionInvalid, Statement{AssertUntrusted, "certificate", "", ""}, "the peer the application connects to presents", "renew"},
 		"other kind":    {ConditionDenied, Statement{AssertAbsent, "policy p-1", "", ""}, "Identify the identity", "policy p-1"},
+		"two values":    {"", Statement{AssertConflict, "tray 4 holds 22 tiles", "", "the plan lists 24"}, "Look up both values the application sets against each other: tray 4 holds 22 tiles; the plan lists 24.", ""},
+		"a fact":        {"", Statement{AssertFact, "recipe G-14", "recipe G-14 lost its approval", ""}, "compare it with what the application reports: recipe G-14 lost its approval. If they agree", ""},
+		"shown already": {"", Statement{AssertFact, "recipe G-14", "x", ""}, "compare it with the reason the application gave. If they agree", "reports: x"},
 		"only a noun":   {ConditionNotFound, Statement{AssertAbsent, "host", "", ""}, "Identify which", "the host exists"},
 	} {
 		o := Observation{Detail: Detail{Exception: "a.B", Failure: FailureDetail{Condition: tc.c, Reported: stated, Statement: tc.st}}}

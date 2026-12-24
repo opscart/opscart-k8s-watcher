@@ -63,16 +63,37 @@ const (
 	omittedEnvironment = "[environment omitted]"
 )
 
-// Reason sanitizes and bounds one message to at most limit bytes. ok is
-// false when it cannot be shown safely: it holds a private key, or what is
-// left after withholding says nothing.
+// Reason sanitizes and bounds one message Kubernetes reports to at most
+// limit bytes. ok is false when it cannot be shown safely: it holds a private
+// key, or what is left after withholding says nothing.
 func (s *Sanitizer) Reason(message string, limit int) (text string, truncated, changed, ok bool) {
+	if text, changed, ok = s.masked(message); !ok {
+		return "", false, true, false
+	}
+	text, truncated = cutMiddle(text, limit)
+	return text, truncated, changed, text != ""
+}
+
+// logged is Reason for a message an application wrote: it also passes
+// release, whole, so a cut never changes what release sees.
+func (s *Sanitizer) logged(message string, as standing, limit int) (text string, truncated, changed, ok bool) {
+	if text, changed, ok = s.masked(message); !ok {
+		return "", false, true, false
+	}
+	kept := release(text, as)
+	changed = changed || kept != text
+	text, truncated = cutMiddle(kept, limit)
+	return text, truncated, changed, strings.Trim(strings.NewReplacer(withheldText, "", redacted, "").Replace(text), " /.,;:|-") != ""
+}
+
+// masked is a message on one line without credentials and identifiers.
+func (s *Sanitizer) masked(message string) (text string, changed, ok bool) {
 	if strings.Contains(message, "-----") && pemBegin.MatchString(message) {
-		return "", false, true, false // the key may continue in any form
+		return "", true, false // the key may continue in any form
 	}
 	original := oneLine(message)
 	text, _, _ = maskCredentials(original)
-	text = omitDumps(text)
+	text = omitDumps(statedInObjects(text))
 	text = basicValue.ReplaceAllStringFunc(text, func(match string) string {
 		m := basicValue.FindStringSubmatch(match)
 		if strings.HasSuffix(m[2], "=") || strings.ToLower(m[2][1:]) != m[2][1:] && strings.ToUpper(m[2]) != m[2] || strings.ContainsAny(m[2], "0123456789") {
@@ -93,12 +114,10 @@ func (s *Sanitizer) Reason(message string, limit int) (text string, truncated, c
 		}
 		return t
 	})
-	if exposed(text) || len(withheld) > 0 && !explains(text, "") {
-		return "", false, true, false
+	if exposed(text) || !strings.Contains(text, " ") && strongSecret(text) || len(withheld) > 0 && !explains(text, "") {
+		return "", true, false
 	}
-	changed = text != original
-	text, truncated = cutMiddle(text, limit)
-	return text, truncated, changed, text != ""
+	return text, text != original, text != ""
 }
 
 // Identifiers replaces tenant, subscription, client, account and other
@@ -302,7 +321,7 @@ func cutMiddle(text string, limit int) (string, bool) {
 
 // reportedReason builds the reason of one failure from its message and the
 // message of the wrapper or record that reported it.
-func (s *Sanitizer) reportedReason(message, context, exception string) investigation.ReportedReason {
+func (s *Sanitizer) reportedReason(message, context, exception string, as standing) investigation.ReportedReason {
 	message = dropGuidance(message)
 	if !explains(message, exception) {
 		if context = dropGuidance(context); !explains(context, exception) {
@@ -313,15 +332,53 @@ func (s *Sanitizer) reportedReason(message, context, exception string) investiga
 		}
 		message, context = context, ""
 	}
-	text, truncated, changed, ok := s.Reason(message, investigation.MaxReason)
+	text, truncated, changed, ok := s.logged(message, as, investigation.MaxReason)
 	if !ok || !explains(text, exception) {
 		return investigation.ReportedReason{State: investigation.ReasonWithheld}
 	}
 	r := investigation.ReportedReason{State: investigation.ReasonStated, Text: text, Truncated: truncated, Redacted: changed}
 	if context = dropGuidance(context); adds(context, message) {
-		if c, _, _, ok := s.Reason(context, investigation.MaxReasonContext); ok && !strings.Contains(text, c) {
+		if c, _, _, ok := s.logged(context, as, investigation.MaxReasonContext); ok && !strings.Contains(text, c) {
 			r.Context = c
 		}
 	}
 	return r
+}
+
+var (
+	// objectWords is a property of a printed object that holds its words,
+	// quoted; a quote inside the value ends it only before the next property
+	// or the end of the object.
+	objectWords = regexp.MustCompile(`["']?\b(?:message|msg|error|reason|problem|description|detail|details|title|cause)["']?\s*[:=]\s*(?:"((?:[^"\\]|\\.)+)"|'(.+?)'\s*(?:[,}\]]|$))`)
+	// objectKey is the setting or field the object is about.
+	objectKey = regexp.MustCompile(`["']?\b(?:key|field|path|property|parameter|setting)["']?\s*[:=]\s*["']([A-Za-z][\w.\[\]-]{1,60})["']`)
+)
+
+// statedInObjects replaces a printed error object by the sentence it holds:
+// "TomlError { message: "expected f64", key: "step" }" says why the program
+// failed, where the rest of the object is a dump. An object without such a
+// sentence is left for omitObjects. The text is already masked.
+func statedInObjects(text string) string {
+	open := strings.IndexByte(text, '{')
+	if open < 0 {
+		return text
+	}
+	end := strings.LastIndexByte(text, '}')
+	if end < open {
+		return text
+	}
+	body := text[open : end+1]
+	m := objectWords.FindStringSubmatch(body)
+	if m == nil || !sentenceLike(m[1]+m[2]) || strings.ContainsAny(m[1]+m[2], "{}") {
+		return text
+	}
+	said := strings.ReplaceAll(m[1]+m[2], `\"`, `"`)
+	if key := objectKey.FindStringSubmatch(body); key != nil && !strings.Contains(said, key[1]) && !credentialField.MatchString(key[1]+"=") {
+		said += " (" + key[1] + ")"
+	}
+	before := strings.TrimRight(text[:open], "[ ")
+	if before != "" && !strings.HasSuffix(before, ":") {
+		before += ":"
+	}
+	return strings.TrimSpace(before + " " + said + strings.TrimLeft(text[end+1:], "] "))
 }

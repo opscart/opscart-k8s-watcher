@@ -71,6 +71,13 @@ func parseChain(lines []string) chain {
 	}
 	for i, raw := range lines {
 		t := strings.TrimSpace(raw)
+		if cause, ok := strings.CutPrefix(t, "[cause]: "); ok && object > 0 {
+			// Node prints a nested cause as a property of the error object.
+			if heads := splitHeads(strings.TrimSuffix(cause, " {")); len(heads) > 0 {
+				c.format = investigation.FormatNode
+				add(heads[0], "cause")
+			}
+		}
 		if object > 0 {
 			// The error object's properties are a dump: only its code is read.
 			if m := nodeCode.FindStringSubmatch(t); m != nil && object == 1 && c.code == "" {
@@ -129,6 +136,10 @@ func parseChain(lines []string) chain {
 				}
 			}
 			continue
+		}
+		if last := len(c.links) - 1; mode == "" && last >= 0 && raw != t && strings.Contains(heads[0].typ, ".") &&
+			(c.links[last].typ == "Error" || c.links[last].typ == "Exception") {
+			mode = "cause" // an indented type under a launcher's own "Error:" line
 		}
 		if len(heads) > 1 {
 			c.format = orFormat(c.format, investigation.FormatJVM) // "nested exception is" joins them

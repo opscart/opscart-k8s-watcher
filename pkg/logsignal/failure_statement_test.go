@@ -21,7 +21,7 @@ func TestStatement(t *testing.T) {
 		"debits exceed credits by 14.20":                                  "differs|debits|exceeds|credits",
 		"lease nightly is held by worker-b":                               "held|lease nightly||worker-b",
 		"timed out waiting for lock on table balance":                     "held|lock on table balance||",
-		"listen tcp 0.0.0.0:8443: bind: address already in use":           "in_use|address||",
+		"listen tcp 0.0.0.0:8443: bind: address already in use":           "in_use|port 8443||",
 		"address already in use 0.0.0.0:8443":                             "in_use|port 8443||",
 		"role w is not authorized to perform PutObject on ledger-archive": "denied|role w|PutObject|ledger-archive",
 		"topic shipment-events does not exist":                            "absent|topic shipment-events||",

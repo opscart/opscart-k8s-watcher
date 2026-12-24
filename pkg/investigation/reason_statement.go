@@ -45,6 +45,13 @@ const (
 	AssertThrottled   Assertion = "throttled"
 	AssertUnreachable Assertion = "unreachable"
 	AssertClock       Assertion = "clock"
+	// AssertExecutable: the operating system cannot run the file Subject.
+	AssertExecutable Assertion = "executable"
+	// AssertConflict: the reason sets two facts, Subject and Other, against
+	// each other. AssertFact: it is about the record or setting Subject;
+	// State is the clause that says what, when it can be repeated.
+	AssertConflict Assertion = "conflict"
+	AssertFact     Assertion = "fact"
 )
 
 // MaxPhrase bounds one phrase of a Statement.
@@ -67,7 +74,11 @@ func (s Statement) valid() bool {
 		if s.State == "" {
 			return false
 		}
-	case AssertHeld, AssertInUse, AssertRejected, AssertLogin, AssertAbsent, AssertUnset,
+	case AssertConflict:
+		if s.Other == "" {
+			return false
+		}
+	case AssertExecutable, AssertFact, AssertHeld, AssertInUse, AssertRejected, AssertLogin, AssertAbsent, AssertUnset,
 		AssertExhausted, AssertContent, AssertDeadlock, AssertUntrusted, AssertThrottled, AssertUnreachable, AssertClock:
 	default:
 		return false
@@ -94,13 +105,15 @@ func statementCheck(s Statement, peer string) string {
 	switch s.Asserts {
 	case AssertState:
 		if !passing(s.State) {
-			return "Check the current state of " + what + ", which the application reports as " + s.State + ", and what that state depends on."
+			return "Check the current state of " + what + ", which the application reports as " + s.State + ", and what that state depends on." +
+				" If it is, that state has to change before a new run can succeed; if not, the application saw an older state."
 		}
 		return "Check whether " + what + " is still " + s.State + ", as the application reports. If so, find out what ends that state; " +
 			"if not, find out why the application still sees it."
 	case AssertRequires:
 		if s.Other == "" {
-			return "Check whether what the application reports as required is in place: " + s.Subject + " " + s.State + "."
+			return "Check whether what the application reports as required is in place: " + s.Subject + " " + s.State +
+				". If it is not, that is what a new run needs; if it is, check which configuration or input this run received."
 		}
 		return "Compare the requirement the application reports, " + s.Subject + " " + s.State + ", with what it found: " + s.Other + "." + settle
 	case AssertDiffers:
@@ -115,16 +128,20 @@ func statementCheck(s Statement, peer string) string {
 	case AssertRejected:
 		return "Find where " + what + " comes from, and compare it with what is allowed" + prefixed(" for ", s.Other) + "; the application reports that it is not."
 	case AssertDenied:
-		return "Check whether " + what + " is granted " + s.State + prefixed(" on ", s.Other) + ". The report shows the denial, not which policy decides it."
+		return "Check whether " + what + " is granted " + s.State + prefixed(" on ", s.Other) + ". If it is not, that permission is what is missing; if it is, " +
+			"check which identity the application really used. The report shows the denial, not which policy decides it."
 	case AssertLogin:
 		return "Check that the login for " + what + " is enabled and that the credential the application presents is the one currently accepted for it; " +
 			"the report does not tell these apart."
 	case AssertAbsent:
-		return "Check whether " + what + " exists where the application looks for it, and compare that name with the one intended for this environment."
+		return "Check whether " + what + " exists where the application looks for it, and compare that name with the one intended for this environment." +
+			" If it exists under that name, check which location or account the application searches; if not, find what should have provided it."
 	case AssertUnset:
-		return "Check whether " + what + " is provided to this container, and under exactly that name, through its environment, mounted configuration or arguments."
+		return "Check whether " + what + " is provided to this container, and under exactly that name, through its environment, mounted configuration or arguments." +
+			" If it is, compare when it was added with when this run started."
 	case AssertExhausted:
-		return "Compare the current use of " + what + " with its limit, and find out what is using it."
+		return "Compare the current use of " + what + " with its limit, and find out what is using it." +
+			" If it is at the limit, see whether that use is expected; if not, the application is held to another limit."
 	case AssertContent:
 		return "Check the content of " + s.Subject + prefixed(" at ", s.State) + ", which the application reports it cannot use, and where that file is supplied from."
 	case AssertDeadlock:
@@ -137,6 +154,20 @@ func statementCheck(s Statement, peer string) string {
 		return "Test the path from the pod to " + peer + ": name resolution, route and port, including any network policy or proxy between them."
 	case AssertClock:
 		return "Compare the clock of the node that runs this pod with the clock of " + peer + "; the application reports that their times disagree."
+	case AssertExecutable:
+		return "Compare the processor architecture " + s.Subject + " was built for with that of the node this pod runs on. " +
+			"If they match, check that the file is complete or, for a script, that its first line names an interpreter the image has."
+	case AssertConflict:
+		return "Look up both values the application sets against each other: " + s.Subject + "; " + s.Other +
+			". The one that differs from its own source is wrong; if neither does, the two sources disagree, and that is what to settle."
+	case AssertFact:
+		check := "Look up " + withArticle(s.Subject) + " where the application gets it from, and compare it with "
+		if s.State != "" && s.State != s.Subject {
+			check += "what the application reports: " + s.State
+		} else {
+			check += "the reason the application gave"
+		}
+		return check + ". If they agree, " + withArticle(s.Subject) + " itself is not as the application needs it; if they differ, the application reads another or an older copy."
 	}
 	return ""
 }
@@ -152,7 +183,7 @@ func passing(state string) bool {
 		"inactive", "read-only", "draft", "turned", "switched", "taken":
 		return true
 	}
-	return false
+	return strings.HasSuffix(first, "ing") // draining, restarting
 }
 
 // recoveredStatement is the observable end of what a statement reports.
@@ -167,7 +198,7 @@ func recoveredStatement(s Statement) string {
 	case AssertHeld:
 		return "a new run obtains " + withArticle(s.Subject)
 	case AssertInUse:
-		return "the application listens on " + s.Subject
+		return "the application listens on " + withArticle(s.Subject)
 	case AssertRejected:
 		return "a new run accepts " + withArticle(s.Subject)
 	case AssertDenied:
@@ -192,6 +223,12 @@ func recoveredStatement(s Statement) string {
 		return "a new run reaches the peer"
 	case AssertClock:
 		return "the application no longer reports a time difference"
+	case AssertExecutable:
+		return "the container runtime starts " + s.Subject
+	case AssertConflict:
+		return "a new run no longer reports that " + s.Subject + " while " + s.Other
+	case AssertFact:
+		return "a new run accepts " + withArticle(s.Subject)
 	}
 	return "a new run no longer reports the failure"
 }
@@ -199,7 +236,7 @@ func recoveredStatement(s Statement) string {
 // withArticle prefixes "the" to plain words; a phrase that holds a name or
 // a number, as "berth N7", stands on its own.
 func withArticle(s string) string {
-	if strings.ContainsAny(s, "0123456789-_./ABCDEFGHIJKLMNOPQRSTUVWXYZ[") {
+	if strings.ContainsAny(s, "0123456789-_./:ABCDEFGHIJKLMNOPQRSTUVWXYZ[") {
 		return s
 	}
 	return "the " + s

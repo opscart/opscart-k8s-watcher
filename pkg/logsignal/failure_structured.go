@@ -61,6 +61,21 @@ func structuredFailure(header string) (f failure, ok, structured bool) {
 	text := func(keys []string) string { return maskMessage(get(keys)) }
 	typ, errText, stack, message := get(typeKeys), text(errorKeys), text(stackKeys), text(recordMessageKeys)
 	code, reason := errorLabel(get(codeKeys)), text(reasonKeys)
+	local, _ := localFields(header)
+	if sev == severityUnknown {
+		sev = shapeLevel(local)
+	}
+	if message == "" && errText == "" && reason == "" && typ == "" && stack == "" {
+		message, errText = recordWords(local)
+		message, errText = maskMessage(message), maskMessage(errText)
+	} else if errText == "" && reason == "" && stack == "" && sev == severityError {
+		if _, words := recordWords(local); words != message {
+			reason = maskMessage(words)
+		}
+	}
+	if label := causeLabel(local, errText+message); label != "" && errText != "" {
+		errText += " (" + label + ")"
+	}
 	if !explains(errText, typ) && explains(reason, "") {
 		errText = reason
 	}
@@ -154,19 +169,19 @@ func flatJSON(line string) (map[string]string, bool) {
 		return nil, false
 	}
 	out := map[string]string{}
-	flatten(out, "", record, 0)
+	flatten(out, "", record, 2)
 	return out, true
 }
 
-func flatten(out map[string]string, prefix string, record map[string]any, depth int) {
+func flatten(out map[string]string, prefix string, record map[string]any, depth int) { // depth: levels of nesting still read
 	for _, key := range slices.Sorted(maps.Keys(record)) {
 		if len(out) >= maxFields {
 			return
 		}
 		k := prefix + strings.ToLower(key)
 		if nested, ok := record[key].(map[string]any); ok {
-			if depth < 2 {
-				flatten(out, k+".", nested, depth+1)
+			if depth > 0 {
+				flatten(out, k+".", nested, depth-1)
 			}
 			continue
 		}

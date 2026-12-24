@@ -55,7 +55,7 @@ type report struct {
 var (
 	// appPrefix is a line's own log prefix: a date or time, a level word, a
 	// klog header, a JSON object or leading logfmt metadata.
-	appPrefix    = regexp.MustCompile(`^(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s|[IWEF]\d{4} \d{2}:\d{2}:\d{2}|\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|SEVERE|FATAL|CRITICAL|PANIC|ABORT)\]?(?:[\s:]|$)|(?i:(?:level|lvl|severity|time|ts|timestamp)=)|\{|(?:fail|crit|warn|info|dbug|trce): [\w.\x60+]+\[\d+\]$)`)
+	appPrefix    = regexp.MustCompile(`^(?:\[?\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s|[IWEF]\d{4} \d{2}:\d{2}:\d{2}|\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|SEVERE|FATAL|CRITICAL|PANIC|ABORT)\]?(?:[\s:]|$)|(?i:(?:level|lvl|severity|time|ts|timestamp)=)|\{|(?:fail|crit|warn|info|dbug|trce): [\w.\x60+]+\[\d+\]$)`)
 	frameStart   = regexp.MustCompile(`^(?:at\s+\S|\.\.\. \d+ (?:more|common frames omitted)$|created by \S)`)
 	chainMarker  = regexp.MustCompile(`^(?:Caused by:|Suppressed:|nested exception is\b|---> |--- End of inner exception stack trace ---|\[CIRCULAR REFERENCE)`)
 	pythonMarker = regexp.MustCompile(`^(?:During handling of the above exception|The above exception was the direct cause)`)
@@ -218,7 +218,7 @@ func (r *report) continues(raw, t string) bool {
 	case r.braces > 0 && strings.HasPrefix(t, "}"):
 		return true
 	case r.awaiting, r.banner && len(r.lines) < maxBannerLines,
-		r.tail > 0 && !throwableHead.MatchString(t) && !typeHead.MatchString(t):
+		r.tail > 0 && !throwableHead.MatchString(t) && !typeHead.MatchString(t) && !programPrefix.MatchString(t) && !carriesOn.MatchString(t):
 		return true
 	case r.python && pythonExcept.MatchString(t):
 		return true

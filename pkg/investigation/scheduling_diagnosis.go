@@ -304,8 +304,12 @@ func (d *diagnosis) volumeFailure(p *podView) {
 		if len(bound) > 0 {
 			check += ", and the PersistentVolume bound to claim " + strings.Join(bound, ", ")
 		}
+		check += "."
+		if named := messageCheck(event.Detail.Message, lowerFirst(podNoun(p)), d.c.Target.Namespace, ""); named != "" {
+			check = named
+		}
 		d.act(Recommendation{Kind: ActionNextCheck, Code: ActionInspectVolumeEvents, Target: p.target,
-			Support: ids(event), Command: describeCommand(p), Summary: check + "."}, i)
+			Support: ids(event), Command: describeCommand(p), Summary: check}, i)
 		d.act(Recommendation{Kind: ActionVerification, Code: ActionConfirmVolumeMounted, Target: p.target,
 			Summary: podNoun(p) + "'s containers leave ContainerCreating and no new " + reason + " events appear."}, i)
 	}

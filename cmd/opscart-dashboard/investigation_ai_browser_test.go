@@ -126,7 +126,8 @@ func invFakeDecision(body, mode string) string {
 	case "overlong":
 		decision["action"] = "FAKE-OVERLONG-TEXT " + strings.Repeat("Read the previous app run's logs below the failure line. ", 8)
 	case "hostile":
-		decision["finding"] = "<script>__aiXss=1</script><img src=x onerror=__aiXss=2> " + strings.Repeat("unbroken-identifier-", 12)
+		// Mostly supported text, so that the page and not the review is tested.
+		decision["finding"] = "The previous app run failed with exit code 1, container app is waiting in CrashLoopBackOff, and its restart count and previous logs show restarts. <script>__aiXss=1</script><img src=x onerror=__aiXss=2> " + strings.Repeat("unbroken-identifier-", 12)
 	}
 	return encode(decision)
 }

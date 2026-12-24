@@ -28,29 +28,38 @@ type statementRule struct {
 }
 
 var (
-	clauseEnd = regexp.MustCompile(`[.!?;]\s+|\s+\x{2026}\s*|\s+-\s+`)
-	because   = regexp.MustCompile(`(?i)\b(?:because|since|as)\s+(?:of\s+)?(?:the\s+)?`)
-	colon     = regexp.MustCompile(`:\s+`)
+	clauseEnd  = regexp.MustCompile(`[.!?;]\s+|\s/\s|\s+\x{2026}\s*|\s+-\s+`)
+	ending     = regexp.MustCompile(`(?i),? (?:exiting|stopping|aborting|quitting|giving up)$`)
+	unrunnable = regexp.MustCompile(`(?i)(/[\w./-]+)["']?: exec format error`)
+	because    = regexp.MustCompile(`(?i)\b(?:because|since|as)\s+(?:of\s+)?(?:the\s+)?`)
+	colon      = regexp.MustCompile(`:\s+`)
 
 	stateWords = `(?:(?:turned|switched|taken) (?:off|down|offline)|\w{3,}(?:ed|en)|closed|stale|full|empty|offline|down|busy|pending|draft|inactive|read-only|paused|effective|active|ready|online|open)`
 
 	statementRules = []statementRule{
-		{"line ", regexp.MustCompile(`["']?(/?[\w./-]+\.[a-z]{2,5})["']?[,:]? (?:at |on )?(line \d{1,6})\b`), investigation.AssertContent, [3]int{1, 2, 0}},
+		{"line ", regexp.MustCompile(`["']?(/?[\w./-]+\.[a-z]{2,5})["']?[,:]? (?:[\w: ]{0,40}: )?(?:at |on )?(line \d{1,6})\b`), investigation.AssertContent, [3]int{1, 2, 0}},
 		{"lready in use", regexp.MustCompile(`(?i)^(?:.*\s)?(address|port)\s+(?:is )?already in use\b[:\s]*(.*)$`), investigation.AssertInUse, [3]int{1, 0, 2}},
 		{" lock", regexp.MustCompile(`(?i)\b(?:waiting for|waiting on|wait for|obtain|acquire|obtaining|acquiring|get)\s+(?:the |a |an )?((?:[\w-]+ )?lock\b.*)$`), investigation.AssertHeld, [3]int{1, 0, 0}},
-		{" by ", regexp.MustCompile(`(?i)^(.+?) (?:is|was|are) (?:already |still |currently )?(?:held|locked|owned|in use|used|claimed|reserved|taken|leased) by (.+)$`), investigation.AssertHeld, [3]int{1, 0, 2}},
+		{" by ", regexp.MustCompile(`(?i)^(.+?) (?:is|was|are) (?:already |still |currently )?(?:held|locked|owned|in use|used|claimed|reserved|taken|leased) by (.+?)(?: and .+)?$`), investigation.AssertHeld, [3]int{1, 0, 2}},
 		{"uthentication failed for", regexp.MustCompile(`(?i)\bauthentication failed for ((?:user|role|account|login|client|principal) .+)$`), investigation.AssertLogin, [3]int{1, 0, 0}},
+		{" cannot ", regexp.MustCompile(`(?i)\buser "?([^"\s]+)"? cannot (\w+) resource "?([\w./-]+)"?`), investigation.AssertDenied, [3]int{1, 2, 3}},
+		{"nknown ", regexp.MustCompile(`(?i)\bunknown ([a-z]+ ["'][^"']+["'])`), investigation.AssertAbsent, [3]int{1, 0, 0}},
+		{"et ", regexp.MustCompile(`\b[Ss]et ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b`), investigation.AssertUnset, [3]int{1, 0, 0}},
 		{" to ", regexp.MustCompile(`(?i)^(.+?) (?:is|are) not (?:authorized|permitted|allowed) to (?:perform:? )?([\w:]+)(?: (?:on|for|in)(?: resource:?)? (.+))?$`), investigation.AssertDenied, [3]int{1, 2, 3}},
 		{" be ", regexp.MustCompile(`(?i)^(.+?) (must be .+?)(?:,? (?:but|and) (?:was|is|got|found) (.+))?$`), investigation.AssertRequires, [3]int{1, 2, 3}},
 		{" ", regexp.MustCompile(`(?i)^(.+?) ((?:requires|needs|expects|supports|accepts only|allows only) .+?)(?:,? (?:but|and only|while|and|got) (.+))?$`), investigation.AssertRequires, [3]int{1, 2, 3}},
-		{" ", regexp.MustCompile(`(?i)^(.+?) ((?:does|do) not match|differs? from|conflicts? with|overlaps?(?: with)?|exceeds?|(?:is|are) (?:behind|ahead of|below|above|outside|different from|\w+er than)) (.+?)(?: by [\d.,]+)?$`), investigation.AssertDiffers, [3]int{1, 2, 3}},
+		{" ", regexp.MustCompile(`(?i)^(.+?) ((?:does|do) not match|differs? from|conflicts? with|overlaps?(?: with)?|exceeds?|exceeded|(?:is|are) (?:over|beyond|short of|behind|ahead of|below|above|outside|different from|\w+er than)) (.+?)(?: by [\d.,]+.*)?$`), investigation.AssertDiffers, [3]int{1, 2, 3}},
 		{" ", regexp.MustCompile(`(?i)^(.+?) (?:is|are|was) not (?:allowed|supported|permitted|accepted|valid|recognized)(?: (?:for|by|in|with) (.+))?$`), investigation.AssertRejected, [3]int{1, 0, 2}},
 		{" ", regexp.MustCompile(`(?i)^(.+?) (?:does not exist|(?:was|is|could|cannot|can)(?: be)? ?not (?:be )?found|not found)\b.*$`), investigation.AssertAbsent, [3]int{1, 0, 0}},
 		{"o ", regexp.MustCompile(`(?i)^(?:there (?:is|was) )?(?:no|missing) (.+?)(?: (?:was |is |were )?(?:found|exists?|configured|defined|available|published|registered))?$`), investigation.AssertAbsent, [3]int{1, 0, 0}},
 		{" ", regexp.MustCompile(`(?i)^(.+?) (?:is|was|are|has) (?:not (?:been )?(?:set|defined|configured|provided|specified)|missing|required|undefined)\b.*$`), investigation.AssertUnset, [3]int{1, 0, 0}},
+		{"ll ", regexp.MustCompile(`(?i)\ball (.+?) (?:are|is|were) (?:already )?(?:taken|used|in use|occupied|assigned|reserved)\b`), investigation.AssertExhausted, [3]int{1, 0, 0}},
+		{" u", regexp.MustCompile(`(?i)^(.+?) (?:is|was|are|were|has been) (?:all )?used up\b.*$`), investigation.AssertExhausted, [3]int{1, 0, 0}},
 		{"xhausted", regexp.MustCompile(`(?i)^(.+?) (?:is |was |are |has been )?(?:fully |completely )?exhausted\b.*$`), investigation.AssertExhausted, [3]int{1, 0, 0}},
 		{" ", regexp.MustCompile(`(?i)^(.+?) (?:is|are|has been|have been|remains) (?:currently |still |fully |already |temporarily |now )?((?:in (?:\w+ ){0,2}(?:mode|maintenance|progress))|under (?:an? )?\w+(?: (?:halt|hold|review|maintenance|embargo|lock|freeze|control|investigation))?)\b.*$`), investigation.AssertState, [3]int{1, 2, 0}},
 		{" ", regexp.MustCompile(`(?i)^(.+?) (?:is|are|has(?: not)? been|have(?: not)? been|remains) ((?:not (?:yet )?)?)(?:currently |still |fully |already |temporarily |now )?(` + stateWords + `(?: until [\w:-]+)?)\b.*$`), investigation.AssertState, [3]int{1, 3, 0}},
+		{"ing ", regexp.MustCompile(`(?i)^(.+?) is (?:currently |still )?(\w{3,}ing) (?:for|until) .+$`), investigation.AssertState, [3]int{1, 2, 0}},
+		{"too ", regexp.MustCompile(`(?i)^(.+?) (?:is |are )?(too (?:old|new|small|large|short|long|big|few|many|low|high|late|early))\b.*$`), investigation.AssertState, [3]int{1, 2, 0}},
 	}
 
 	// linkConditions are fixed phrases of networking, TLS and databases for a
@@ -60,10 +69,10 @@ var (
 		st investigation.Statement
 	}{
 		{regexp.MustCompile(`(?i)\bdeadlock(?:ed)?\b.{0,20}\b(?:detected|found|victim)\b|\bwas deadlocked\b`), investigation.Statement{Asserts: investigation.AssertDeadlock, Subject: "locks"}},
-		{regexp.MustCompile(`(?i)\bunknown (?:certificate )?authority\b|\bself[- ]signed certificate\b|\b(?:local |the )?issuer certificate\b|\bvalid certification path\b|\bcertificate is not trusted\b`), investigation.Statement{Asserts: investigation.AssertUntrusted, Subject: "certificate"}},
+		{regexp.MustCompile(`(?i)\bunknown (?:certificate )?authority\b|\bunknown ca\b|\bself[- ]signed certificate\b|\b(?:local |the )?issuer certificate\b|\bvalid certification path\b|\bcertificate is not trusted\b`), investigation.Statement{Asserts: investigation.AssertUntrusted, Subject: "certificate"}},
 		{regexp.MustCompile(`(?i)\btoo many requests\b|\brate[- ]limit(?:ed)?\b|\bthrottl(?:ed|ing)\b`), investigation.Statement{Asserts: investigation.AssertThrottled, Subject: "request rate"}},
 		{regexp.MustCompile(`(?i)\bno route to host\b|\bnetwork is unreachable\b|\bconnection (?:was )?reset\b|\btemporary failure in name resolution\b`), investigation.Statement{Asserts: investigation.AssertUnreachable, Subject: "network path"}},
-		{regexp.MustCompile(`(?i)\bclock skew\b|\btime\b.{0,60}\b(?:skewed|too large)\b`), investigation.Statement{Asserts: investigation.AssertClock, Subject: "clock"}},
+		{regexp.MustCompile(`(?i)\bclock skew\b|\btime\b.{0,60}\b(?:skewed|too large)\b|\bused before issued\b|\bissued in the future\b`), investigation.Statement{Asserts: investigation.AssertClock, Subject: "clock"}},
 	}
 
 	// notState are words the state pattern would accept but that say nothing
@@ -77,7 +86,7 @@ var (
 		"something": true, "you": true, "we": true, "they": true, "he": true, "she": true, "if": true, "please": true, "error": true,
 		"exception": true, "operation": true, "request": true, "value": true, "failed": true, "cannot": true, "unable": true,
 		"could": true, "and": true, "or": true, "but": true, "not": true, "no": true, "to": true, "application": true, "all": true,
-		"space": true, "route": true, "such": true, "more": true, "longer": true, "response": true}
+		"space": true, "route": true, "such": true, "more": true, "longer": true, "response": true, "stopping": true, "nothing": true, "refusing": true, "waiting": true, "trying": true}
 	// instructs are words of a command or an instruction. A phrase holding
 	// one is never repeated in a check, whatever the log says.
 	instructs = map[string]bool{"kubectl": true, "helm": true, "sudo": true, "curl": true, "wget": true, "rm": true, "delete": true,
@@ -87,7 +96,7 @@ var (
 	// links are words that make a subject a clause of its own.
 	links = map[string]bool{"is": true, "are": true, "was": true, "were": true, "has": true, "have": true, "while": true, "because": true,
 		"and": true, "but": true, "if": true, "which": true, "that": true, "cannot": true, "not": true, "or": true,
-		"allows": true, "could": true, "will": true, "ended": true}
+		"allows": true, "can": true, "be": true, "may": true, "could": true, "will": true, "ended": true}
 	articles     = map[string]bool{"the": true, "a": true, "an": true, "its": true, "your": true, "our": true, "required": true}
 	prepositions = map[string]bool{"for": true, "in": true, "on": true, "at": true, "of": true, "from": true, "with": true,
 		"while": true, "during": true, "when": true, "until": true, "after": true, "before": true, "via": true}
@@ -102,6 +111,11 @@ var (
 // something: what follows "because" before the rest of its sentence, and the
 // innermost of several parts joined by colons, which states the root.
 func statement(reason string) investigation.Statement {
+	if m := unrunnable.FindStringSubmatch(reason); m != nil {
+		if s := phrase(m[1], true); s != "" {
+			return investigation.Statement{Asserts: investigation.AssertExecutable, Subject: s}
+		}
+	}
 	for _, l := range linkConditions {
 		if l.re.MatchString(reason) {
 			return l.st
@@ -114,22 +128,37 @@ func statement(reason string) investigation.Statement {
 		}
 		s := strings.TrimRight(strings.TrimSpace(reason[start:end]), ".!")
 		start = next
+		s = ending.ReplaceAllString(s, "")
 		if loc := because.FindStringIndex(s); loc != nil {
 			if st, ok := clause(s[loc[1]:]); ok {
 				return st
 			}
 		}
 		if st, ok := clause(s); ok && (st.Asserts == investigation.AssertInUse || st.Asserts == investigation.AssertContent) {
-			return st // these span a colon
+			return withPort(st, s) // these span a colon
 		}
 		parts := colon.Split(s, 8)
 		for i := len(parts) - 1; i >= 0; i-- {
 			if st, ok := clause(parts[i]); ok {
 				return st
 			}
+			if at := strings.LastIndex(parts[i], ", "); at > 0 {
+				if st, ok := clause(parts[i][at+2:]); ok {
+					return st
+				}
+			}
 		}
 	}
 	return investigation.Statement{}
+}
+
+// withPort names the port of an address in use when the sentence gives it
+// before the error.
+func withPort(st investigation.Statement, sentence string) investigation.Statement {
+	if m := portOf.FindStringSubmatch(sentence); st.Asserts == investigation.AssertInUse && st.Subject == "address" && m != nil {
+		st.Subject = "port " + m[1] + m[2]
+	}
+	return st
 }
 
 func clause(text string) (investigation.Statement, bool) {
@@ -166,6 +195,9 @@ func clause(text string) (investigation.Statement, bool) {
 			if s.Other == "" {
 				continue
 			}
+			if strings.ToUpper(s.State) == s.State {
+				s.State = strings.ToLower(s.State)
+			}
 			s.State = singular.Replace(s.State + " ")
 			s.State = strings.TrimSpace(s.State)
 		}
@@ -181,6 +213,9 @@ func clause(text string) (investigation.Statement, bool) {
 // name-like words, without a leading article. A subject keeps its words
 // before the first preposition when all of them would be too many.
 func phrase(text string, subject bool) string {
+	if strings.Contains(text, redacted) || strings.Contains(text, withheldText) {
+		return "" // a check of something masked names nothing an operator can look up
+	}
 	words := strings.Fields(strings.NewReplacer(`"`, "", "'", "", "`", "", "(", "", ")", "", "“", "", "”", "").Replace(text))
 	for len(words) > 0 && articles[strings.ToLower(words[0])] {
 		words = words[1:]

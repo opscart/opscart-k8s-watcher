@@ -5,8 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 	"github.com/opscart/opscart-k8s-watcher/pkg/ownership"
 )
 
@@ -202,6 +206,45 @@ func TestCombinedInvestigationDeterministic(t *testing.T) {
 			if !reflect.DeepEqual(first.Local, again.Local) {
 				t.Fatalf("%s: run %d differs", s.name, i)
 			}
+		}
+	}
+}
+
+// How a run ended comes from the pod status and events that were read. A run
+// the kubelet stopped for a failed probe did not end by itself.
+func TestRunEnding(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ended  *corev1.ContainerStateTerminated
+		killed time.Duration // of a Killing event for a failed probe; 0 means none
+		by     string
+		want   logsignal.Ending
+	}{
+		"exited nonzero":            {endedRun("Error", 1, 5*time.Minute, 2*time.Minute, "p"), 0, "", logsignal.EndingFailed},
+		"exited 255":                {endedRun("Error", 255, 5*time.Minute, 2*time.Minute, "p"), 0, "", logsignal.EndingFailed},
+		"exited 0":                  {endedRun("Completed", 0, 5*time.Minute, 2*time.Minute, "p"), 0, "", logsignal.EndingClean},
+		"SIGKILL":                   {endedRun("Error", 137, 5*time.Minute, 2*time.Minute, "p"), 0, "", logsignal.EndingStopped},
+		"out of memory":             {endedRun("OOMKilled", 1, 5*time.Minute, 2*time.Minute, "p"), 0, "", logsignal.EndingStopped},
+		"probe killed it":           {endedRun("Error", 2, 5*time.Minute, 2*time.Minute, "p"), 3 * time.Minute, "kubelet", logsignal.EndingStopped},
+		"probe killed a later run":  {endedRun("Error", 2, 5*time.Minute, 2*time.Minute, "p"), time.Minute, "kubelet", logsignal.EndingFailed},
+		"not reported by a kubelet": {endedRun("Error", 2, 5*time.Minute, 2*time.Minute, "p"), 3 * time.Minute, "someone", logsignal.EndingFailed},
+		"another run":               {endedRun("Error", 1, 5*time.Minute, 2*time.Minute, "other"), 0, "", logsignal.EndingUnknown},
+	} {
+		pod := fixturePod("lab", "kiln", "u", nil, corev1.Container{Name: "app"})
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{waitingStatus("app", "CrashLoopBackOff", 3, tc.ended)}
+		ev := kubernetesEvidence{pod: pod}
+		if tc.killed != 0 {
+			ev.events = []corev1.Event{podEventFor(pod, "e", "Normal", "Killing", tc.by, "spec.containers{app}",
+				"Container app failed liveness probe, will be restarted", 1, tc.killed)}
+		}
+		if got := runEnding(ev, localLogRead{container: "app", containerID: "containerd://p"}); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	pod := fixturePod("lab", "kiln", "u", nil, corev1.Container{Name: "app"})
+	for ready, want := range map[bool]logsignal.Ending{true: logsignal.EndingHealthy, false: logsignal.EndingUnready} {
+		pod.Status.ContainerStatuses = []corev1.ContainerStatus{kubeRunningStatus("app", ready, time.Minute, 0)}
+		if got := runEnding(kubernetesEvidence{pod: pod}, localLogRead{container: "app", containerID: "containerd://app-now"}); got != want {
+			t.Errorf("ready %v: %q, want %q", ready, got, want)
 		}
 	}
 }

@@ -40,6 +40,7 @@ type intelligencePanel struct {
 	Detail       string         // the engine's full statement, when Summary condenses it
 	Caveat       string         // what the evidence leaves open that the summary must not hide
 	Reported     *intelReported // the application's own explanation, or why none is shown
+	Output       *intelReported // the run's last output, when no failure was recognized in it
 	FromLogs     bool
 	Observed     string   // undiagnosed: what Kubernetes reports for the focus container
 	Facts        []string // and the observation's own statements
@@ -126,6 +127,7 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 		p.State, p.Outcome, p.OutcomeLabel = "diagnosed", v.Outcome, outcomeLabel(v.Outcome)
 		p.present(v)
 	}
+	p.Output = newIntelOutput(v.Logs)
 	p.Limits = limitTexts(v.Limits, p.LogNotice != "")
 	if slices.ContainsFunc(p.Relations, func(r intelRelation) bool { return r.Kind == string(investigation.RelationPossible) }) {
 		// The possible relationship already says the cause is unverified.
@@ -244,7 +246,7 @@ func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
 		}
 		stats += ", " + signals + " · " + findings
 	}
-	if v.Logs.Truncated {
+	if v.Logs.Truncated || v.Logs.Lines >= int(investigationLogTailLines) {
 		stats += " · bounded read"
 	}
 	return coverage, analyzed, stats
@@ -294,7 +296,9 @@ func logNotice(l diagLogStatus, findings int) (string, bool) {
 }
 
 // newIntelAnalysis offers the runs the backend listed for an active
-// finding. The default selection is the analyzed run, else the primary
+// finding. The default selection is the analyzed run, else the run a failed
+// startup or liveness probe is attributed to have ended, whose log shows why
+// the probe failed where the run that replaced it cannot, else the primary
 // finding's own run, else the run that best investigates the latest failure
 // of the primary finding's container, else any run of that container, else
 // the best run of the page's focus container (investigation_focus.go), else
@@ -323,6 +327,9 @@ func newIntelAnalysis(v *localDiagnosisView, issueType, focus string, active boo
 		find(func(t diagLogTarget) bool { return t.Container == v.Logs.Container && t.Run == v.Logs.Run })
 	}
 	if p := v.Primary; p != nil {
+		if killedByProbe(v.Result, p.Container) {
+			find(func(t diagLogTarget) bool { return t.Container == p.Container && t.Run == "previous" })
+		}
 		find(func(t diagLogTarget) bool { return t.Container == p.Container && t.Run == p.Run })
 		find(func(t diagLogTarget) bool { return t.Container == p.Container && t.preferred })
 		find(func(t diagLogTarget) bool { return t.Container == p.Container })
@@ -351,6 +358,14 @@ func newIntelAnalysis(v *localDiagnosisView, issueType, focus string, active boo
 		a.Action = "Analyze " + t.Run + " logs locally"
 	}
 	return a
+}
+
+// killedByProbe reports that the engine attributes the end of the container's
+// previous run to a failed probe, from a Killing event within that run.
+func killedByProbe(r investigation.Result, container string) bool {
+	return container != "" && slices.ContainsFunc(r.Findings, func(f investigation.Finding) bool {
+		return f.Code == investigation.FindingProbeRestart && f.Target.Container == container
+	})
 }
 
 // intelligenceEndpoint is the local analysis URL for one cluster.

@@ -22,6 +22,7 @@ type Read struct {
 	// Evidence identifies the read. Observation IDs extend it and cite it.
 	Evidence    string
 	CollectedAt time.Time // when the read completed; zero when unknown
+	Ending      Ending    // how the run stands or ended, as Kubernetes reports it
 	Truncated   bool      // the read stopped at its byte limit, so its last line may be cut
 }
 
@@ -34,7 +35,11 @@ type Reading struct {
 	// safely, over-long lines, a cut last line and recognized failures beyond
 	// MaxObservations. Coverage is partial whenever it is not zero.
 	Omitted int
-	Undated int // observations whose line had no usable kubelet time
+	// Output is the run's last output, sanitized and uninterpreted, when it
+	// did not stay healthy and no failure was read in it. It is evidence to
+	// show beside a diagnosis, never a finding.
+	Output  investigation.ReportedReason `json:"-"`
+	Undated int                          // observations whose line had no usable kubelet time
 }
 
 // Observe converts the failures one read reports into observations in line
@@ -93,13 +98,16 @@ func Observe(data []byte, r Read) Reading {
 		}
 		requests = append(requests, request{o, len(lines) - 1})
 	}
-	failures, omitted := extractFailures(lines)
+	failures, output, omitted := extractFailures(lines, r.Ending)
 	for _, l := range lines {
 		if l.unclear && !l.read {
 			out.Omitted++ // neither a request nor part of a failure
 		}
 	}
 	sanitizer := NewSanitizer()
+	if len(requests) == 0 {
+		out.Output = sanitizer.excerpt(output)
+	}
 	out.Recognized += len(failures) + omitted
 	out.Omitted += omitted
 	if keep := MaxObservations - len(failures); len(requests) > keep {

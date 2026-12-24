@@ -144,7 +144,7 @@ func TestReasonWithheld(t *testing.T) {
 		"The password is incorrect for user \"orders_app\"", // nothing tells this from a stated password
 		"error: Bearer S3cretValue1abcdef",
 	} {
-		r := NewSanitizer().reportedReason(message, "", "")
+		r := NewSanitizer().reportedReason(message, "", "", reported)
 		if r != (investigation.ReportedReason{State: investigation.ReasonWithheld}) {
 			t.Errorf("%q: %+v", message, r)
 		}

@@ -59,7 +59,7 @@ func (b *caseBuilder) events() {
 		case ev.Reason == "FailedMount" && kubeletReported(ev), ev.Reason == "FailedAttachVolume":
 			b.add("event", eventRef(ev), investigation.Observation{Code: investigation.CodeVolumeFailed,
 				Source: eventSource(ev), Target: b.target("", ""), EvidenceAt: at,
-				Detail: investigation.Detail{Reason: ev.Reason, Count: eventCount(ev)}})
+				Detail: investigation.Detail{Reason: ev.Reason, Count: eventCount(ev), Message: b.messages.Explain(message)}})
 		}
 	}
 }
@@ -143,6 +143,9 @@ func (b *caseBuilder) pullEvent(ev *corev1.Event, at time.Time, message string) 
 		image = spec.Image
 	}
 	d := investigation.Detail{Reason: pullReason(message), Count: eventCount(ev)}
+	if d.Reason == investigation.PullOther {
+		d.Message = b.messages.Explain(message)
+	}
 	if keyToken.MatchString(strings.NewReplacer("/", ".", ":", ".", "@", ".").Replace(image)) {
 		d.Image, d.Host = image, registryHost(image)
 	}

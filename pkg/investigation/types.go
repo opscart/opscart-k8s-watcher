@@ -280,6 +280,7 @@ type Detail struct {
 	Probe         ProbeDetail
 	Resources     ResourceDetail
 	Failure       FailureDetail // structure of an application-reported failure
+	Message       KubeMessage   `json:"-"` // what Kubernetes says with Reason
 }
 
 // Ref names a Kubernetes object in the target's namespace.

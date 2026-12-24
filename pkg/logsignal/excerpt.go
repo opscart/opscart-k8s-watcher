@@ -18,7 +18,7 @@ import (
 func ExcerptLine(line string) (string, []string) {
 	line = plain(line)
 	if record, ok := excerptRecord(line); ok {
-		return RedactCredentials(record)
+		return RedactCredentials(record) // its values passed release one by one
 	}
 	// Labels first: a dump may be all that marks where a value ends.
 	line, unclear, _ := maskCredentials(line)
@@ -26,10 +26,28 @@ func ExcerptLine(line string) (string, []string) {
 		line = strings.TrimSpace(head + " " + printedTrace(strings.Split(rest, `\n`)))
 	}
 	text, withheld := RedactCredentials(omitDumps(line))
+	as := printed
+	if marksFailure(line) {
+		as = reported
+	}
+	if kept := releaseOutbound(text, as); strings.Count(kept, withheldText) > strings.Count(text, withheldText) {
+		text, unclear = kept, true
+	} else {
+		text = kept
+	}
 	if unclear && len(withheld) == 0 {
 		withheld = append(withheld, WithheldBoundary)
 	}
 	return text, withheld
+}
+
+// marksFailure reports a line that itself says it is part of a failure: by
+// its severity, or as a line a runtime prints around an exception. A line
+// that merely stands beside one has no such claim.
+func marksFailure(line string) bool {
+	t := strings.TrimSpace(line)
+	sev := reportSeverity(t)
+	return sev == severityError || sev == severityWarning || runtimeLine(t)
 }
 
 // excerptKeys are the fields an excerpt keeps of a structured record, by the
@@ -67,7 +85,11 @@ func excerptRecord(line string) (string, bool) {
 		if k.name == "trace" || len(lines) > 1 {
 			value = strings.TrimSpace(messageHead(value) + " " + printedTrace(lines))
 		}
-		if value = omitDumps(value); value == "" {
+		if k.name == "code" && errorForm.MatchString(value) {
+			out = append(out, k.name+"="+value)
+			continue
+		}
+		if value = releaseOutbound(omitDumps(value), reported); value == "" {
 			continue
 		}
 		if strings.ContainsAny(value, " \"=") {

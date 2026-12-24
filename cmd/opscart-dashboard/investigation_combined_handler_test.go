@@ -551,3 +551,36 @@ func viewHasFinding(v *localDiagnosisView, code string) bool {
 	}
 	return false
 }
+
+// Output that nothing interprets is shown as output, not as a finding, a
+// reason or a cause; it is masked and exists only in that response.
+func TestLastOutputPanel(t *testing.T) {
+	pod := backoffPod("trace-1", "uid-trace-1")
+	h := singleCluster(t, pod)
+	form := analysisForm(pod, "Pod/trace-1", "trace", "previous", "containerd://trace-1-11")
+	panel := func() string {
+		return panelText(h.post("lab", form, func(r *http.Request) { r.Header.Set("Accept", "text/html") }).Body.String())
+	}
+	const label = "Last application output — not interpreted"
+	h.data = localLog("loading glazes", "opened ledger <b>4</b>, vault_password="+logSentinel)
+	text := panel()
+	if !strings.Contains(text, label) || !strings.Contains(text, "opened ledger <b>4</b>") {
+		t.Fatalf("no output block: %s", text)
+	}
+	for _, banned := range []string{logSentinel, "Reason reported by the application", "The application reports"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("panel shows %q: %s", banned, text)
+		}
+	}
+	h.data = localLog("loading glazes", "ERROR cannot read glaze ledger 4")
+	if text = panel(); strings.Contains(text, label) || !strings.Contains(text, "cannot read glaze ledger 4") {
+		t.Errorf("a reported failure is shown as output: %s", text)
+	}
+	v := decodeView(t, h.post("lab", form, nil))
+	if v.Logs.Outcome != "lines" || len(v.App) == 0 {
+		t.Errorf("view %+v", v)
+	}
+	if reads := h.readCount(); reads != 3 {
+		t.Errorf("%d log reads for 3 requests", reads)
+	}
+}

@@ -37,6 +37,7 @@ func reportedReason(r investigation.Result, f investigation.Finding) *diagReport
 // seeing or that OpsCart does not understand the reason.
 type intelReported struct {
 	State, Text, Context, Note string
+	Kubernetes                 bool // Kubernetes' message, not the application's
 }
 
 func newIntelReported(d investigation.Detail) *intelReported {
@@ -46,6 +47,9 @@ func newIntelReported(d investigation.Detail) *intelReported {
 	switch x.State {
 	case investigation.ReasonStated:
 		if d.Failure.Condition == investigation.ConditionNone {
+			if d.Failure.Unlabelled {
+				notes = append(notes, "This is the last output of the failed run, not a record marked as an error.")
+			}
 			notes = append(notes, "OpsCart shows this reason as reported; it does not interpret this kind of failure.")
 		}
 		if x.Truncated {
@@ -65,15 +69,56 @@ func newIntelReported(d investigation.Detail) *intelReported {
 	return r
 }
 
+// newIntelOutput presents a run's last output, for a run whose log explains
+// nothing OpsCart recognizes. It is the operator's to read: its label says
+// that it is not interpreted, and nothing calls it a failure or a cause.
+func newIntelOutput(l diagLogStatus) *intelReported {
+	if l.Output == nil {
+		return nil
+	}
+	x := l.Output
+	r := &intelReported{State: x.State, Text: x.Text}
+	if x.State == string(investigation.ReasonWithheld) {
+		r.Note = "Withheld: it could not be shown safely. Read this run's log with authorized access."
+		return r
+	}
+	if x.Truncated {
+		r.Note = "Shortened."
+	}
+	if x.Redacted {
+		r.Note = strings.TrimSpace(r.Note + " Sensitive or bulky parts were removed.")
+	}
+	return r
+}
+
 func (ix intelIndex) reported(f investigation.Finding) *intelReported {
 	if f.Code != investigation.FindingApplicationFailure {
-		return nil
+		return ix.kubernetesMessage(f)
 	}
 	o, ok := ix.cited(f, investigation.CodeApplicationFailure)
 	if !ok {
 		return nil
 	}
 	return newIntelReported(o.Detail)
+}
+
+// kubernetesMessage is what Kubernetes says about the condition f reports,
+// from the first cited observation that holds its message.
+func (ix intelIndex) kubernetesMessage(f investigation.Finding) *intelReported {
+	for _, id := range f.Support {
+		switch x := ix.obs[id].Detail.Message.Reported; x.State {
+		case investigation.ReasonStated:
+			r := &intelReported{State: string(x.State), Text: x.Text, Kubernetes: true}
+			if x.Redacted {
+				r.Note = "Sensitive or bulky parts were removed."
+			}
+			return r
+		case investigation.ReasonWithheld:
+			return &intelReported{State: string(x.State), Kubernetes: true,
+				Note: "Kubernetes reports a message, but OpsCart withheld it because it could not be shown safely."}
+		}
+	}
+	return nil
 }
 
 // otherReports are the further failures the finding's log reports whose

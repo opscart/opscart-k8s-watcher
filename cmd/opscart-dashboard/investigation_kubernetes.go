@@ -11,13 +11,15 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
 // Local Kubernetes diagnosis of one pod from evidence the caller has already
 // read: the pod, its events, the dashboard's claim lookups and optionally its
 // node. It reads nothing itself, consults no AI or log setting, reads no
-// Secret or ConfigMap content and keeps no message text: each observation
-// holds fixed reasons and bounded tokens. Nothing in the dashboard calls it
+// Secret or ConfigMap content: each observation holds fixed reasons, bounded
+// tokens and, for a container or volume Kubernetes cannot start, its message
+// sanitized for this request's view only (investigation.KubeMessage). Nothing in the dashboard calls it
 // automatically. pkg/investigation decides what the observations mean.
 
 // kubernetesEvidence is what one investigation read about one pod. Events
@@ -59,7 +61,7 @@ func diagnoseKubernetesPod(subject investigation.Target, ev kubernetesEvidence, 
 
 // newCaseBuilder derives the Kubernetes observations of ev, at most limit.
 func newCaseBuilder(id string, subject investigation.Target, ev kubernetesEvidence, now time.Time, limit int) *caseBuilder {
-	b := &caseBuilder{subject: subject, ev: ev, now: now, limit: limit,
+	b := &caseBuilder{subject: subject, ev: ev, now: now, limit: limit, messages: logsignal.NewSanitizer(),
 		c: investigation.Case{ID: id, Target: subject, CapturedAt: ev.collectedAt, AssessedAt: now}}
 	b.status()
 	b.spec()
@@ -70,13 +72,14 @@ func newCaseBuilder(id string, subject investigation.Target, ev kubernetesEviden
 }
 
 type caseBuilder struct {
-	subject investigation.Target
-	ev      kubernetesEvidence
-	now     time.Time
-	c       investigation.Case
-	counts  map[string]int
-	omitted int
-	limit   int // observation bound; zero is maxKubernetesObservations
+	subject  investigation.Target
+	ev       kubernetesEvidence
+	now      time.Time
+	c        investigation.Case
+	counts   map[string]int
+	omitted  int
+	messages *logsignal.Sanitizer // of the messages Kubernetes reports
+	limit    int                  // observation bound; zero is maxKubernetesObservations
 }
 
 // add numbers an observation by its source, collected now.
@@ -138,6 +141,11 @@ func (b *caseBuilder) containerStatus(s corev1.ContainerStatus) {
 	switch st := s.State; {
 	case st.Waiting != nil:
 		obs.Code, obs.Detail.Reason = investigation.CodeContainerWaiting, kubeReason(st.Waiting.Reason)
+		// A message about a Secret, ConfigMap or key is read for its names
+		// alone (missingConfiguration), whether or not they are accepted.
+		if m := st.Waiting.Message; startWaiting[st.Waiting.Reason] && !missingKey.MatchString(m) && !missingObject.MatchString(m) {
+			obs.Detail.Message = b.messages.Explain(st.Waiting.Message)
+		}
 		b.add("status", "pod-status", obs)
 		if st.Waiting.Reason == "CreateContainerConfigError" {
 			if d, ok := missingConfiguration(st.Waiting.Message); ok {
@@ -169,11 +177,22 @@ func (b *caseBuilder) terminated(name string, recency investigation.Recency, t *
 	if restarts >= 0 {
 		target.Run.Restarts, target.Run.RestartsKnown = restarts, true
 	}
+	d := investigation.Detail{Reason: kubeReason(t.Reason), ExitCode: int(t.ExitCode), ExitCodeKnown: true}
+	if t.Signal > 0 && t.Signal <= investigation.MaxSignal {
+		d.Signal = int(t.Signal)
+	}
+	if t.Reason == "StartError" || t.Reason == "ContainerCannotRun" {
+		// The runtime wrote this message; any other run's is the application's.
+		d.Message = b.messages.Explain(t.Message)
+	}
 	b.add("status", "pod-status", investigation.Observation{Code: investigation.CodeContainerTerminated,
-		Source: investigation.SourcePodStatus, Target: target, EvidenceAt: t.FinishedAt.Time,
-		Detail: investigation.Detail{Reason: kubeReason(t.Reason), ExitCode: int(t.ExitCode), ExitCodeKnown: true,
-			Signal: int(max(t.Signal, 0))}})
+		Source: investigation.SourcePodStatus, Target: target, EvidenceAt: t.FinishedAt.Time, Detail: d})
 }
+
+// startWaiting are the waiting reasons whose message says why the container
+// cannot be created or started.
+var startWaiting = map[string]bool{"CreateContainerConfigError": true, "CreateContainerError": true, "RunContainerError": true,
+	"InvalidImageName": true}
 
 // runID keeps a container ID only when it is a bounded token.
 func runID(id string) string {

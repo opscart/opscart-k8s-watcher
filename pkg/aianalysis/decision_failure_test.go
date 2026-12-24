@@ -90,10 +90,10 @@ func TestDecisionFieldLimits(t *testing.T) {
 		name, key, value string
 	}{
 		{"short action", "action", "Read check.py line 3."},
-		{"action of the old 220-byte limit plus one", "action", strings.Repeat("a", 220) + "."},
+		{"action of the old 220-byte limit plus one", "action", "Check " + strings.Repeat("a", 214) + "."},
 		{"meaningful longer troubleshooting check", "action", long},
-		{"action at the limit", "action", strings.Repeat("a", maxDecisionActionBytes)},
-		{"multibyte action at the limit", "action", strings.Repeat("検", maxDecisionActionBytes/3)},
+		{"action at the limit", "action", "Check " + strings.Repeat("a", maxDecisionActionBytes-6)},
+		{"multibyte action at the limit", "action", "Check " + strings.Repeat("検", (maxDecisionActionBytes-6)/3)},
 		{"finding at the limit", "finding", strings.Repeat("f", maxDecisionFindingBytes)},
 		{"verify at the limit", "verify", strings.Repeat("v", maxDecisionVerifyBytes)},
 	}

@@ -66,6 +66,19 @@ func BenchmarkObserve(b *testing.B) {
 			}
 		})
 	}
+	// The last output of a failed run whose log marks no error.
+	r.Ending = EndingFailed
+	for name, last := range map[string]string{"c-last-output": "glaze recipe is unsigned", "d-last-output-none": "processed batch 4411 in 12 ms"} {
+		text := logs["6-maximum-input"] + stampAll([]string{last})
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(text)))
+			b.ReportAllocs()
+			for b.Loop() {
+				run(b, []byte(text))
+			}
+		})
+	}
+	r.Ending = EndingUnknown
 	b.Run("9-concurrent", func(b *testing.B) {
 		text := logs["2-spring-chain"]
 		b.SetBytes(int64(len(text)))

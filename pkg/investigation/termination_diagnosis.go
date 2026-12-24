@@ -68,7 +68,7 @@ func (d *diagnosis) terminationOf(cv *containerView) {
 			Strength: weakest(w), Target: cv.target, Support: ids(w), Limits: []Gap{gap(GapCauseUnverified)},
 			Summary: cv.noun() + " is waiting with RunContainerError" + cv.restartPhrase() +
 				": the container runtime could not start it."})
-		d.inspectStart(cv, f)
+		d.inspectStart(cv, w, f)
 		d.confirmStable(cv, f)
 	}
 	if backoff {
@@ -97,7 +97,7 @@ func (d *diagnosis) terminated(cv *containerView, run Observation) {
 			support = append(support, *p)
 			summary += " The pod's restartPolicy Always starts the container again after any exit, including a successful one."
 		}
-	case det.Signal > 0 || det.ExitCode > 128:
+	case endingSignal(det) > 0:
 		code, summary = FindingSignalTermination, subject+" ended with "+exitPhrase(det)+
 			atPhrase(run.EvidenceAt)+signalPhrase(det)+"."
 	default:
@@ -124,7 +124,7 @@ func (d *diagnosis) terminated(cv *containerView, run Observation) {
 	switch {
 	case killed:
 	case code == FindingStartFailed:
-		d.inspectStart(cv, f)
+		d.inspectStart(cv, run, f)
 	case code == FindingExitsSuccessfully && (hasProbe(cv, ProbeLiveness) || hasProbe(cv, ProbeStartup)):
 		d.act(Recommendation{Kind: ActionNextCheck, Code: ActionCheckRestartTrigger, Target: run.Target,
 			Support: ids(run), Summary: "Check the pod's events for Killing or failed liveness or startup probe events during " +
@@ -144,12 +144,28 @@ func (d *diagnosis) terminated(cv *containerView, run Observation) {
 	}
 }
 
+// MaxSignal is the highest signal number Linux defines.
+const MaxSignal = 64
+
+// endingSignal is the signal a run ended on: the one Kubernetes reports, else
+// the one its exit code stands for by the shells' 128+n convention. A number
+// no signal has, such as 127 from exit code 255, is an ordinary exit status.
+func endingSignal(d Detail) int {
+	if d.Signal > 0 && d.Signal <= MaxSignal {
+		return d.Signal
+	}
+	if n := d.ExitCode - 128; d.ExitCodeKnown && n > 0 && n <= MaxSignal {
+		return n
+	}
+	return 0
+}
+
 func signalPhrase(d Detail) string {
-	if d.Signal > 0 {
+	if d.Signal > 0 && d.Signal <= MaxSignal {
 		return "; Kubernetes reports signal " + itoa(d.Signal) + ", and the sender is not reported"
 	}
-	return "; an exit code above 128 conventionally means the process ended on signal " +
-		itoa(d.ExitCode-128) + ", and the sender is not reported"
+	return "; by convention this exit code means the process ended on signal " +
+		itoa(endingSignal(d)) + ", which Kubernetes does not confirm, and the sender is not reported"
 }
 
 func hasProbe(cv *containerView, kind string) bool {
@@ -192,11 +208,15 @@ func (d *diagnosis) unexplainedRestarts(cv *containerView) {
 			" without a reported termination; inspect its previous run's logs and the pod's events."})
 }
 
-func (d *diagnosis) inspectStart(cv *containerView, f int) {
+// inspectStart checks what the runtime's own error, reported with o, names.
+func (d *diagnosis) inspectStart(cv *containerView, o Observation, f int) {
+	check := messageCheck(o.Detail.Message, cv.lowerNoun(), d.c.Target.Namespace, cv.image())
+	if check == "" {
+		check = "Read " + cv.lowerNoun() + "'s last state message and the pod's events" +
+			" for the container runtime's start error."
+	}
 	d.act(Recommendation{Kind: ActionNextCheck, Code: ActionInspectStartError, Target: cv.target,
-		Command: describeCommand(cv.pod),
-		Summary: "Read " + cv.lowerNoun() + "'s last state message and the pod's events" +
-			" for the container runtime's start error."}, f)
+		Command: describeCommand(cv.pod), Summary: check}, f)
 }
 
 func (d *diagnosis) confirmStable(cv *containerView, f int) {

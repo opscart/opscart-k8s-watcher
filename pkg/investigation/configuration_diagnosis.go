@@ -29,7 +29,7 @@ func (d *diagnosis) configuration() error {
 				i := d.find(tierMechanism, Finding{Code: FindingCreateError, Basis: BasisDirect, Strength: weakest(w),
 					Target: cv.target, Support: ids(w), Limits: []Gap{gap(GapCauseUnverified)},
 					Summary: cv.noun() + " is waiting with CreateContainerError: the container runtime could not create it."})
-				d.inspectStart(cv, i)
+				d.inspectStart(cv, w, i)
 				d.confirmCreated(cv, i)
 			}
 		}
@@ -45,10 +45,13 @@ func (d *diagnosis) configError(cv *containerView) {
 		i := d.find(tierMechanism, Finding{Code: FindingConfigError, Basis: BasisDirect, Strength: weakest(w),
 			Target: cv.target, Support: ids(w), Limits: []Gap{gap(GapUnsupported, w)},
 			Summary: cv.noun() + " is waiting with CreateContainerConfigError: Kubernetes cannot resolve part of its configuration, and the reported reason is not classified."})
+		check := messageCheck(w.Detail.Message, cv.lowerNoun(), d.c.Target.Namespace, cv.image())
+		if check == "" {
+			check = "Read the waiting message of " + cv.lowerNoun() + " in the pod's description" +
+				" to identify the configuration Kubernetes could not resolve."
+		}
 		d.act(Recommendation{Kind: ActionNextCheck, Code: ActionInspectConfigError, Target: cv.target, Support: ids(w),
-			Command: describeCommand(cv.pod),
-			Summary: "Read the waiting message of " + cv.lowerNoun() + " in the pod's description" +
-				" to identify the configuration Kubernetes could not resolve."}, i)
+			Command: describeCommand(cv.pod), Summary: check}, i)
 		d.confirmCreated(cv, i)
 		return
 	}
