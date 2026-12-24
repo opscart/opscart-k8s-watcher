@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1510,6 +1511,7 @@ func TestRenderWarRoomPagePassesActiveContextToCards(t *testing.T) {
 	}
 	body := renderWarRoomPage(scan, "prod-cluster", []string{"prod-cluster"})
 	body += renderWarRoomPageWithFilters(scan, "prod-cluster", []string{"prod-cluster"}, url.Values{"tab": {"namespaces"}})
+	body = html.UnescapeString(body)
 	for _, want := range []string{
 		"/investigate?pod=fraud-detection-abc&ns=payments&type=crash_loop&cluster=prod-cluster&from=warroom",
 		"/investigate?ns=monitoring&type=unprotected_namespace&cluster=prod-cluster&from=warroom",

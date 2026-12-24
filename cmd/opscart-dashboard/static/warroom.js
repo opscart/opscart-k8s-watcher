@@ -10,13 +10,23 @@
       else row.removeAttribute('aria-current');
     });
   }
+  // Scroll only the queue, never the page, to bring a restored row into view.
+  function reveal(row) {
+    const queue = row.closest('.room-scroll');
+    const label = queue.querySelector('.room-label');
+    queue.scrollTop = Math.max(0, row.offsetTop - label.offsetHeight);
+  }
   if (rows.length && panels.every(Boolean)) {
-    select(Math.max(0, rows.findIndex(row => row.hash === location.hash)));
+    const saved = rows.findIndex(row => row.hash === location.hash);
+    select(Math.max(0, saved));
+    if (saved > 0) reveal(rows[saved]);
     rows.forEach((row, index) => {
       row.addEventListener('click', event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         select(index);
+        // Keep the selection for refresh and browser Back without adding history.
+        history.replaceState(history.state, '', row.hash);
         if (matchMedia('(max-width:1080px)').matches || event.detail === 0) {
           panels[index].focus();
         }

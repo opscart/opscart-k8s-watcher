@@ -110,8 +110,8 @@ func TestFleetWarRoomPaginationHasNoCrossPageDuplicates(t *testing.T) {
 	}
 	row := regexp.MustCompile(`(?s)class="room-row critical room-fleet-row".*?<b>([^<]+)</b>.*?class="room-cluster" title="([^"]+)"`)
 	seen := map[string]bool{}
-	for page := 1; page <= 4; page++ {
-		body := fleetWarRoomPage(t, srv, fmt.Sprintf("/warroom?scope=all&page=%d", page)).Body.String()
+	for page := 1; page <= 3; page++ {
+		body := fleetWarRoomPage(t, srv, fmt.Sprintf("/warroom?scope=all&limit=10&page=%d", page)).Body.String()
 		matches := row.FindAllStringSubmatch(body, -1)
 		for _, match := range matches {
 			key := match[2] + "/" + match[1]
@@ -128,7 +128,7 @@ func TestFleetWarRoomPaginationHasNoCrossPageDuplicates(t *testing.T) {
 
 func TestFleetWarRoomCombinedFiltersAndPagination(t *testing.T) {
 	srv := fleetWarRoomFixture()
-	path := "/warroom?scope=all&origin=west&ns=payments&severity=critical&q=west&limit=12"
+	path := "/warroom?scope=all&origin=west&ns=payments&severity=critical&q=west&limit=10"
 	// A cluster name is searchable even when workload identities collide.
 	rec := fleetWarRoomPage(t, srv, path)
 	if rec.Code != http.StatusOK {
@@ -153,7 +153,7 @@ func TestFleetWarRoomCombinedFiltersAndPagination(t *testing.T) {
 	if got := fleetWarRoomPage(t, srv, "/warroom?scope=all&origin=west&ns=other"); !strings.Contains(got.Body.String(), "No findings in this queue") {
 		t.Error("namespace filter did not apply")
 	}
-	if got := fleetWarRoomPage(t, srv, "/warroom?scope=all&page=900"); !strings.Contains(got.Body.String(), "1 / 1") {
+	if got := fleetWarRoomPage(t, srv, "/warroom?scope=all&page=900"); !strings.Contains(got.Body.String(), `aria-label="Page 1 of 1"`) {
 		t.Error("out-of-range page was not clamped")
 	}
 }
@@ -261,4 +261,37 @@ func TestFleetWarRoomConcurrentPublication(t *testing.T) {
 		}
 	}
 	wg.Wait()
+}
+
+func TestOldestActiveTileKeepsScope(t *testing.T) {
+	tile := regexp.MustCompile(`<a href="([^"]+)"><svg[^>]*><rect[^>]*/><path[^>]*/></svg><span><div class="summary-num">([^<]+)</div><div class="summary-label">Oldest Active`)
+	href := func(t *testing.T, srv *server, path string) (*url.URL, string) {
+		t.Helper()
+		m := tile.FindStringSubmatch(fleetWarRoomPage(t, srv, path).Body.String())
+		if m == nil {
+			t.Fatalf("%s: no Oldest Active tile", path)
+		}
+		u, err := url.Parse(html.UnescapeString(m[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u, m[2]
+	}
+	// The fleet fixture has no incident store, so no finding is dated.
+	for path, want := range map[string]string{
+		"/warroom?scope=all": "/incidents?scope=all",
+		"/warroom?scope=all&q=checkout&severity=critical&type=crash_loop&limit=50": "/incidents?q=checkout&scope=all&severity=critical&type=crash_loop",
+		"/warroom?cluster=west":                   "/incidents?cluster=west",
+		"/warroom?cluster=west&severity=critical": "/incidents?cluster=west&severity=critical",
+	} {
+		if got, value := href(t, fleetWarRoomFixture(), path); got.String() != want || value != "—" {
+			t.Errorf("undated %s: tile shows %q and opens %q, want %q", path, value, got, want)
+		}
+	}
+	dated := multiClusterFixture(t, 3)
+	for _, path := range []string{"/warroom?scope=all", "/warroom?cluster=cluster-01"} {
+		if got, value := href(t, dated, path); got.Path != "/investigate" || got.Query().Get("cluster") == "" || value != "0d" {
+			t.Errorf("dated %s: tile shows %q and opens %q, want the oldest finding", path, value, got)
+		}
+	}
 }

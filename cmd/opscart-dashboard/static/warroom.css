@@ -7,9 +7,9 @@
 .room .oc-metrics>a::after {display:none}
 .room .summary-num {font-size:1.7rem;line-height:1.12;font-weight:800}
 .room .summary-label {color:var(--ink)}
-.room-tabs,.room-pager,.room .toolbar,.room .wr-actions,.room .wr-top {display:flex;align-items:center;gap:.9rem;flex-wrap:wrap}
+.room-tabs,.room .toolbar,.room .wr-actions,.room .wr-top {display:flex;align-items:center;gap:.9rem;flex-wrap:wrap}
 .room-tabs {gap:0}
-.room-tabs a,.room :is(button,input,select),.room-pager a,.room .wr-actions a {
+.room-tabs a,.room :is(button,input,select),.room .wr-actions a {
  background:#0e1c2e;padding:.58rem .95rem;border:1px solid var(--edge);border-radius:7px;color:var(--ink);font:inherit;cursor:pointer
 }
 .room-tabs a {border-radius:0}
@@ -39,10 +39,18 @@
 .room a.room-row:is(:hover,:focus-visible) {background:#13273f;text-decoration:none}
 .room a.room-row[aria-current] {background:#182f4b;box-shadow:inset 5px 0 var(--tone,var(--quiet));border-radius:7px}
 .room-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.room-pager {justify-content:flex-end;padding:.85rem .35rem 0}
-.room-pager span {margin-right:auto}
-.room-pager a {padding:.15rem .7rem;font-size:1.3rem}
-.room-details {position:sticky;top:.75rem;min-width:0}
+.room-list .oc-pager {padding:.75rem .35rem 0;border-top:0}
+/* The queue scrolls inside its panel so its header, the pager and the
+   selected finding stay in view. Positioned so visually hidden row text
+   is clipped with its row. */
+.room-scroll {position:relative;overflow-y:auto;overscroll-behavior:auto;max-height:max(20rem,calc(100vh - 11rem))}
+.room .room-scroll .room-label {position:sticky;top:0;z-index:1}
+.room-order {display:flex;margin-left:auto}
+.room-order a {padding:.28rem .75rem;border:1px solid var(--edge);color:var(--ink);font-size:.88rem}
+.room-order a:first-child {border-radius:7px 0 0 7px}
+.room-order a:last-child {border-radius:0 7px 7px 0;border-left:0}
+.room-order a[aria-current] {background:#424ccf;border-color:#808bff}
+.room-details {position:sticky;top:.75rem;min-width:0;max-height:calc(100vh - 1.5rem);overflow-y:auto}
 .room-details section {scroll-margin-top:1rem}
 .room-details section+section:not([hidden]) {margin-top:1rem}
 .room-details section:not([hidden])~section:not([hidden]) {margin-top:1rem}
@@ -72,7 +80,8 @@
 }
 @media(max-width:1080px){
  .room-split {grid-template-columns:minmax(0,1fr)}
- .room-details {position:static}
+ .room-details {position:static;max-height:none;overflow:visible}
+ .room-scroll {max-height:max(18rem,60vh)}
 }
 @media(max-width:640px){
  .room {padding:.6rem}.room-tabs a {padding:.45rem;font-size:.83rem}

@@ -49,6 +49,7 @@ func (srv *server) handleAllWarRoomPage(w http.ResponseWriter, r *http.Request) 
 			issue := &clusterIssues[i]
 			issue.Cluster = ctx
 			issue.Order = i
+			issue.AllScope = true
 			issue.KubectlContext = srv.kubectlContexts[ctx]
 			issue.AIConfigured = aiEnabled
 			enrichWarRoomIdentity(issue, scan)
@@ -99,7 +100,7 @@ func (srv *server) handleAllWarRoomPage(w http.ResponseWriter, r *http.Request) 
 }
 
 func (srv *server) validFleetWarRoomQuery(q url.Values) bool {
-	allowed := map[string]bool{"scope": true, "origin": true, "ns": true, "q": true, "severity": true, "type": true, "limit": true, "tab": true, "page": true}
+	allowed := map[string]bool{"scope": true, "origin": true, "ns": true, "q": true, "severity": true, "type": true, "limit": true, "order": true, "tab": true, "page": true}
 	for key, values := range q {
 		if !allowed[key] || len(values) != 1 {
 			return false
@@ -117,8 +118,22 @@ func containsCluster(clusters []string, target string) bool {
 	return false
 }
 
-// A return destination is accepted only for this dashboard's explicit fleet
-// War Room route. Reconstructing it also discards fragments and unknown keys.
+// validClusterWarRoomQuery is the single-cluster counterpart, used for return
+// destinations. A missing cluster means the default one, as on the page.
+func (srv *server) validClusterWarRoomQuery(q url.Values) bool {
+	allowed := map[string]bool{"cluster": true, "q": true, "severity": true, "type": true, "limit": true, "tab": true, "page": true}
+	for key, values := range q {
+		if !allowed[key] || len(values) != 1 {
+			return false
+		}
+	}
+	cluster := q.Get("cluster")
+	return cluster == "" || cluster == displayName("") || containsCluster(srv.clusterList, cluster)
+}
+
+// A return destination is accepted only for this dashboard's War Room route,
+// for All Clusters or one configured cluster. Reconstructing it also applies
+// the page's own parameter bounds.
 func (srv *server) warRoomReturn(raw string) string {
 	if raw == "" {
 		return ""
@@ -128,13 +143,18 @@ func (srv *server) warRoomReturn(raw string) string {
 		return ""
 	}
 	q := u.Query()
-	if q.Get("scope") != "all" || len(q["scope"]) != 1 || q.Has("cluster") || len(srv.clusterList) < 2 {
+	if q.Has("scope") {
+		if len(srv.clusterList) < 2 || !srv.validFleetWarRoomQuery(q) {
+			return ""
+		}
+	} else if !srv.validClusterWarRoomQuery(q) {
 		return ""
 	}
-	if !srv.validFleetWarRoomQuery(q) {
+	canonical, _ := canonicalWarRoomQuery(q)
+	if len(canonical) == 0 {
 		return ""
 	}
-	return "/warroom?" + q.Encode()
+	return "/warroom?" + canonical.Encode()
 }
 
 func withInvestigationReturn(tabs investigationTabs, returnURL string) investigationTabs {
@@ -233,15 +253,18 @@ func fleetNamespaceOptions(issues []warRoomIssue, cluster string) []warRoomFilte
 	return options
 }
 
-func withFleetWarRoomQuery(query, severity, issueType, cluster, namespace string, limit int) string {
+func withFleetWarRoomQuery(query, severity, issueType, cluster, namespace string, limit int, order string) string {
 	values := url.Values{"scope": {"all"}}
 	for key, value := range map[string]string{"q": query, "severity": severity, "type": issueType, "origin": cluster, "ns": namespace} {
 		if value != "" {
 			values.Set(key, value)
 		}
 	}
-	if limit != 9 {
+	if limit != defaultRoomLimit(true) {
 		values.Set("limit", fmt.Sprint(limit))
+	}
+	if order == roomOrderPriority {
+		values.Set("order", order)
 	}
 	return "/warroom?" + values.Encode()
 }

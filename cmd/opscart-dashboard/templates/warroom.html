@@ -33,19 +33,18 @@
 {{if .AllScope}}<select name="origin" aria-label="Cluster filter"><option value="">All included clusters</option>{{range .ClusterOptions}}<option value="{{.Value}}"{{if eq $.ClusterFilter .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select><select name="ns" aria-label="Namespace filter"><option value="">All namespaces</option>{{range .NamespaceOptions}}<option value="{{.Value}}"{{if eq $.NamespaceFilter .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}
 <select name="severity" aria-label="Severity filter"><option value="">All severities</option><option value="critical"{{if eq .Severity "critical"}} selected{{end}}>Critical</option><option value="high"{{if eq .Severity "high"}} selected{{end}}>High</option></select>
 <select name="type" aria-label="Classification filter"><option value="">All classifications</option>{{range .Classifications}}<option value="{{.Value}}"{{if eq $.Type .Value}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-{{if ne .Limit 9}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}
+{{if .LimitParam}}<input type="hidden" name="limit" value="{{.LimitParam}}">{{end}}{{if and .AllScope (not .Turns)}}<input type="hidden" name="order" value="priority">{{end}}
 <button type="submit">Search</button>{{if .FilterActive}}<a class="toolbar-reset" href="{{.ResetURL}}">Reset</a>{{end}}</form>
 <div class="room-split">
 <section class="oc-panel room-list">
-<div class="oc-head"><h2>Priority queue</h2><small title="Ranked by severity · restart count">Severity ↓ · Restarts ↓</small></div>
+<div class="oc-head"><h2>Priority queue</h2>{{if .AllScope}}<div class="room-order" role="group" aria-label="Queue order"><a href="{{.TurnsURL}}" title="Severity first, then clusters take turns"{{if .Turns}} aria-current="true"{{end}}>Across clusters</a><a href="{{.PriorityURL}}" title="Severity first, then restart count across all clusters"{{if not .Turns}} aria-current="true"{{end}}>Priority</a></div>{{end}}<small title="{{if .Turns}}Ranked by severity, then clusters take turns{{else}}Ranked by severity · restart count{{end}}">{{if .Turns}}Severity ↓ · Clusters in turn{{else}}Severity ↓ · Restarts ↓{{end}}</small></div>
+<div class="room-scroll" role="region" aria-label="Priority queue findings">
 <div class="room-row room-label{{if .AllScope}} room-fleet-row{{end}}" aria-hidden="true"><span>#</span><span>{{if eq $q.Tab "nodes"}}Node{{else if eq $q.Tab "namespaces"}}Namespace{{else}}Workload{{end}}</span>{{if .AllScope}}<span>Cluster</span>{{end}}<span>Finding</span><span>{{if eq $q.Tab "workloads"}}Restarts{{else}}Severity{{end}}</span></div>
 {{range $q.Rows}}
 <a href="#finding-{{.Rank}}" class="room-row {{.Severity}}{{if $.AllScope}} room-fleet-row{{end}}" aria-controls="finding-{{.Rank}}"><span>#{{.Rank}}</span><span><b>{{.QueueTitle}}</b>{{if eq $q.Tab "workloads"}}<small>{{.Namespace}}</small>{{end}}</span>{{if $.AllScope}}<span class="room-cluster" title="{{.Cluster}}">{{.Cluster}}</span>{{end}}<span>{{.Classification}}</span><span>{{if eq $q.Tab "workloads"}}<span class="room-sr">{{.Severity}}</span>{{.QueueRestarts}}{{else}}{{.Severity}}{{end}}</span></a>
 {{else}}<p>{{if .CountsUnavailable}}Current findings are unavailable for this scope.{{else}}No findings in this queue. <a href="{{.ResetURL}}">Clear filters</a>{{end}}</p>{{end}}
-{{if $q.Rows}}<nav class="room-pager" aria-label="Queue pages"><span>{{$q.First}}–{{$q.Last}} of {{$q.Matches}}</span>
-{{if $q.Prev}}<a href="{{$q.Prev}}" aria-label="Previous page">‹</a>{{end}}
-<b>{{$q.Page}} / {{$q.Pages}}</b>
-{{if $q.Next}}<a href="{{$q.Next}}" aria-label="Next page">›</a>{{end}}</nav>{{end}}
+</div>
+{{if $q.Rows}}{{template "pager" $q.Pager}}{{end}}
 </section>
 <div class="room-details" aria-live="polite">{{range $q.Rows}}
 <section id="finding-{{.Rank}}" tabindex="-1">{{renderCard . $.ActiveCtx}}</section>

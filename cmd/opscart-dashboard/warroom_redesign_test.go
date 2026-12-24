@@ -219,16 +219,16 @@ func TestWarRoomFilteringOccursBeforeLimit(t *testing.T) {
 		pods = append(pods, analyzer.StalePod{Name: fmt.Sprintf("worker-%02d-7cddf79d98-jxmtx", i), Namespace: "apps", Kind: analyzer.StalePodZombie, Status: "CrashLoopBackOff", RestartCount: int32(100 - i)})
 	}
 	scan := &clusterScan{wasteAudit: &analyzer.WasteAudit{StalePods: pods}}
-	body := renderWarRoomPageWithFilters(scan, "prod", []string{"prod"}, url.Values{"q": {"worker-12"}, "limit": {"12"}})
+	body := renderWarRoomPageWithFilters(scan, "prod", []string{"prod"}, url.Values{"q": {"worker-12"}, "limit": {"10"}})
 	if !strings.Contains(body, "worker-12") || !strings.Contains(body, "Showing 1 prioritized incident") {
-		t.Fatalf("search was applied after the first 12 results")
+		t.Fatalf("search was applied after the first 10 results")
 	}
 }
 
-func TestWarRoomLimitsAndInvalidDefault(t *testing.T) {
-	for raw, want := range map[string]int{"12": 12, "25": 25, "50": 50, "": 9, "9": 9, "999": 9, "bad": 9} {
-		if got := parseWarRoomLimit(raw); got != want {
-			t.Errorf("parseWarRoomLimit(%q) = %d, want %d", raw, got, want)
+func TestPageSizesAndInvalidDefault(t *testing.T) {
+	for raw, want := range map[string]int{"10": 10, "25": 25, "50": 50, "100": 100, "": 10, "9": 10, "12": 10, "101": 10, "-25": 10, "025": 10, "999999999999999999999": 10, "bad": 10} {
+		if got := parsePageSize(raw, 10); got != want {
+			t.Errorf("parsePageSize(%q) = %d, want %d", raw, got, want)
 		}
 	}
 }

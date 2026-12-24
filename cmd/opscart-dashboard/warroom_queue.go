@@ -9,12 +9,28 @@ import (
 )
 
 type roomQueue struct {
-	Rows                                                                        []warRoomIssue
-	Workloads, Namespaces, Nodes, First, Last, Matches, Page, Pages, Live, High int
-	Tab, WorkURL, NamespaceURL, NodeURL, Prev, Next                             string
+	Rows                                     []warRoomIssue
+	Workloads, Namespaces, Nodes, Live, High int
+	Tab, WorkURL, NamespaceURL, NodeURL      string
+	Pager                                    pager
 }
 
-func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values, base string, limit int) roomQueue {
+// roomTab names the queue tab a finding belongs to.
+func roomTab(issue *warRoomIssue) string {
+	switch {
+	case issue.IsNode:
+		return "nodes"
+	case isNamespaceFinding(*issue):
+		return "namespaces"
+	default:
+		return "workloads"
+	}
+}
+
+// queueFor selects one page of the current tab. filtered must be in priority
+// order; turns alternates clusters within each severity before paginating.
+// sizeHref links to the same queue with another page size.
+func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values, base string, limit int, turns bool, sizeHref func(int) string) roomQueue {
 	var q roomQueue
 	for _, f := range all {
 		if !f.IsNode {
@@ -35,14 +51,8 @@ func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values,
 		}
 	}
 	counts := map[string]int{}
-	for _, f := range filtered {
-		tab := "workloads"
-		if f.IsNode {
-			tab = "nodes"
-		} else if isNamespaceFinding(f) {
-			tab = "namespaces"
-		}
-		counts[tab]++
+	for i := range filtered {
+		counts[roomTab(&filtered[i])]++
 	}
 	q.Workloads, q.Namespaces, q.Nodes = counts["workloads"], counts["namespaces"], counts["nodes"]
 	q.Tab = query.Get("tab")
@@ -59,46 +69,37 @@ func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values,
 	q.WorkURL = base + "&tab=workloads"
 	q.NamespaceURL = base + "&tab=namespaces"
 	q.NodeURL = base + "&tab=nodes"
-	q.Matches = counts[q.Tab]
-	q.Pages = (q.Matches + limit - 1) / limit
-	q.Page, _ = strconv.Atoi(query.Get("page"))
-	if q.Page < 1 || q.Page > q.Pages {
-		q.Page = 1
-	}
-	start := (q.Page - 1) * limit
-	q.Last = min(start+limit, q.Matches)
-	if q.Last > 0 {
-		q.First = start + 1
-	}
-	q.Rows = make([]warRoomIssue, 0, q.Last-start)
-	index := 0
-	for _, f := range filtered {
-		tab := "workloads"
-		if f.IsNode {
-			tab = "nodes"
-		} else if isNamespaceFinding(f) {
-			tab = "namespaces"
-		}
-		if tab != q.Tab {
-			continue
-		}
-		if index >= start && index < q.Last {
-			q.Rows = append(q.Rows, f)
-		}
-		index++
-		if index >= q.Last {
-			break
+
+	picks := make([]roomPick, 0, counts[q.Tab])
+	for i := range filtered {
+		if roomTab(&filtered[i]) == q.Tab {
+			picks = append(picks, roomPick{index: i})
 		}
 	}
-	for i := range q.Rows {
-		q.Rows[i].Rank = q.First + i
+	if turns {
+		picks = takeTurns(filtered, picks)
 	}
-	link := base + "&tab=" + q.Tab + "&page="
-	if q.Page > 1 {
-		q.Prev = link + strconv.Itoa(q.Page-1)
+
+	link := base + "&tab=" + q.Tab
+	page, _ := strconv.Atoi(query.Get("page"))
+	q.Pager = newPager(len(picks), page, limit,
+		func(n int) string {
+			if n == 1 {
+				return link
+			}
+			return link + "&page=" + strconv.Itoa(n)
+		},
+		func(size int) string { return sizeHref(size) + "&tab=" + q.Tab })
+	q.Pager.Noun = strings.TrimSuffix(q.Tab, "s") + " finding"
+	q.Pager.Label = "Queue pages"
+	if len(picks) == 0 {
+		return q
 	}
-	if q.Page < q.Pages {
-		q.Next = link + strconv.Itoa(q.Page+1)
+	q.Rows = make([]warRoomIssue, 0, q.Pager.To-q.Pager.From+1)
+	for i := q.Pager.From - 1; i < q.Pager.To; i++ {
+		row := filtered[picks[i].index]
+		row.Rank, row.ClusterTurn = i+1, picks[i].turn
+		q.Rows = append(q.Rows, row)
 	}
 	return q
 }

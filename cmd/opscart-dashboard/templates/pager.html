@@ -1,0 +1,12 @@
+{{define "pager"}}<footer class="oc-pager">
+  <span role="status">Showing {{.From}}–{{.To}} of {{.Total}} {{.Noun}}{{if ne .Total 1}}s{{end}}{{if .Filtered}} (filtered){{end}}</span>
+  <div class="oc-sizes" role="group" aria-label="Rows per page"><span>Rows</span>
+    {{- range .Sizes}}<a href="{{.Href}}" aria-label="{{.N}} rows per page"{{if .Current}} aria-current="true"{{end}}>{{.N}}</a>{{end}}</div>
+  <nav aria-label="{{.Label}}">
+    {{if .FirstHref}}<a href="{{.FirstHref}}" aria-label="First page">«</a>{{else}}<span class="off" aria-hidden="true">«</span>{{end}}
+    {{if .PrevHref}}<a href="{{.PrevHref}}" rel="prev" aria-label="Previous page">‹</a>{{else}}<span class="off" aria-hidden="true">‹</span>{{end}}
+    {{range .Numbers}}{{if .Current}}<b aria-current="page" aria-label="Page {{.N}} of {{$.Pages}}">{{.N}}</b>{{else if .N}}<a href="{{.Href}}" aria-label="Page {{.N}}">{{.N}}</a>{{else}}<span class="gap" aria-hidden="true">…</span>{{end}}
+    {{end}}{{if .NextHref}}<a href="{{.NextHref}}" rel="next" aria-label="Next page">›</a>{{else}}<span class="off" aria-hidden="true">›</span>{{end}}
+    {{if .LastHref}}<a href="{{.LastHref}}" aria-label="Last page">»</a>{{else}}<span class="off" aria-hidden="true">»</span>{{end}}
+  </nav>
+</footer>{{end}}

@@ -5,9 +5,11 @@ import (
 	"html/template"
 	"log"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/models"
+	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
 type warRoomPageData struct {
@@ -34,7 +36,10 @@ type warRoomPageData struct {
 	Query              string
 	Severity           string
 	Type               string
-	Limit              int
+	LimitParam         int // page size to resubmit with the filters; 0 for the default
+	Turns              bool
+	TurnsURL           string
+	PriorityURL        string
 	FilterActive       bool
 	Classifications    []warRoomFilterOption
 	ShowingStatus      string
@@ -56,20 +61,14 @@ type warRoomFilterOption struct {
 }
 
 func renderWarRoomIssues(allIssues []warRoomIssue, scan *clusterScan, scans map[string]*clusterScan, activeCtx string, clusterList []string, query url.Values, allScope bool, coverage string, availability []fleetRow, live, high, critical int) string {
-	if allScope {
-		returnURL := "/warroom?" + query.Encode()
-		for i := range allIssues {
-			allIssues[i].ReturnURL = returnURL
-		}
-	}
 	qText := strings.TrimSpace(query.Get("q"))
 	severity := strings.ToLower(strings.TrimSpace(query.Get("severity")))
 	issueType := strings.TrimSpace(query.Get("type"))
-	limit := parseWarRoomLimit(query.Get("limit"))
+	limit := parsePageSize(query.Get("limit"), defaultRoomLimit(allScope))
+	order := parseRoomOrder(query.Get("order"))
 	clusterFilter, namespaceFilter := "", ""
 	scopedIssues := allIssues
 	countsUnavailable := false
-	base := withWarRoomQuery("/warroom", activeCtx, qText, severity, issueType, limit)
 	if allScope {
 		clusterFilter, namespaceFilter = query.Get("origin"), query.Get("ns")
 		countsUnavailable = len(scans) == 0 || (clusterFilter != "" && scans[clusterFilter] == nil)
@@ -114,6 +113,30 @@ func renderWarRoomIssues(allIssues []warRoomIssue, scan *clusterScan, scans map[
 			}
 		}
 	}
+	// baseFor links to the current filters with another page size or order,
+	// always on the first page.
+	baseFor := func(size int, order string) string {
+		if allScope {
+			return withFleetWarRoomQuery(qText, severity, issueType, clusterFilter, namespaceFilter, size, order)
+		}
+		return withWarRoomQuery("/warroom", activeCtx, qText, severity, issueType, size)
+	}
+	base := baseFor(limit, order)
+	var filtered []warRoomIssue
+	if allScope {
+		filtered = filterFleetWarRoomIssuesWithQuery(allIssues, qText, severity, issueType, clusterFilter, namespaceFilter)
+	} else {
+		filtered = filterWarRoomIssues(allIssues, qText, severity, issueType)
+	}
+	queue := queueFor(scan, allIssues, filtered, query, base, limit, allScope && order == roomOrderClusters,
+		func(size int) string { return baseFor(size, order) })
+	returnURL := warRoomReturnURL(allScope, base, activeCtx, query, queue)
+	for i := range scopedIssues {
+		scopedIssues[i].ReturnURL = returnURL
+	}
+	for i := range queue.Rows {
+		queue.Rows[i].ReturnURL = returnURL
+	}
 	stats := warRoomStatsFor(scopedIssues, activeCtx)
 	// The critical figure is the live definition shared with the sidebar badge,
 	// Cluster Overview and Fleet (countCriticalIssues): findings in this scan.
@@ -124,14 +147,6 @@ func renderWarRoomIssues(allIssues []warRoomIssue, scan *clusterScan, scans map[
 	} else {
 		stats.activeCritical = countCriticalIssues(scan)
 	}
-	var filtered []warRoomIssue
-	if allScope {
-		filtered = filterFleetWarRoomIssuesWithQuery(allIssues, qText, severity, issueType, clusterFilter, namespaceFilter)
-		base = withFleetWarRoomQuery(qText, severity, issueType, clusterFilter, namespaceFilter, limit)
-	} else {
-		filtered = filterWarRoomIssues(allIssues, qText, severity, issueType)
-	}
-	queue := queueFor(scan, allIssues, filtered, query, base, limit)
 	if allScope {
 		queue.Live, queue.High = live, high
 		for i := range queue.Rows {
@@ -157,7 +172,8 @@ func renderWarRoomIssues(allIssues []warRoomIssue, scan *clusterScan, scans map[
 	} else if activeCtx != "" {
 		clusterQ = "?cluster=" + url.QueryEscape(activeCtx)
 	}
-	filterActive := qText != "" || severity != "" || issueType != "" || limit != 9 || clusterFilter != "" || namespaceFilter != ""
+	filterActive := qText != "" || severity != "" || issueType != "" || clusterFilter != "" || namespaceFilter != ""
+	queue.Pager.Filtered = filterActive
 	classifications := uniqueClassifications(scopedIssues)
 	status := fmt.Sprintf("Showing %d prioritized incident%s", len(queue.Rows), plural(len(queue.Rows)))
 	if queue.Tab == "namespaces" {
@@ -174,10 +190,18 @@ func renderWarRoomIssues(allIssues []warRoomIssue, scan *clusterScan, scans map[
 	if allScope {
 		clusterName = "All Clusters"
 	}
-	criticalURL, highURL := "/warroom?cluster="+url.QueryEscape(activeCtx)+"&severity=critical", "/warroom?cluster="+url.QueryEscape(activeCtx)+"&severity=high"
+	// Reset and the summary metrics change the filters, not the operator's
+	// choice of page size and order.
+	resetURL := withWarRoomQuery("/warroom", activeCtx, "", "", "", limit)
+	criticalURL := withWarRoomQuery("/warroom", activeCtx, "", "critical", "", limit)
+	highURL := withWarRoomQuery("/warroom", activeCtx, "", "high", "", limit)
+	incidentsURL := withWarRoomQuery("/incidents", activeCtx, qText, severity, issueType, defaultRoomLimit(false))
 	if allScope {
-		criticalURL = withFleetWarRoomQuery("", "critical", "", clusterFilter, namespaceFilter, limit)
-		highURL = withFleetWarRoomQuery("", "high", "", clusterFilter, namespaceFilter, limit)
+		incidentsURL = incidentsQuery{AllScope: true, View: incidentViewWorkload, Status: store.RegistryStatusOpen,
+			Search: qText, Severity: severity, IssueType: issueType}.Href()
+		resetURL = withFleetWarRoomQuery("", "", "", "", "", limit, order)
+		criticalURL = withFleetWarRoomQuery("", "critical", "", clusterFilter, namespaceFilter, limit, order)
+		highURL = withFleetWarRoomQuery("", "high", "", clusterFilter, namespaceFilter, limit, order)
 	}
 	sidebar := sidebarDataFor("warroom", activeCtx, clusterName, clusterList, stats.activeCritical)
 	if len(clusterList) > 1 {
@@ -202,9 +226,9 @@ func renderWarRoomIssues(allIssues []warRoomIssue, scan *clusterScan, scans map[
 		ScannedAtMs:   scannedAtMs,
 		Sidebar:       template.HTML(renderSidebar(sidebar)),
 		TotalIssues:   len(scopedIssues),
-		IncidentsHref: withWarRoomQuery("/incidents", activeCtx, qText, severity, issueType, limit),
-		ResetURL:      "/warroom" + clusterQ,
-		Query:         qText, Severity: severity, Type: issueType, Limit: limit,
+		IncidentsHref: incidentsURL,
+		ResetURL:      resetURL,
+		Query:         qText, Severity: severity, Type: issueType,
 		FilterActive: filterActive, Classifications: classifications,
 		ShowingStatus: status, Briefing: briefing,
 		ActiveCritical: stats.activeCritical, AffectedWorkloads: stats.affectedWorkloads,
@@ -214,10 +238,36 @@ func renderWarRoomIssues(allIssues []warRoomIssue, scan *clusterScan, scans map[
 		NamespaceFindings: stats.namespaceFindings,
 	}
 
+	if limit != defaultRoomLimit(allScope) {
+		data.LimitParam = limit
+	}
+	if allScope {
+		data.Turns = order == roomOrderClusters
+		data.TurnsURL = baseFor(limit, roomOrderClusters) + "&tab=" + queue.Tab
+		data.PriorityURL = baseFor(limit, roomOrderPriority) + "&tab=" + queue.Tab
+	}
+
 	var buf strings.Builder
 	if err := getWarRoomTmpl().Execute(&buf, data); err != nil {
 		log.Printf("warroom template: %v", err)
 		return ""
 	}
 	return buf.String()
+}
+
+// warRoomReturnURL is where an investigation opened from this page returns:
+// the same filters, tab, order and page. It is empty for a single cluster's
+// default view, which investigations already return to.
+func warRoomReturnURL(allScope bool, base, activeCtx string, query url.Values, queue roomQueue) string {
+	target := base
+	if query.Has("tab") {
+		target += "&tab=" + queue.Tab
+	}
+	if queue.Pager.Page > 1 {
+		target += "&page=" + strconv.Itoa(queue.Pager.Page)
+	}
+	if !allScope && target == withWarRoomQuery("/warroom", activeCtx, "", "", "", defaultRoomLimit(false)) {
+		return ""
+	}
+	return target
 }

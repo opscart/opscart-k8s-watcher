@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,11 @@ type warRoomIssue struct {
 	AIConfigured   bool   `json:"-"`
 	ReturnURL      string `json:"-"`
 	KubectlContext string `json:"-"`
+	// AllScope marks a finding shown in the All Clusters queue. ClusterTurn is
+	// its place among its cluster's matching findings of the same severity,
+	// set only when clusters take turns.
+	AllScope    bool `json:"-"`
+	ClusterTurn int  `json:"-"`
 }
 
 type warRoomStats struct {
@@ -451,14 +457,35 @@ func canonicalWarRoomQuery(query url.Values) (url.Values, bool) {
 			changed = true
 		}
 	}
+	allScope := canonical.Get("scope") == "all"
 	if values, exists := canonical["limit"]; exists {
-		raw := firstValue(values)
-		if raw == "9" || (raw != "12" && raw != "25" && raw != "50") {
+		// The default is left out of URLs; unsupported sizes fall back to it.
+		fallback := defaultRoomLimit(allScope)
+		if parsePageSize(firstValue(values), fallback) == fallback {
 			canonical.Del("limit")
 			changed = true
 		}
 	}
+	if values, exists := canonical["page"]; exists {
+		// Pages past the end are clamped once the matching total is known.
+		if n, err := strconv.Atoi(firstValue(values)); err != nil || n < 1 {
+			canonical.Del("page")
+			changed = true
+		}
+	}
+	if values, exists := canonical["order"]; exists && (!allScope || firstValue(values) != roomOrderPriority) {
+		canonical.Del("order")
+		changed = true
+	}
 	return canonical, changed
+}
+
+// defaultRoomLimit is the page size used when the URL names none.
+func defaultRoomLimit(allScope bool) int {
+	if allScope {
+		return 25
+	}
+	return 10
 }
 
 func firstValue(values []string) string {
@@ -466,19 +493,6 @@ func firstValue(values []string) string {
 		return ""
 	}
 	return values[0]
-}
-
-func parseWarRoomLimit(raw string) int {
-	switch raw {
-	case "12":
-		return 12
-	case "25":
-		return 25
-	case "50":
-		return 50
-	default:
-		return 9
-	}
 }
 
 func isNamespaceFinding(issue warRoomIssue) bool {
@@ -649,7 +663,9 @@ func withWarRoomQuery(path, activeCtx, query, severity, issueType string, limit 
 	if issueType != "" {
 		values.Set("type", issueType)
 	}
-	values.Set("limit", fmt.Sprintf("%d", limit))
+	if limit != defaultRoomLimit(false) {
+		values.Set("limit", strconv.Itoa(limit))
+	}
 	return path + "?" + values.Encode()
 }
 
@@ -663,7 +679,7 @@ func getWarRoomTmpl() *template.Template {
 				"renderCard": func(issue warRoomIssue, activeCtx string) template.HTML {
 					return template.HTML(renderWarRoomCard(issue, activeCtx))
 				},
-			}).ParseFS(templateFS, "templates/base.html", "templates/warroom.html"),
+			}).ParseFS(templateFS, "templates/base.html", "templates/pager.html", "templates/warroom.html"),
 		)
 	})
 	return warRoomTmpl
@@ -707,7 +723,7 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 		sb.WriteString(fmt.Sprintf(`<span class="rank-badge">#%d</span>`, issue.Rank))
 	}
 	sb.WriteString(fmt.Sprintf(`<span class="badge %s">%s</span></div>`, sc, template.HTMLEscapeString(bl)))
-	if issue.ReturnURL != "" {
+	if issue.AllScope {
 		sb.WriteString(fmt.Sprintf(`<div class="wr-cluster" title="%s">Cluster: %s</div>`, template.HTMLEscapeString(issue.Cluster), template.HTMLEscapeString(displayName(issue.Cluster))))
 	}
 	sb.WriteString(fmt.Sprintf(`<div class="wr-name" title="%s">%s</div>`, template.HTMLEscapeString(identity), template.HTMLEscapeString(issue.QueueTitle())))
@@ -747,10 +763,10 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 	if isNamespaceFinding(issue) && issue.Message != "" {
 		sb.WriteString(fmt.Sprintf(`<div class="wr-reason">%s</div>`, template.HTMLEscapeString(issue.Message)))
 	}
-	if issue.Rank > 0 && !isNamespaceFinding(issue) && !issue.IsNode {
-		if issue.ReturnURL != "" {
-			sb.WriteString(`<div class="wr-why"><strong>Why this rank?</strong><p>Severity first, then restart count within the same severity. Ties use cluster and issue identity.</p></div>`)
-		} else {
+	if issue.Rank > 0 {
+		if issue.AllScope {
+			sb.WriteString(`<div class="wr-why"><strong>Why this rank?</strong><p>` + template.HTMLEscapeString(rankReason(issue)) + `</p></div>`)
+		} else if !isNamespaceFinding(issue) && !issue.IsNode {
 			sb.WriteString(`<div class="wr-why"><strong>Why this rank?</strong><p>Severity first, then restart count within the same severity. Ties keep scan order.</p></div>`)
 		}
 	}
@@ -779,9 +795,9 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 			template.HTMLEscapeString(withWarRoomReturn(issue.AIHref, issue.ReturnURL)), title, label))
 	}
 	sb.WriteString(`</footer>`)
-	if issue.KubectlCmd != "" && (issue.ReturnURL == "" || issue.KubectlContext != "") {
+	if issue.KubectlCmd != "" && (!issue.AllScope || issue.KubectlContext != "") {
 		context := activeCtx
-		if issue.ReturnURL != "" {
+		if issue.AllScope {
 			context = issue.KubectlContext
 		}
 		sb.WriteString(`<div class="wr-cmd"><strong>kubectl command</strong><button type="button" class="copy-btn" aria-live="polite">Copy</button><code>` + template.HTMLEscapeString(scopedRoomCommand(issue.KubectlCmd, context)) + `</code></div>`)

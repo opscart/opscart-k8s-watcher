@@ -43,18 +43,21 @@
         {{- if .NotCurrent}}, and including clusters that are not reporting{{end}}.
         Records can therefore outnumber live findings.</p>
     </details>
-    {{if .Reporting}}<nav class="ir-wr" aria-label="War Room">
-      {{- range $i, $w := .WarRoom}}{{if $i}}<span aria-hidden="true"> · </span>{{end}}
-      <a href="{{$w.Href}}">War Room{{if $.Q.AllScope}}: {{$w.Label}}{{end}} <span aria-hidden="true">→</span></a>
-      {{- end}}</nav>{{end}}
+    {{if .WarRoomHref}}<nav class="ir-wr" aria-label="War Room"><a href="{{.WarRoomHref}}"{{if .Q.AllScope}} class="ir-allroom"{{end}}>{{if .Q.AllScope}}Open All Clusters War Room{{else}}War Room{{end}} <span aria-hidden="true">→</span></a></nav>{{end}}
   </aside>
 
   {{if .Q.AllScope}}
-  <section class="oc-panel ir-clusters{{if .NotCurrent}} ir-attn{{end}}" aria-label="Cluster availability">
-    <h2>{{.Reporting}} of {{len .Clusters}} clusters reporting</h2>
+  <details class="oc-panel ir-clusters{{if .NotCurrent}} ir-attn{{end}}">
+    <summary><h2>{{.Reporting}} of {{len .Clusters}} clusters reporting</h2>
+      {{range .Attention}}<span class="ir-flag"><b class="ir-state ir-state-{{.State}}">{{len .Names}} {{.State}}</b> <span class="ir-flagnames" title="{{.Title}}">{{.Title}}</span></span>
+      {{end}}<span class="ir-more">Cluster details</span></summary>
     {{if .NotCurrent}}<p>Incidents from clusters that are not reporting are shown as retained history and are excluded from live findings.</p>{{end}}
-    <ul>{{range .Clusters}}<li><b>{{.Label}}</b> <span class="ir-state ir-state-{{.State}}">{{.State}}</span>{{if .Reason}} · {{.Reason}}{{end}} · {{if .LastScan.IsZero}}No successful scan{{else}}Last successful scan <time datetime="{{.LastScan.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastScan.UTC.Format "2006-01-02 15:04 UTC"}}</time>{{end}}</li>{{end}}</ul>
-  </section>
+    <ul class="ir-grid">{{range .Clusters}}<li{{if not .Reporting}} class="ir-late"{{end}}><b title="{{.Label}}">{{.Label}}</b>
+      <span><span class="ir-state ir-state-{{.State}}">{{.State}}</span>{{if .Reason}} · {{.Reason}}{{end}}</span>
+      <small>{{if .LastScan.IsZero}}No successful scan{{else}}Last successful scan <time datetime="{{.LastScan.UTC.Format "2006-01-02T15:04:05Z"}}">{{.LastScan.UTC.Format "2006-01-02 15:04 UTC"}}</time>{{end}}</small>
+      <a href="{{.WarRoomHref}}" aria-label="War Room for {{.Label}}">War Room <span aria-hidden="true">→</span></a></li>
+    {{end}}</ul>
+  </details>
   {{else}}{{with index .Clusters 0}}{{if and (not .Reporting) (ne .State "Stale")}}
   <section class="oc-panel ir-clusters ir-attn" role="status"><h2>{{.Label}} is {{.State}}</h2><p>{{if .Reason}}{{.Reason}}. {{end}}Incidents below are retained history; current state is unknown.</p></section>
   {{end}}{{end}}{{end}}
@@ -97,6 +100,7 @@
     {{if .Q.AllScope}}<input type="hidden" name="scope" value="all">{{else}}<input type="hidden" name="cluster" value="{{.Q.Cluster}}">{{end}}
     {{if ne .Q.View "workload"}}<input type="hidden" name="view" value="{{.Q.View}}">{{end}}
     {{if .Q.Sort}}<input type="hidden" name="sort" value="{{.Q.Sort}}"><input type="hidden" name="dir" value="{{.Q.Dir}}">{{end}}
+    {{if .Q.PerPage}}<input type="hidden" name="per_page" value="{{.Q.PerPage}}">{{end}}
     <label class="ir-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
       <input type="search" name="q" value="{{.Q.Search}}" placeholder="Search workload, pod, namespace or finding" aria-label="Search workload, pod, namespace or finding"></label>
     <select name="ns" aria-label="Namespace"><option value="">All namespaces</option>
@@ -117,15 +121,7 @@
 
   <div class="oc-panel ir-panel">
     {{if eq .Q.View "incident"}}{{template "ir-records" .}}{{else}}{{template "ir-groups" .}}{{end}}
-    {{if .Pager.Total}}
-    <footer class="oc-head ir-pager">
-      <span role="status">Showing {{.Pager.From}}–{{.Pager.To}} of {{.Pager.Total}} {{.Pager.Noun}}{{if ne .Pager.Total 1}}s{{end}}{{if .Filtered}} (filtered){{end}}</span>
-      <nav aria-label="Incident pages">
-        {{if .Pager.PrevHref}}<a href="{{.Pager.PrevHref}}" rel="prev">Previous</a>{{end}}
-        <span>Page {{.Pager.Page}} of {{.Pager.Pages}}</span>
-        {{if .Pager.NextHref}}<a href="{{.Pager.NextHref}}" rel="next">Next</a>{{end}}
-      </nav>
-    </footer>
+    {{if .Pager.Total}}{{template "pager" .Pager}}
     {{else}}
     <p class="ir-empty-row">{{if .Filtered}}No retained incidents match these filters. <a href="{{.Q.ClearHref}}">Clear filters</a>{{else}}No open incidents in retained history. <a href="{{.Q.MetricHref "all" ""}}">Show all statuses</a>{{end}}</p>
     {{end}}
