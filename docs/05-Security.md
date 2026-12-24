@@ -8,7 +8,8 @@ The Investigation log preview adds only `get` on the `pods/log` subresource.
 It is enabled by default in both Helm and the raw manifest, cluster-wide, and
 can be disabled with Helm `logs.enabled=false` or, in the raw manifest,
 `OPSCART_LOGS_ENABLED=false` plus removing the `pods/log` rule. It does not add
-a mutation verb; sending logs to an AI provider remains off by default.
+a mutation verb. The log viewer, local log analysis and permitted AI evidence
+all use it. Sending logs to an AI provider remains off by default.
 There is no code path in the binary that issues a write call to the
 Kubernetes API. This is enforced at the RBAC layer, not just by convention:
 even if the binary were compromised, the ServiceAccount it runs under cannot
@@ -34,17 +35,30 @@ mutate cluster state.
 
 The SQLite database (`opscart.db`) holds operational metadata: resource
 names, namespaces, restart counts, event timestamps, severity levels. It
-does not store Secret *values*, environment variable contents, or log
-bodies. Treat the database file with the same sensitivity as `kubectl get`
-output — it reveals cluster topology and workload names, not application
+does not store Secret *values*, environment variable contents, log
+bodies, or the failure reasons that local log analysis extracts. Treat the
+database file with the same sensitivity as `kubectl get` output — it reveals cluster topology and workload names, not application
 data.
 
-When log preview is enabled, OpsCart fetches a maximum of 200 lines and 256
-KiB from Kubernetes only after a user requests it. The response is marked
+When log access is enabled, each log read fetches a maximum of 200 lines and 256
+KiB from Kubernetes, and only after a user requests it. The response is marked
 `no-store`; log bodies are not written to SQLite or application logs. They
 are cleared from the page when the user navigates away. Application logs can
 contain secrets, tokens, or personal data, so dashboard access should be
 granted accordingly.
+
+**Analyze logs locally** interprets one such read inside the dashboard. It
+contacts no AI provider, ignores the AI settings and returns the sanitized
+diagnosis, not the log. The log viewer shows the log unsanitized.
+
+## What can leave the cluster
+
+AI Analysis is off by default. When it is enabled, a request goes to the
+configured provider only when an operator asks for one. The log transmission
+and incident evidence settings limit what it can carry. Sanitization is best
+effort and does not guarantee complete credential removal, so operators must
+review outgoing evidence. See
+[AI investigation](AI-Investigation.md#how-the-settings-combine).
 
 ## Authentication
 
@@ -118,4 +132,12 @@ or internet-reachable deployments.
 
 ## Reporting a vulnerability
 
-[Standard disclosure process — email/GitHub security advisory link]
+Please report suspected security vulnerabilities privately
+through [GitHub Security Advisories](https://github.com/opscart/opscart-k8s-watcher/security/advisories/new).
+
+Include the affected version, reproduction steps and
+potential impact. Do not include production credentials,
+tokens or sensitive application logs.
+
+Please avoid opening public issues for unpatched
+security vulnerabilities.

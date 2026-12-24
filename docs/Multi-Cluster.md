@@ -42,7 +42,7 @@ For additional contexts use a comma-separated list in `--clusters`. If a request
 
 ## Helm
 
-Provision an existing Secret in the dashboard namespace with one key per self-contained kubeconfig. Use credentials intended for the dashboard. Each target API server must be reachable from the dashboard pod and grant its identity the required read and watch permissions, including pod log reads when enabled. For exec authentication, the referenced executable must be installed in the runtime image. The v1.18.0 dashboard image does not include kubelogin.
+Provision an existing Secret in the dashboard namespace with one key per self-contained kubeconfig. Use credentials intended for the dashboard. Each target API server must be reachable from the dashboard pod and grant its identity the required read and watch permissions, including pod log reads when enabled. For exec authentication, the referenced executable must be installed in the runtime image. The dashboard image does not include kubelogin.
 
 Example values for a Secret with keys named east and west:
 
@@ -63,9 +63,8 @@ To verify a central deployment, switch to the remote context, open a known incid
 
 ## Declarative cluster authentication
 
-OpsCart v1.18.0 supports declarative cluster authentication through
-`--clusters-config`. When upgrading from v1.17.0, use the v1.18.0
-dashboard image or a compatible later version.
+OpsCart v1.18.0 and later support declarative cluster authentication through
+`--clusters-config`.
 
 Create a ConfigMap in the dashboard namespace with a key named `clusters.yaml`.
 Include each referenced public Kubernetes CA certificate as another key in

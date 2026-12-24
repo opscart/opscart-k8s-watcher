@@ -4,20 +4,22 @@ Detailed reference for the OpsCart dashboard. For a short overview see the [READ
 
 ## Overview
 
-The entry point isn't a KPI grid — it's a written assessment. **Situation Briefing** states what's actually wrong in plain sentences ("fraud-detection has been crash-looping for 7 days and its restart rate is accelerating"), not a wall of gauges. Below it:
-- **Operational Memory scoreboard** — total incidents ever seen, resolved, reopened, currently accelerating, longest-running incident, most unstable namespace — numbers only possible because OpsCart remembers, not just observes
-- **Top 5 Things To Fix** — ranked by severity and restart rate, each with a memory line (first detected, reopen count, trend) and a direct link to investigate
-- **Cluster Health, Namespace Health, and Security Status** at a glance
+**Cluster Overview** summarizes one cluster:
 
-No competitor in this space — Grafana, Lens, k9s — can produce any of this, because none of them preserve this operational history over time.
+- **Findings:** critical and high findings, affected workloads and affected namespaces.
+- **Requires attention:** the top finding groups, with the reason for the first rank and a link to investigate.
+- **Operational memory:** recurring incidents, incidents active over seven days, accelerating restarts and recoveries in the last 24 hours. It uses retained incident history.
+- **Recent activity:** recent incident changes with timeline links.
+
+**Fleet overview** lists every configured cluster with its availability and findings.
 
 ## Operational triage
 
-**Incident Score** — A single 0–100 score derived from crash loops, image-pull failures, unhealthy node conditions, security posture, resource-hygiene findings, and NetworkPolicy coverage gaps. Trend arrows and a 7-point sparkline show whether the cluster is getting better or worse.
-
 **War Room** — Active workload and node incidents in one prioritized view. Workload findings include crash loops, image pull failures, probe failures, and privileged containers. Kubernetes node conditions are also eligible for ranking: `Ready=False/Unknown` is CRITICAL, while `DiskPressure`, `MemoryPressure`, `PIDPressure`, and `NetworkUnavailable` are HIGH.
 
-Colocated workload count is shown as operational context and does not increase node-condition severity. Each card provides evidence and a read-only investigation path.
+Colocated workload count is shown as operational context and does not increase node-condition severity. Each finding explains its rank and links to a read-only investigation.
+
+Select **All clusters** to see findings from every reporting cluster in one queue. **Across clusters**, the default, ranks by severity and then lets clusters take turns. **Priority** ranks by severity and restart count across all clusters. The page states how many clusters are reporting. Filters, order, page and page size (10, 25, 50 or 100) stay in the URL. See [Multi-cluster setup](Multi-Cluster.md#all-clusters-war-room).
 
 **Node Health & Workload Placement** — Detects Kubernetes-reported node conditions including `Ready=False/Unknown`, `DiskPressure`, `MemoryPressure`, `PIDPressure`, and `NetworkUnavailable`. OpsCart correlates workloads currently scheduled to an unhealthy node using Kubernetes node placement, helping distinguish several workload symptoms from a shared infrastructure condition.
 
@@ -25,10 +27,20 @@ Placement correlation is evidence of co-location only — it is **not a
 claim of causation**. Unscheduled pods without `spec.nodeName` are not
 correlated.
 
-**Investigation** — One click from detection to investigation. Every pod-level incident includes:
-- OpsCart Assessment: what the pattern means and estimated investigation time, including whether the restart rate is accelerating
+**OpsCart Intelligence** — The local diagnosis at the top of a pod-level investigation. It needs no AI provider.
+
+- Opening the page diagnoses scheduling, image, configuration, memory, termination and probe failures from pod state and events. It reads no logs.
+- **Analyze logs locally** reads one selected container run, extracts the application failure it reports and combines it with the Kubernetes evidence. The read is limited to 200 lines and 256 KiB, and the content is discarded after the analysis. It uses the same setting and permission as the log viewer.
+- Failures are recognized by structure: exception chains, Python tracebacks, Go panics, JSON or key-value error records and error lines that state a failure. The reason the application reported is sanitized on a best-effort basis, or withheld when it cannot be made safe.
+- The panel shows the primary finding, one next check or recommended action, the Kubernetes impact and how to verify recovery. **View supporting evidence** holds further findings, checks and references.
+- **Supported finding**, **Partial diagnosis** and **Insufficient evidence** state how far the evidence goes. An application error and a restart in the same run are not presented as cause and effect unless the evidence records it. When no rule applies, the page says that there is no local diagnosis.
+
+Logs with no recognized failure are not evidence of a healthy application.
+
+**Investigation** — Every pod-level incident also includes:
+- Current observation: pod phase, container state, last termination, restarts, age and how the incident is tracked
 - Incident Timeline: an operational journal — first detected, restart milestones, severity changes, resolved/reoccurred — persisted across pod restarts
-- Evidence: severity, first detected, restart count, state, age, owner
+- Resources and probes: requests, limits and probes configured on the container
 - Container Logs: bounded current/previous logs for one selected container at a time, fetched live and never persisted. Enabled by default in both the Helm chart and the raw manifest, which grant cluster-wide read-only `get` on `pods/log`. To disable it, set Helm `logs.enabled=false`, or in the raw manifest set `OPSCART_LOGS_ENABLED=false` and remove the rule ([how to disable](Upgrade-v1.18.0.md#log-viewing-in-helm-and-the-raw-manifest)).
 - Blast Radius: replicas down, sibling pod health, services routing to the workload, ingress exposure, namespace-wide health, and a customer-impact heuristic (internal vs. possible external traffic)
 - Recommended Investigation: numbered steps with High / Medium / Low confidence and specific kubectl commands
@@ -43,7 +55,7 @@ When a condition resolves, OpsCart preserves the last retained condition and pla
 
 Node/workload relationships are labeled **correlated by node placement — not a claim of causation**.
 
-**Incidents** — The full system of record: every incident this cluster has seen, active and resolved. Search by name, namespace, or issue type; filter by severity and status; sorted and paginated. Resolved incidents stay visible with recovery time, so you can see what was broken last week — not just what's broken now.
+**Incidents** — The full system of record: every incident this cluster has seen, active and resolved. Group by resource or list by incident, for one cluster or all of them. Search by name, namespace or finding, filter by severity, status and classification, and choose 10, 25, 50 or 100 rows per page. Each record links to its investigation and timeline. Resolved incidents stay visible with recovery time, so you can see what was broken last week — not just what's broken now.
 
 ## Operational insights
 
@@ -57,7 +69,7 @@ Node/workload relationships are labeled **correlated by node placement — not a
 
 ## Platform
 
-**Operational Memory** — OpsCart remembers what happened. A lightweight local database tracks cluster snapshots, incident lifecycle (detected → milestones → resolved → reopened) as an append-only event journal, and analysis metadata. Powers trend arrows, sparklines, incident age, and the per-incident timeline. Backed by SQLite, persisted on a PVC that survives pod restarts and `helm uninstall`. Configurable retention (90 days by default) keeps the database from growing unbounded.
+**Operational Memory** — OpsCart remembers what happened. A lightweight local database tracks cluster snapshots, incident lifecycle (detected → milestones → resolved → reopened) as an append-only event journal, and analysis metadata. Powers incident age, recurrence, the Overview memory counts and the per-incident timeline. Backed by SQLite, persisted on a PVC that survives pod restarts and `helm uninstall`. Configurable retention (90 days by default) keeps the database from growing unbounded.
 
 **Authentication** — Basic auth on by default with no disable path: environment variables, a Kubernetes Secret, or an auto-generated password logged at startup. For teams, front it with oauth2-proxy for Azure AD / Google / GitHub / OIDC — see [First login](Installation.md#first-login).
 

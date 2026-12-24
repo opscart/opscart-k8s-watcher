@@ -1,10 +1,11 @@
 # Investigation episode identity
 
-> **Internal design note. Not an available feature in v1.18.0.** The bounded
+> **Internal design note. Not an available feature.** The bounded
 > readiness investigation described here has no production caller: no route,
 > scan or background task starts it, and the dashboard exposes no page or
-> setting for it. What operators can use is the Evidence page, optional AI
-> Analysis, and operator-initiated log viewing and evidence sharing. This
+> setting for it. It is separate from OpsCart Intelligence, the local diagnosis
+> on the Evidence page, which operators can use (see
+> [Dashboard features](Dashboard-Features.md#operational-triage)). This
 > document records the rules the internal executor enforces so they are fixed
 > before any caller is added.
 
