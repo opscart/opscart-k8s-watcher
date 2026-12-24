@@ -34,7 +34,7 @@ func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values,
 			}
 		}
 	}
-	groups := map[string][]warRoomIssue{}
+	counts := map[string]int{}
 	for _, f := range filtered {
 		tab := "workloads"
 		if f.IsNode {
@@ -42,9 +42,9 @@ func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values,
 		} else if isNamespaceFinding(f) {
 			tab = "namespaces"
 		}
-		groups[tab] = append(groups[tab], f)
+		counts[tab]++
 	}
-	q.Workloads, q.Namespaces, q.Nodes = len(groups["workloads"]), len(groups["namespaces"]), len(groups["nodes"])
+	q.Workloads, q.Namespaces, q.Nodes = counts["workloads"], counts["namespaces"], counts["nodes"]
 	q.Tab = query.Get("tab")
 	if q.Tab != "workloads" && q.Tab != "namespaces" && q.Tab != "nodes" {
 		q.Tab = "workloads"
@@ -59,8 +59,7 @@ func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values,
 	q.WorkURL = base + "&tab=workloads"
 	q.NamespaceURL = base + "&tab=namespaces"
 	q.NodeURL = base + "&tab=nodes"
-	rows := groups[q.Tab]
-	q.Matches = len(rows)
+	q.Matches = counts[q.Tab]
 	q.Pages = (q.Matches + limit - 1) / limit
 	q.Page, _ = strconv.Atoi(query.Get("page"))
 	if q.Page < 1 || q.Page > q.Pages {
@@ -71,7 +70,26 @@ func queueFor(scan *clusterScan, all, filtered []warRoomIssue, query url.Values,
 	if q.Last > 0 {
 		q.First = start + 1
 	}
-	q.Rows = rows[start:q.Last]
+	q.Rows = make([]warRoomIssue, 0, q.Last-start)
+	index := 0
+	for _, f := range filtered {
+		tab := "workloads"
+		if f.IsNode {
+			tab = "nodes"
+		} else if isNamespaceFinding(f) {
+			tab = "namespaces"
+		}
+		if tab != q.Tab {
+			continue
+		}
+		if index >= start && index < q.Last {
+			q.Rows = append(q.Rows, f)
+		}
+		index++
+		if index >= q.Last {
+			break
+		}
+	}
 	for i := range q.Rows {
 		q.Rows[i].Rank = q.First + i
 	}

@@ -1036,6 +1036,8 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	backURL := "/warroom?cluster=" + url.QueryEscape(ctx)
 	if from == "incidents" {
 		backURL = "/incidents?cluster=" + url.QueryEscape(ctx)
+	} else if returned := srv.warRoomReturn(r.URL.Query().Get("return")); returned != "" {
+		backURL = returned
 	}
 	data := investigationPageData{
 		investigationSidebarFields: srv.buildInvestigationSidebar(ctx, scan, from),
@@ -1046,6 +1048,9 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 		ScannedAtMs:                time.Now().UnixMilli(),
 	}
 	data.investigationTabs = srv.buildInvestigationTabs(ctx, scan, issueType, namespace, podName, nodeName, from)
+	if returned := srv.warRoomReturn(r.URL.Query().Get("return")); returned != "" && from != "incidents" {
+		data.investigationTabs = withInvestigationReturn(data.investigationTabs, returned)
+	}
 	if nodeName != "" || namespaceScopedTypes[issueType] {
 		// Node and namespace pages show the last scan, not a live read, so
 		// their freshness is the last successful scan.

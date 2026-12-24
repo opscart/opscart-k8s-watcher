@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -44,6 +43,8 @@ func (srv *server) handleWarRoom(w http.ResponseWriter, r *http.Request) {
 // ── War Room helpers ──────────────────────────────────────────────────────────
 
 type warRoomIssue struct {
+	Cluster           string    `json:"-"`
+	Order             int       `json:"-"`
 	Severity          string    `json:"severity"`
 	Type              string    `json:"type"`
 	Namespace         string    `json:"namespace"`
@@ -71,43 +72,10 @@ type warRoomIssue struct {
 	// AIHref links to this issue's AI Analysis tab on the Investigation page.
 	// Supported issues retain this link when AI is disabled so the page can
 	// explain setup; it is never part of the War Room JSON API.
-	AIHref       string `json:"-"`
-	AIConfigured bool   `json:"-"`
-}
-
-type warRoomPageData struct {
-	ClusterName        string
-	ActiveCtx          string
-	StatusDesc         string
-	DashURL            string
-	Queue              roomQueue
-	ScannedAtMs        int64
-	Sidebar            template.HTML
-	TotalIssues        int
-	IncidentsHref      string
-	ResetURL           string
-	Query              string
-	Severity           string
-	Type               string
-	Limit              int
-	FilterActive       bool
-	Classifications    []warRoomFilterOption
-	ShowingStatus      string
-	Briefing           string
-	ActiveCritical     int
-	AffectedWorkloads  int
-	OldestActive       int
-	HasOldestActive    bool
-	OldestActiveLabel  string
-	OldestActiveHref   string
-	HighestRestarts    int
-	HasHighestRestarts bool
-	NamespaceFindings  int
-}
-
-type warRoomFilterOption struct {
-	Value string
-	Label string
+	AIHref         string `json:"-"`
+	AIConfigured   bool   `json:"-"`
+	ReturnURL      string `json:"-"`
+	KubectlContext string `json:"-"`
 }
 
 type warRoomStats struct {
@@ -351,6 +319,14 @@ func nodeConditionLabel(issue warRoomIssue) string {
 // ── War Room page ─────────────────────────────────────────────────────────────
 
 func (srv *server) handleWarRoomPage(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("scope") {
+		if r.URL.Query().Get("scope") != "all" || len(r.URL.Query()["scope"]) != 1 || r.URL.Query().Has("cluster") || len(srv.clusterList) < 2 {
+			http.Error(w, "invalid War Room scope", http.StatusBadRequest)
+			return
+		}
+		srv.handleAllWarRoomPage(w, r)
+		return
+	}
 	if canonical, changed := canonicalWarRoomQuery(r.URL.Query()); changed {
 		target := "/warroom"
 		if encoded := canonical.Encode(); encoded != "" {
@@ -411,69 +387,9 @@ func renderWarRoomPageWithAI(scan *clusterScan, activeCtx string, clusterList []
 	enrichWarRoomAIHrefs(allIssues, scan, activeCtx, db)
 	for i := range allIssues {
 		allIssues[i].AIConfigured = aiConfigured
+		allIssues[i].Cluster = activeCtx
 	}
-	stats := warRoomStatsFor(allIssues, activeCtx)
-	// The critical figure is the live definition shared with the sidebar badge,
-	// Cluster Overview and Fleet (countCriticalIssues): findings in this scan.
-	// Retained open node incidents stay in the list below but are not counted
-	// here, so the banner and badge agree for the same snapshot.
-	stats.activeCritical = countCriticalIssues(scan)
-	qText := strings.TrimSpace(query.Get("q"))
-	severity := strings.ToLower(strings.TrimSpace(query.Get("severity")))
-	issueType := strings.TrimSpace(query.Get("type"))
-	limit := parseWarRoomLimit(query.Get("limit"))
-	filtered := filterWarRoomIssues(allIssues, qText, severity, issueType)
-	queue := queueFor(scan, allIssues, filtered, query, withWarRoomQuery("/warroom", activeCtx, qText, severity, issueType, limit), limit)
-
-	var scannedAtMs int64
-	clusterName := displayName(activeCtx)
-	if scan != nil && scan.report != nil {
-		scannedAtMs = scan.report.Timestamp.UnixMilli()
-		clusterName = scan.report.ClusterName
-	}
-
-	clusterQ := ""
-	if activeCtx != "" {
-		clusterQ = "?cluster=" + url.QueryEscape(activeCtx)
-	}
-	filterActive := qText != "" || severity != "" || issueType != "" || limit != 9
-	classifications := uniqueClassifications(allIssues)
-	status := fmt.Sprintf("Showing %d prioritized incident%s", len(queue.Rows), plural(len(queue.Rows)))
-	if queue.Tab == "namespaces" {
-		status = fmt.Sprintf("Showing %d namespace finding%s", len(queue.Rows), plural(len(queue.Rows)))
-	}
-	if queue.Tab == "nodes" {
-		status = fmt.Sprintf("Showing %d node finding%s", len(queue.Rows), plural(len(queue.Rows)))
-	}
-	briefing := buildWarRoomBriefing(stats)
-
-	data := warRoomPageData{
-		ClusterName:   clusterName,
-		ActiveCtx:     activeCtx,
-		StatusDesc:    fmt.Sprintf("%d issue(s) detected", len(allIssues)),
-		DashURL:       "/" + clusterQ,
-		Queue:         queue,
-		ScannedAtMs:   scannedAtMs,
-		Sidebar:       template.HTML(buildSidebar("warroom", activeCtx, clusterName, clusterList, countCriticalIssues(scan))),
-		TotalIssues:   len(allIssues),
-		IncidentsHref: withWarRoomQuery("/incidents", activeCtx, qText, severity, issueType, limit),
-		ResetURL:      "/warroom" + clusterQ,
-		Query:         qText, Severity: severity, Type: issueType, Limit: limit,
-		FilterActive: filterActive, Classifications: classifications,
-		ShowingStatus: status, Briefing: briefing,
-		ActiveCritical: stats.activeCritical, AffectedWorkloads: stats.affectedWorkloads,
-		OldestActive: stats.oldest, HasOldestActive: stats.hasOldest,
-		OldestActiveLabel: stats.oldestLabel, OldestActiveHref: stats.oldestHref,
-		HighestRestarts: stats.highestRestarts, HasHighestRestarts: stats.hasHighestRestarts,
-		NamespaceFindings: stats.namespaceFindings,
-	}
-
-	var buf strings.Builder
-	if err := getWarRoomTmpl().Execute(&buf, data); err != nil {
-		log.Printf("warroom template: %v", err)
-		return ""
-	}
-	return buf.String()
+	return renderWarRoomIssues(allIssues, scan, nil, activeCtx, clusterList, query, false, "", nil, 0, 0, 0)
 }
 
 // enrichWarRoomAIHrefs sets AIHref on every issue that has a currently
@@ -611,24 +527,26 @@ func filterWarRoomIssues(issues []warRoomIssue, query, severity, issueType strin
 	needle := strings.ToLower(query)
 	var filtered []warRoomIssue
 	for _, issue := range issues {
-		if severity != "" && issue.Severity != severity {
+		if !warRoomIssueMatches(issue, needle, severity, issueType) {
 			continue
-		}
-		if issueType != "" && issue.Type != issueType {
-			continue
-		}
-		if needle != "" {
-			haystack := strings.ToLower(strings.Join([]string{
-				issue.WorkloadKind, issue.WorkloadName, issue.Resource, issue.Namespace,
-				issue.Classification, issue.Container,
-			}, " "))
-			if !strings.Contains(haystack, needle) {
-				continue
-			}
 		}
 		filtered = append(filtered, issue)
 	}
 	return filtered
+}
+
+func warRoomIssueMatches(issue warRoomIssue, needle, severity, issueType string) bool {
+	if severity != "" && issue.Severity != severity || issueType != "" && issue.Type != issueType {
+		return false
+	}
+	if needle == "" {
+		return true
+	}
+	haystack := strings.ToLower(strings.Join([]string{
+		issue.WorkloadKind, issue.WorkloadName, issue.Resource, issue.Namespace,
+		issue.Classification, issue.Container, issue.Cluster, issue.Message,
+	}, " "))
+	return strings.Contains(haystack, needle)
 }
 
 func uniqueClassifications(issues []warRoomIssue) []warRoomFilterOption {
@@ -653,7 +571,7 @@ func warRoomStatsFor(issues []warRoomIssue, activeCtx string) warRoomStats {
 			if !stats.hasOldest || incidentAgeDays > stats.oldest {
 				stats.oldest, stats.hasOldest = incidentAgeDays, true
 				stats.oldestLabel = topIssueResourceLabel(issue.Resource, issue.Namespace, issue.Type)
-				stats.oldestHref = warRoomIssueURL(issue, activeCtx)
+				stats.oldestHref = withWarRoomReturn(warRoomIssueURL(issue, issueCluster(issue, activeCtx)), issue.ReturnURL)
 			}
 		}
 		if isNamespaceFinding(issue) {
@@ -668,7 +586,7 @@ func warRoomStatsFor(issues []warRoomIssue, activeCtx string) warRoomStats {
 			}
 		}
 		if !issue.IsNode && issue.WorkloadName != "" {
-			workloads[issue.Namespace+"\x00"+issue.WorkloadKind+"\x00"+issue.WorkloadName] = true
+			workloads[issue.Cluster+"\x00"+issue.Namespace+"\x00"+issue.WorkloadKind+"\x00"+issue.WorkloadName] = true
 		}
 		if issue.RestartCount > 0 && (!stats.hasHighestRestarts || issue.RestartCount > stats.highestRestarts) {
 			stats.highestRestarts, stats.hasHighestRestarts = issue.RestartCount, true
@@ -752,6 +670,7 @@ func getWarRoomTmpl() *template.Template {
 }
 
 func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
+	activeCtx = issueCluster(issue, activeCtx)
 	if issue.Severity == "" {
 		issue.Severity = "critical"
 	}
@@ -782,12 +701,15 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf(`<article class="wr-card %s %s%s">`, sc, "wr-type-"+strings.ReplaceAll(issue.Type, "_", "-"), cardClass))
+	sb.WriteString(fmt.Sprintf(`<article class="wr-card %s %s%s">`, sc, "wr-type-"+template.HTMLEscapeString(strings.ReplaceAll(issue.Type, "_", "-")), cardClass))
 	sb.WriteString(`<div class="wr-top">`)
 	if issue.Rank > 0 {
 		sb.WriteString(fmt.Sprintf(`<span class="rank-badge">#%d</span>`, issue.Rank))
 	}
 	sb.WriteString(fmt.Sprintf(`<span class="badge %s">%s</span></div>`, sc, template.HTMLEscapeString(bl)))
+	if issue.ReturnURL != "" {
+		sb.WriteString(fmt.Sprintf(`<div class="wr-cluster" title="%s">Cluster: %s</div>`, template.HTMLEscapeString(issue.Cluster), template.HTMLEscapeString(displayName(issue.Cluster))))
+	}
 	sb.WriteString(fmt.Sprintf(`<div class="wr-name" title="%s">%s</div>`, template.HTMLEscapeString(identity), template.HTMLEscapeString(issue.QueueTitle())))
 	if issue.WorkloadKind != "" && !issue.IsNode && !isNamespaceFinding(issue) {
 		sb.WriteString(`<div class="wr-kind">` + template.HTMLEscapeString(issue.WorkloadKind) + ` · ` + template.HTMLEscapeString(issue.Namespace) + `</div>`)
@@ -826,7 +748,11 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 		sb.WriteString(fmt.Sprintf(`<div class="wr-reason">%s</div>`, template.HTMLEscapeString(issue.Message)))
 	}
 	if issue.Rank > 0 && !isNamespaceFinding(issue) && !issue.IsNode {
-		sb.WriteString(`<div class="wr-why"><strong>Why this rank?</strong><p>Severity first, then restart count within the same severity. Ties keep scan order.</p></div>`)
+		if issue.ReturnURL != "" {
+			sb.WriteString(`<div class="wr-why"><strong>Why this rank?</strong><p>Severity first, then restart count within the same severity. Ties use cluster and issue identity.</p></div>`)
+		} else {
+			sb.WriteString(`<div class="wr-why"><strong>Why this rank?</strong><p>Severity first, then restart count within the same severity. Ties keep scan order.</p></div>`)
+		}
 	}
 	sb.WriteString(`<footer class="wr-actions">`)
 	// Investigate button — links to investigation page
@@ -834,6 +760,10 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 		label := "Investigate →"
 		if issue.IsNode {
 			label = "View node health →"
+		}
+		investigationHref = withWarRoomReturn(investigationHref, issue.ReturnURL)
+		if issue.ReturnURL != "" {
+			investigationHref = template.HTMLEscapeString(investigationHref)
 		}
 		sb.WriteString(fmt.Sprintf(
 			`<a class="investigate-btn" href="%s">%s</a>`,
@@ -846,17 +776,35 @@ func renderWarRoomCard(issue warRoomIssue, activeCtx string) string {
 		}
 		sb.WriteString(fmt.Sprintf(
 			`<a class="ai-chip" href="%s" title="%s"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" style="vertical-align:-2px"><path d="M12 3 L14.1 9.9 L21 12 L14.1 14.1 L12 21 L9.9 14.1 L3 12 L9.9 9.9 Z"/></svg> %s</a>`,
-			template.HTMLEscapeString(issue.AIHref), title, label))
+			template.HTMLEscapeString(withWarRoomReturn(issue.AIHref, issue.ReturnURL)), title, label))
 	}
 	sb.WriteString(`</footer>`)
-	if issue.KubectlCmd != "" {
-		sb.WriteString(`<div class="wr-cmd"><strong>kubectl command</strong><button type="button" class="copy-btn" aria-live="polite">Copy</button><code>` + template.HTMLEscapeString(scopedRoomCommand(issue.KubectlCmd, activeCtx)) + `</code></div>`)
+	if issue.KubectlCmd != "" && (issue.ReturnURL == "" || issue.KubectlContext != "") {
+		context := activeCtx
+		if issue.ReturnURL != "" {
+			context = issue.KubectlContext
+		}
+		sb.WriteString(`<div class="wr-cmd"><strong>kubectl command</strong><button type="button" class="copy-btn" aria-live="polite">Copy</button><code>` + template.HTMLEscapeString(scopedRoomCommand(issue.KubectlCmd, context)) + `</code></div>`)
 	}
 	if href := warRoomIssueURL(issue, activeCtx); href != "/warroom" && !issue.IncidentFirstSeen.IsZero() && !issue.IsNode && !isNamespaceFinding(issue) {
-		sb.WriteString(`<a class="timeline-link" href="` + template.HTMLEscapeString(href) + `#incident-timeline">View timeline →</a>`)
+		sb.WriteString(`<a class="timeline-link" href="` + template.HTMLEscapeString(withWarRoomReturn(href, issue.ReturnURL)) + `#incident-timeline">View timeline →</a>`)
 	}
 	sb.WriteString(`</article>`)
 	return sb.String()
+}
+
+func issueCluster(issue warRoomIssue, fallback string) string {
+	if issue.Cluster != "" {
+		return issue.Cluster
+	}
+	return fallback
+}
+
+func withWarRoomReturn(href, returnURL string) string {
+	if returnURL == "" {
+		return href
+	}
+	return href + "&return=" + url.QueryEscape(returnURL)
 }
 
 func warRoomIssueURL(issue warRoomIssue, activeCtx string) string {
