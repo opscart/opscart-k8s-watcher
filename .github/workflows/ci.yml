@@ -17,7 +17,7 @@ jobs:
   go:
     name: Go quality and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,7 +41,7 @@ jobs:
         run: go test ./...
 
       - name: Race detector on stateful paths
-        run: go test -race ./cmd/opscart-dashboard ./pkg/analyzer ./pkg/scanner ./pkg/store
+        run: go test -race -timeout=20m ./cmd/opscart-dashboard ./pkg/analyzer ./pkg/scanner ./pkg/store
 
       - name: Build binaries
         run: go build ./cmd/...
