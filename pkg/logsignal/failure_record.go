@@ -50,6 +50,8 @@ type report struct {
 	banner          bool // an error record without a message, which follows on plain lines
 	message         bool // the last line was an exception's message, before its frames
 	tail            int  // plain lines that may still belong to a traceback's message
+	labels          int  // labelled lines that may still belong to an exception
+	details         []string
 }
 
 var (
@@ -134,7 +136,12 @@ func segment(lines []logLine) []*report {
 			}
 			continue
 		}
-		if cur != nil && (cur.continues(l.text, t) || cur.message && messageLine(lines[i:])) {
+		if cur != nil && cur.labels > 0 && !appPrefix.MatchString(t) && detailOf(l.text, t) {
+			cur.detail(i, t)
+			continue
+		}
+		alone := cur != nil && cur.informational && !cur.awaiting && detached(lines[i:])
+		if cur != nil && !alone && (cur.continues(l.text, t) || cur.message && messageLine(lines[i:])) {
 			cur.add(i, l.text, t)
 			continue
 		}
@@ -146,7 +153,7 @@ func segment(lines []logLine) []*report {
 		_, inline := inlineThrowable(t)
 		// A JSON record carries its exception in its own fields.
 		cur.expectThrowable = (appPrefix.MatchString(t) && !inline && t[0] != '{') || crashLocation.MatchString(t)
-		sev := reportSeverity(t)
+		sev := headerSeverity(t)
 		cur.informational = sev == severityInformational
 		cur.banner = sev == severityError && t[0] != '{' && recordBody(t) == ""
 		cur.add(i, l.text, t)
@@ -228,8 +235,23 @@ func (r *report) continues(raw, t string) bool {
 	return false
 }
 
+// detail keeps a labelled line apart from the exception's message.
+func (r *report) detail(i int, t string) {
+	r.last = i
+	r.labels--
+	r.tail = max(r.tail-1, 0)
+	r.details = append(r.details, t)
+}
+
 func (r *report) add(i int, raw, t string) {
 	r.last = i
+	exception := throwableHead.MatchString(t) || r.python && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t)
+	switch {
+	case exception:
+		r.labels = maxDetailLines
+	case frameStart.MatchString(t), pythonMarker.MatchString(t):
+		r.labels = 0
+	}
 	r.tail = max(r.tail-1, 0)
 	r.message = throwableHead.MatchString(t) || chainMarker.MatchString(t) || r.message && !frameStart.MatchString(t)
 	if len(r.lines) < maxReportLines {

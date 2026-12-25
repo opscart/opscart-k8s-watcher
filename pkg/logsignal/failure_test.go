@@ -118,6 +118,22 @@ func TestFailureFormats(t *testing.T) {
 			"app.errors.StartupAborted: could not start worker"},
 			want{exception: "ConnectionRefusedError", outer: "app.errors.StartupAborted", chain: 2,
 				condition: investigation.ConditionRefused, subject: "connection", file: "db.py", line: 12}},
+		{"python first exception without a reason", []string{
+			"Traceback (most recent call last):",
+			`  File "/srv/ferry/slots.py", line 8, in take`,
+			"ferry.slots.NoSlot",
+			"During handling of the above exception, another exception occurred:",
+			"Traceback (most recent call last):",
+			`  File "/srv/ferry/main.py", line 50, in <module>`,
+			"    board()",
+			`  File "/srv/ferry/slots.py", line 11, in take`,
+			"ferry.errors.BoardingClosed: deck 3 is full until noon"},
+			want{exception: "ferry.errors.BoardingClosed", chain: 2, file: "slots.py", line: 11, uncaught: true}},
+		{"python package name with a digit", []string{
+			"Traceback (most recent call last):",
+			`  File "/srv/ferry/db.py", line 5, in open`,
+			"ferry3db.TideError: tide table is locked"},
+			want{exception: "TideError", file: "db.py", line: 5, uncaught: true}},
 		{"dotnet aggregate with inner exceptions", []string{
 			"Unhandled exception. System.AggregateException: One or more errors occurred. (Queue binding failed)",
 			" ---> System.InvalidOperationException: Queue binding failed",

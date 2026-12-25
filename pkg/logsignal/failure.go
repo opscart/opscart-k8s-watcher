@@ -34,6 +34,7 @@ type failure struct {
 	kind      investigation.FailureKind
 	exception string
 	outer     string
+	inner     string // raised before exception, without a message of its own
 	chain     int
 	operation string
 	code      string
@@ -49,10 +50,21 @@ type failure struct {
 	vague     bool   // an error record that names no operation and no known condition
 	// unlabelled: stated on the last plain output of a failed run (terminal_output.go)
 	unlabelled bool
-	continued  bool // the application did ordinary work after its latest report
+	// guarded: its message is released like plain output, not like the
+	// message of a record every reader knows as an error.
+	guarded bool
+	// unqualified: the exception's package was not safe to show.
+	unqualified bool
+	// A failed operation no record marks as an error (failure_operation.go).
+	unmarked  bool // its record has no level
+	repeated  bool // it kept failing, and no later record says it works
+	peer      string
+	stands    investigation.Condition // what its wording says, when no condition word does
+	continued bool                    // the application did ordinary work after its latest report
 
 	first, end  int // first line of its first report; line after its latest report
 	at          time.Time
+	last        time.Time // of its latest report; zero when unknown
 	dated       bool
 	count       int
 	phase       investigation.FailurePhase
@@ -85,6 +97,9 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 	var works []workRecord // before the application stops
 	for _, r := range segment(lines) {
 		f, ok := readReport(r.lines)
+		if code := detailedCode(r.details); ok && code != "" {
+			f.code = code // stated under the exception as its code
+		}
 		if !ok {
 			header := strings.ToLower(strings.TrimSpace(r.lines[0]))
 			done := len(lifecycle([]byte(header))) > 0 && !gracefulShutdown.MatchString(header) || startupDone.MatchString(header)
@@ -94,7 +109,7 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 			if !stopping && (done || workText.MatchString(header)) {
 				works = append(works, workRecord{line: r.first, header: header, done: done})
 			}
-			if recoveryText.MatchString(header) && !stopping {
+			if recoveryText.MatchString(header) && !attempt.MatchString(header) && !stopping {
 				recoveries = append(recoveries, recovery{first: r.first, words: contentWords(header)})
 			}
 			continue
@@ -123,6 +138,9 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 		}
 		f.first, f.end, f.count, f.partial = r.first, r.last+1, 1, f.partial || r.partial
 		f.at, f.dated = lines[r.first].at, lines[r.first].dated
+		if f.dated {
+			f.last = f.at
+		}
 		f.words = contentWords(text)
 		key := f.key()
 		i, seen := index[key]
@@ -142,6 +160,9 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 		out[i].continued = worked >= out[i].end
 	}
 	out, output = withClosing(lines, out, ending)
+	if out = withOperations(lines, out, ending); !unexplained(out) || slices.ContainsFunc(out, func(f failure) bool { return f.repeated && f.disposition == investigation.DispositionNone }) {
+		output = nil
+	}
 	if len(out) > MaxFailures {
 		omitted = len(out) - MaxFailures
 		out = append(out[:MaxFailures/2:MaxFailures/2], out[len(out)-MaxFailures/2:]...)
@@ -157,15 +178,23 @@ func readReport(lines []string) (failure, bool) {
 	if f, ok, structured := structuredFailure(header); structured {
 		return f, ok
 	}
+	lines, own := plainReport(lines)
+	if own {
+		header = lines[0]
+	}
 	sev := reportSeverity(header)
 	if sev == severityInformational {
 		return raisedFailure(maskReport(lines)) // an exit report names its exception whatever its level
 	}
 	lines = maskReport(lines)
 	f, ok := textFailure(lines)
+	if !ok && own {
+		f, ok = rejectedValue(strings.TrimSpace(lines[0]))
+	}
 	if !ok {
 		return failure{}, false
 	}
+	f.guarded = own && f.exception == ""
 	f.warning = sev == severityWarning
 	return f, true
 }
@@ -275,6 +304,11 @@ func chainFailure(lines []string) (failure, bool) {
 	f := failure{format: c.format, kind: investigation.KindException, exception: safeType(root.typ),
 		chain: len(links), file: root.file, line: root.line, selected: root.msg, code: errorLabel(root.code)}
 	if f.exception == "" {
+		// A package name that cannot be told from a generated value is
+		// dropped; the type's own name still says what was raised.
+		f.exception, f.unqualified = safeType(simpleName(root.typ)), true
+	}
+	if f.exception == "" {
 		return failure{}, false
 	}
 	if len(links) > 1 {
@@ -295,6 +329,9 @@ func chainFailure(lines []string) (failure, bool) {
 		}
 	}
 	if appPrefix.MatchString(header) {
+		if c.stray && len(links) == 1 {
+			f.file, f.line = "", 0 // another writer's frames surround it: none is known to be its own
+		}
 		body := recordBody(header)
 		if start, ok := inlineThrowable(body); ok {
 			body = strings.TrimRight(body[:start], " :;[(-")
@@ -393,7 +430,7 @@ func (f *failure) merge(g failure) {
 		f.context = append(f.context, g.selected)
 	}
 	f.vague = f.vague && g.vague
-	f.end = g.end
+	f.end, f.last = g.end, later(f.last, g.last)
 	f.uncaught = f.uncaught || g.uncaught
 	if f.disposition != g.disposition {
 		f.disposition = investigation.DispositionNone // reported both ways: not settled by the log
@@ -432,7 +469,10 @@ func (f failure) condition() (investigation.Condition, string) {
 		}
 		return c, ""
 	}
-	return codeConditions[f.code], ""
+	if c := codeConditions[f.code]; c != investigation.ConditionNone {
+		return c, ""
+	}
+	return f.stands, ""
 }
 
 // message is the text that explains the failure.
@@ -446,7 +486,7 @@ func (f failure) message() string {
 // standing is what kind of report the messages of f come from.
 func (f failure) standing() standing {
 	switch {
-	case f.unlabelled:
+	case f.unlabelled, f.guarded:
 		return printed
 	case f.exception != "":
 		return thrown
@@ -461,6 +501,9 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 	host, entity := failingHost(f.selected)
 	for i := 0; i < len(f.context) && host == ""; i++ {
 		host, entity = failingHost(f.context[i]) // the report names the peer elsewhere
+	}
+	if f.peer != "" {
+		host, entity = f.peer, ""
 	}
 	reason := s.reportedReason(f.message(), f.wrapper, f.exception, f.standing())
 	f.releaseFields(&host, &entity)
@@ -491,7 +534,8 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 		Failure: investigation.FailureDetail{Format: f.format, Kind: f.kind, Outer: f.outer, Chain: f.chain,
 			Phase: f.phase, Condition: cond, Subject: subject, Entity: entity, Uncaught: f.uncaught,
 			Warning: f.warning, Partial: f.partial, Disposition: f.disposition, Vague: f.vague,
-			Unlabelled: f.unlabelled, Continued: f.continued,
+			Unlabelled: f.unlabelled, Continued: f.continued, Inner: f.inner,
+			Unmarked: f.unmarked, Repeated: f.repeated, LastAt: f.last,
 			Reported: reason, Named: named, Statement: stated}}
 }
 

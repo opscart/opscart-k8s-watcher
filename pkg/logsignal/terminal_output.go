@@ -184,7 +184,7 @@ func closingFailure(output []closingLine) (failure, bool) {
 	var parts []string
 	lead := -1
 	for i, l := range output {
-		parts = append(parts, l.text)
+		parts = append(parts, contextGroup.ReplaceAllString(l.text, "")) // client settings are not what failed
 		if lead < 0 && statesClosing(l.text) {
 			lead = i
 		}
@@ -195,6 +195,7 @@ func closingFailure(output []closingLine) (failure, bool) {
 	}
 	masked := maskMessage(text)
 	f, _ := recordFailure(masked, true)
+	f.connecting(masked)
 	if start, ok := inlineThrowable(output[lead].text); ok {
 		if c, ok := chainFailure([]string{maskMessage(output[lead].text[start:])}); ok {
 			f.exception, f.kind, f.code, f.vague = c.exception, c.kind, c.code, false

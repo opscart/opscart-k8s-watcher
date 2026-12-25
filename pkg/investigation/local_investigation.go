@@ -125,9 +125,10 @@ var localRules = []func(Case) (Result, bool, error){DiagnoseRoute, DiagnoseToken
 // rules to in.Case and combines their findings by structured evidence:
 //
 //   - An application finding about the run that the container's status
-//     reports as its latest is a failure mechanism of that run; one about an
-//     earlier run is historical; one whose run cannot be confirmed is kept
-//     with that limit.
+//     reports as its latest is a failure mechanism of that run, and so is
+//     one about the run that ended before it when the operator selected that
+//     run (selected_run.go); one about any other earlier run is historical;
+//     one whose run cannot be confirmed is kept with that limit.
 //   - An application finding and a Kubernetes mechanism of the same verified
 //     run are related as possible, in a finding of their own whose cause
 //     stays unverified, with the check that would establish it. Different
@@ -165,6 +166,7 @@ func DiagnoseLocal(in LocalInput) (Local, error) {
 			l.adopt(r)
 		}
 	}
+	l.raiseSelectedEnd()
 	l.relate()
 	l.coverLogChecks()
 	l.readGaps()
@@ -259,8 +261,8 @@ func (l *localDiagnosis) adopt(r Result) {
 	index := map[string]int{}
 	for _, f := range r.Findings {
 		t, limit := l.placement(f)
-		if limit != "" && !slices.ContainsFunc(f.Limits, func(g Gap) bool { return g.Code == limit }) {
-			f.Limits = append(slices.Clone(f.Limits), Gap{Code: limit})
+		if limit.Code != "" && !slices.ContainsFunc(f.Limits, func(g Gap) bool { return g.Code == limit.Code }) {
+			f.Limits = append(slices.Clone(f.Limits), limit)
 		}
 		index[f.ID] = l.find(t, f)
 		l.apps = append(l.apps, index[f.ID])
@@ -288,18 +290,19 @@ func (l *localDiagnosis) logObservation(f Finding) (Observation, bool) {
 }
 
 // placement ranks an application finding by the run its log observation
-// came from, against the latest run the container's status reports.
-func (l *localDiagnosis) placement(f Finding) (tier, GapCode) {
+// came from, against the latest run the container's status reports. The
+// limit of a selected past run (selectedPast) cites the newer run's state.
+func (l *localDiagnosis) placement(f Finding) (tier, Gap) {
 	o, ok := l.logObservation(f)
 	if !ok {
-		return tierSupporting, GapRunUnconfirmed
+		return tierSupporting, gap(GapRunUnconfirmed)
 	}
 	cv := l.containerOf(o.Target)
 	switch {
 	case cv == nil && l.otherPodCurrent(o.Target):
-		return tierHistorical, GapReplacedPod
+		return tierHistorical, gap(GapReplacedPod)
 	case cv == nil:
-		return tierSupporting, GapRunUnconfirmed
+		return tierSupporting, gap(GapRunUnconfirmed)
 	}
 	latest := cv.running()
 	if latest == nil {
@@ -307,11 +310,13 @@ func (l *localDiagnosis) placement(f Finding) (tier, GapCode) {
 	}
 	switch id := o.Target.Run.ContainerID; {
 	case latest == nil || id == "" || latest.Target.Run.ContainerID == "":
-		return tierSupporting, GapRunUnconfirmed
-	case id != latest.Target.Run.ContainerID:
-		return tierHistorical, GapPreviousRun
+		return tierSupporting, gap(GapRunUnconfirmed)
+	case id == latest.Target.Run.ContainerID:
+		return tierMechanism, Gap{}
+	case l.selectedPast(cv, o.Target):
+		return tierMechanism, gap(GapPreviousRun, *latest)
 	}
-	return tierMechanism, ""
+	return tierHistorical, gap(GapPreviousRun)
 }
 
 // containerOf finds the container a target names in a current or replaced

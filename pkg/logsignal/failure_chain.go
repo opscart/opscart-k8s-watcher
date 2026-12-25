@@ -32,6 +32,7 @@ type chain struct {
 	format investigation.FailureFormat
 	code   string // an explicit code property, as Node's "code: 'ECONNREFUSED'"
 	frames int
+	stray  bool // a frame came before any exception
 }
 
 var (
@@ -243,6 +244,7 @@ func (c *chain) frame(t string, cur int) bool {
 		return false
 	}
 	c.frames++
+	c.stray = c.stray || len(c.links) == 0
 	file, line := "", ""
 	switch {
 	case jvmFrame.MatchString(t):

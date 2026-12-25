@@ -26,7 +26,8 @@ const ActionConfirmRecovered ActionCode = "confirm_failure_recovered"
 
 // impacts are the draft Kubernetes findings that show how primary p
 // affects its pod and container, in priority order: current, not
-// application-sourced, not the primary and not a relationship.
+// application-sourced, not the primary, not a relationship and not the state
+// of a run that followed the selected one.
 func (l *localDiagnosis) impacts(order []int, p int) []int {
 	primary, r := l.findings[p], l.priority()
 	var out []int
@@ -34,7 +35,8 @@ func (l *localDiagnosis) impacts(order []int, p int) []int {
 		f := l.findings[i]
 		switch {
 		case i == p, f.tier == tierHistorical, f.Code == FindingSameRun, r.log(f.Finding) != nil,
-			f.Target.PodUID != primary.Target.PodUID && f.Target.PodUID != "":
+			f.Target.PodUID != primary.Target.PodUID && f.Target.PodUID != "",
+			l.aboutOtherRun(f.Finding, primary.Finding):
 			continue
 		case f.Target.Container != "" && primary.Target.Container != "" && f.Target.Container != primary.Target.Container:
 			continue

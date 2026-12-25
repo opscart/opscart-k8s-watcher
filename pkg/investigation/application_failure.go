@@ -1,6 +1,9 @@
 package investigation
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // CodeApplicationFailure is one failure the application reported in its own
 // log: an exception, a traceback, a panic or an error record that states a
@@ -99,6 +102,19 @@ type FailureDetail struct {
 	// run that Kubernetes reports as failed, and states a problem.
 	Unlabelled bool `json:"-"`
 	Continued  bool `json:"-"` // the application reported ordinary work after it
+	// Inner is the exception type the reported one was raised after or from,
+	// when that one carries no reason of its own.
+	Inner string `json:"-"`
+
+	// Unmarked: its record carries no level, and the run it was read from had
+	// not failed on its own.
+	Unmarked bool `json:"-"`
+	// Repeated: an operation that no record marks as an error failed again and
+	// again in the lines read, and none of them reports it working afterwards.
+	Repeated bool `json:"-"`
+	// LastAt is when it was last reported in the lines read; EvidenceAt of the
+	// observation is the first time.
+	LastAt time.Time `json:"-"`
 
 	Reported ReportedReason `json:"-"`
 	// Statement is what Reported asserts, when its sentence can be read.
@@ -133,7 +149,7 @@ func (f FailureDetail) valid() bool {
 	default:
 		return false
 	}
-	return f.Chain >= 0 && f.Reported.valid() && f.Statement.valid() && (f.Statement == Statement{} || f.Reported.State == ReasonStated) && validToken(f.Named) && validToken(f.Outer) && validToken(f.Subject) && validToken(f.Entity) &&
+	return f.Chain >= 0 && f.Reported.valid() && f.Statement.valid() && (f.Statement == Statement{} || f.Reported.State == ReasonStated) && validToken(f.Named) && validToken(f.Outer) && validToken(f.Inner) && validToken(f.Subject) && validToken(f.Entity) &&
 		(f.Entity == "" || (f.Entity[0] == '/' && !strings.ContainsAny(f.Entity, "?#@")))
 }
 
@@ -162,8 +178,8 @@ const maxOtherFailures = 2
 // failure precedes runtime failures; an unhandled report precedes a handled
 // one; an error precedes a warning; a report that names an operation, a
 // condition or an exception precedes a vague one; and an earlier report
-// precedes a later one. A warning is a candidate only when it reports a startup failure, and
-// a failure the log reports recovered, expected or ignored is never one.
+// precedes a later one. A warning is a candidate only when it reports a
+// startup failure or an operation that kept failing, and a failure the log reports recovered, expected or ignored is never one.
 // Equally ranked independent failures, and earlier lower-ranked ones, are
 // named and recorded as GapMultipleFailures. Frequency never ranks a
 // failure.
@@ -246,7 +262,7 @@ func rankFailures(obs []Observation) (ranking, bool) {
 		switch {
 		case f.Disposition == DispositionRecovered || f.Disposition == DispositionHandled:
 			continue // the log says it did not stay a failure
-		case f.Warning && f.Phase != PhaseStartup:
+		case f.Warning && f.Phase != PhaseStartup && !f.Repeated:
 			continue // a handled warning is context, not a failure to rank
 		}
 		candidates = append(candidates, o)
@@ -315,7 +331,10 @@ func failureSummary(r ranking) string {
 		more = append(more, "Part of the report was outside the log read or over a bound, so an earlier or deeper exception may not be shown.")
 	}
 	if d.Count > 1 {
-		more = append(more, "The same failure was reported "+countText(d.Count)+" times.")
+		more = append(more, "The same failure was reported "+countText(d.Count)+" times"+between(o)+".")
+	}
+	if f.Repeated {
+		more = append(more, "No later line read reports it working; failures outside the lines read are not counted.")
 	}
 	if len(r.others) > 0 {
 		more = append(more, "It also reported "+failureNames(r.others)+"; the log does not show whether one caused another.")
@@ -337,6 +356,15 @@ func failureSummary(r ranking) string {
 		}
 	}
 	return s
+}
+
+// between is when a failure was first and last reported in the lines read.
+func between(o Observation) string {
+	first, last := o.EvidenceAt, o.Detail.Failure.LastAt
+	if first.IsZero() || !last.After(first) {
+		return ""
+	}
+	return " in the lines read, from " + first.UTC().Format("15:04:05") + " to " + last.UTC().Format("15:04:05") + " UTC"
 }
 
 // failureHead is a summary's first sentence: who reported what, where.
@@ -366,6 +394,9 @@ func failureHead(o Observation, short bool) string {
 	}
 	if f.Outer != "" {
 		s += ", reported inside " + simpleType(f.Outer)
+	}
+	if f.Inner != "" {
+		s += ", raised after " + simpleType(f.Inner)
 	}
 	return s + "."
 }
@@ -419,6 +450,10 @@ func failureNoun(f FailureDetail) string {
 		return "a fatal runtime error"
 	case f.Uncaught:
 		return "an unhandled exception"
+	case f.Repeated:
+		return "a repeated failure"
+	case f.Unmarked:
+		return "a failure"
 	case f.Kind == KindErrorRecord:
 		return "an error"
 	}

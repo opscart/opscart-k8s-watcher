@@ -2,6 +2,7 @@ package logsignal
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -116,8 +117,17 @@ func messageHead(line string) string {
 // printedTrace is the exception, message and location of a trace printed
 // inside one line or field, or nothing when lines hold no exception.
 func printedTrace(lines []string) string {
-	f, ok := textFailure(maskReport(lines))
-	if !ok || f.exception == "" {
+	lines = maskReport(lines)
+	f, ok := textFailure(lines)
+	if tbs, python := parsePython(lines); ok && python {
+		// The excerpt names the first exception raised, whichever one explains the failure.
+		i := slices.IndexFunc(tbs, func(tb traceback) bool { return !tb.bare })
+		if i < 0 {
+			return ""
+		}
+		f = failure{exception: tbs[i].typ, selected: tbs[i].msg, file: tbs[i].file, line: tbs[i].line}
+	}
+	if !ok || f.exception == "" || f.unqualified {
 		return ""
 	}
 	out := strings.TrimSpace(f.exception + ": " + f.message())

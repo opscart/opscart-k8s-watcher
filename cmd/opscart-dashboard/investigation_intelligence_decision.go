@@ -94,6 +94,8 @@ func failureBrief(d investigation.Detail) string {
 		s += "."
 	}
 	switch {
+	case f.Repeated:
+		s += " It was reported " + groupDigits(d.Count) + " times in the lines read, and no later line reports it working."
 	case f.Disposition == investigation.DispositionSimulated:
 		s += " The report marks it as simulated, not as an observed failure."
 	case f.Partial:
@@ -118,6 +120,8 @@ func failureKindNoun(f investigation.FailureDetail) string {
 		return "a fatal runtime error"
 	case f.Uncaught:
 		return "an unhandled exception"
+	case f.Repeated, f.Unmarked:
+		return "a failure"
 	}
 	return "an error"
 }
@@ -156,7 +160,13 @@ func (ix intelIndex) impact(primary investigation.Finding, ids []string) []strin
 	}
 	restarts := 0
 	for _, f := range cited {
-		for _, id := range f.Support {
+		ids := slices.Clone(f.Support)
+		for _, g := range f.Limits {
+			if g.Code == investigation.GapPreviousRun {
+				ids = append(ids, g.Support...) // the state of the run that followed
+			}
+		}
+		for _, id := range ids {
 			if o := ix.obs[id]; o.Source == investigation.SourcePodStatus && o.Target.Run.RestartsKnown {
 				restarts = max(restarts, o.Target.Run.Restarts)
 			}
@@ -233,8 +243,36 @@ func (ix intelIndex) impactLabel(f investigation.Finding) string {
 }
 
 // caveat keeps visible that an application-reported primary finding is not
-// shown to cause its Kubernetes impact, unless a relation establishes it.
+// shown to cause its Kubernetes impact, unless a relation establishes it,
+// and that a selected past run's failure is not shown to continue.
 func (ix intelIndex) caveat(primary investigation.Finding, impact []string, relations []diagRelation) string {
+	return strings.TrimSpace(ix.pastRunNote(primary) + " " + ix.causeNote(primary, impact, relations))
+}
+
+// pastRunNote sets a failure of a selected past run apart from the run that
+// followed it, whose state the finding's limit cites.
+func (ix intelIndex) pastRunNote(primary investigation.Finding) string {
+	for _, g := range primary.Limits {
+		if g.Code != investigation.GapPreviousRun || !ix.fromLogs(primary) {
+			continue
+		}
+		for _, id := range g.Support {
+			state := ""
+			switch ix.obs[id].Code {
+			case investigation.CodeRunningReady:
+				state = "running and ready"
+			case investigation.CodeRunningUnready:
+				state = "running but not ready"
+			default:
+				continue
+			}
+			return "Reported by the previous run. The container has since restarted and is " + state + "; this log does not show whether the failure continues."
+		}
+	}
+	return ""
+}
+
+func (ix intelIndex) causeNote(primary investigation.Finding, impact []string, relations []diagRelation) string {
 	if !ix.fromLogs(primary) || len(impact) == 0 {
 		return ""
 	}

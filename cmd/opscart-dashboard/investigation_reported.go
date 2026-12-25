@@ -46,6 +46,9 @@ func newIntelReported(d investigation.Detail) *intelReported {
 	var notes []string
 	switch x.State {
 	case investigation.ReasonStated:
+		if d.Failure.Unmarked {
+			notes = append(notes, "The application did not mark this line as an error.")
+		}
 		if d.Failure.Condition == investigation.ConditionNone {
 			if d.Failure.Unlabelled {
 				notes = append(notes, "This is the last output of the failed run, not a record marked as an error.")

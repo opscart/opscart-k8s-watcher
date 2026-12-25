@@ -23,6 +23,7 @@ type traceback struct {
 	line int
 	typ  string
 	msg  string
+	bare bool // typ lost its package, which was not safe to show
 }
 
 // parsePython reads the chained tracebacks of a report. The first is the
@@ -45,6 +46,9 @@ func parsePython(lines []string) ([]traceback, bool) {
 		case cur.typ == "" && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t):
 			typ, msg, _ := strings.Cut(t, ":")
 			cur.typ, cur.msg, open = safeType(typ), bound(msg), true
+			if cur.typ == "" {
+				cur.typ, cur.bare = safeType(simpleName(typ)), true
+			}
 		case open && t != "" && !pythonMarker.MatchString(t):
 			cur.msg = bound(cur.msg + " " + t) // a message of several lines
 		}
@@ -58,19 +62,38 @@ func parsePython(lines []string) ([]traceback, bool) {
 	return done, len(done) > 0
 }
 
+// explaining is the traceback whose exception says why the program failed:
+// the initiating one, or the first after it with a message when that one has
+// none. Its type, location and message are always taken together, so no
+// exception is shown with the reason of another.
+func explaining(tbs []traceback) int {
+	for i, tb := range tbs {
+		if explains(tb.msg, tb.typ) {
+			return i
+		}
+	}
+	return 0
+}
+
 func pythonFailure(lines []string) (failure, bool) {
 	tbs, ok := parsePython(lines)
 	if !ok {
 		return failure{}, false
 	}
-	first, last := tbs[0], tbs[len(tbs)-1]
+	at := explaining(tbs)
+	first, last := tbs[at], tbs[len(tbs)-1]
 	f := failure{format: investigation.FormatPython, kind: investigation.KindException,
 		exception: first.typ, file: first.file, line: first.line, chain: len(tbs), selected: first.msg}
-	if len(tbs) > 1 && last.typ != first.typ {
+	if last.typ != first.typ {
 		f.outer = last.typ
 	}
+	if at > 0 {
+		f.inner = tbs[0].typ
+	}
 	if len(tbs) > 1 {
-		f.wrapper = last.msg
+		if at < len(tbs)-1 {
+			f.wrapper = last.msg
+		}
 	} else if header := strings.TrimSpace(lines[0]); appPrefix.MatchString(header) {
 		f.wrapper = recordBody(header)
 	}
