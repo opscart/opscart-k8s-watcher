@@ -61,9 +61,10 @@ func diagnoseCombined(subject investigation.Target, ev kubernetesEvidence, acces
 		r := investigation.LogRead{ID: "log" + strconv.Itoa(i+1), Target: t, Outcome: read.outcome,
 			CollectedAt: read.collectedAt, Truncated: read.truncated}
 		if read.outcome == investigation.ReadLines {
-			reading := logsignal.Observe(read.data, logsignal.Read{Target: t, Evidence: r.ID,
-				CollectedAt: read.collectedAt, Truncated: read.truncated, Ending: runEnding(ev, read)})
+			reading := logsignal.Observe(read.data, logContext(ev, read, t, r.ID))
 			obs := reading.Observations
+			checks := environmentChecks(ev, obs)
+			c.Evidence, room = append(c.Evidence, checks...), room-len(checks)
 			if keep := max(room, 0); len(obs) > keep {
 				reading.Omitted += len(obs) - keep
 				obs = obs[len(obs)-keep:]

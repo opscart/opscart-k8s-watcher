@@ -62,6 +62,11 @@ type failure struct {
 	stands    investigation.Condition // what its wording says, when no condition word does
 	continued bool                    // the application did ordinary work after its latest report
 
+	// variable is the environment variable the report says is missing, and
+	// lookup how it shows that (environment_key.go).
+	variable string
+	lookup   investigation.KeyLookup
+
 	first, end  int // first line of its first report; line after its latest report
 	at          time.Time
 	last        time.Time // of its latest report; zero when unknown
@@ -89,14 +94,18 @@ type recovery struct {
 //
 // When the run ended in failure and no report explains it, its last output
 // may (terminal_output.go); output is that text when nothing was read as
-// the failure.
-func extractFailures(lines []logLine, ending Ending) (out []failure, output []closingLine, omitted int) {
+// the failure. Records of the probes' own requests are returned apart.
+func extractFailures(lines []logLine, read Read) (out []failure, probes probeRecords, output []closingLine, omitted int) {
 	starting, started, stopping := false, false, false
 	index := map[string]int{}
 	var recoveries []recovery
 	var works []workRecord // before the application stops
 	for _, r := range segment(lines) {
 		f, ok := readReport(r.lines)
+		if r.first == r.last && f.exception == "" && !f.uncaught && probes.take(read, strings.TrimSpace(plain(r.lines[0])), lines[r.first]) {
+			lines[r.first].read = true
+			continue
+		}
 		if code := detailedCode(r.details); ok && code != "" {
 			f.code = code // stated under the exception as its code
 		}
@@ -106,7 +115,11 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 			started = started || done
 			starting = starting || !done && startingText.MatchString(header)
 			stopping = stopping || shutdownMarker.MatchString(header) || gracefulShutdown.MatchString(header)
-			if !stopping && (done || workText.MatchString(header)) {
+			if request, ok := readRequest(r.lines[0]); ok && request.status > 0 {
+				if !stopping && read.served(request) {
+					works = append(works, workRecord{line: r.first, header: header, done: true})
+				}
+			} else if !stopping && (done || workText.MatchString(header)) {
 				works = append(works, workRecord{line: r.first, header: header, done: done})
 			}
 			if recoveryText.MatchString(header) && !attempt.MatchString(header) && !stopping {
@@ -117,6 +130,7 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 		if f.code == "" {
 			f.code = messageCode(f.message())
 		}
+		f.readVariable()
 		text := strings.ToLower(strings.TrimSpace(r.lines[0]) + " " + strings.Join(f.context, " "))
 		// Each phrase holds one of the words searched for first.
 		switch {
@@ -130,7 +144,7 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 			f.disposition = investigation.DispositionSimulated
 		case containsAny(text, "ignor", "expected", "handled", "without") && handledText.MatchString(text):
 			f.disposition = investigation.DispositionHandled
-		case goesOnAfter(lines, r.last):
+		case goesOnAfter(lines, r.last), f.answered(read.Ending):
 			f.disposition = investigation.DispositionHandled
 		}
 		for i := r.first; i <= r.last; i++ {
@@ -159,15 +173,15 @@ func extractFailures(lines []logLine, ending Ending) (out []failure, output []cl
 		out[i].recover(recoveries)
 		out[i].continued = worked >= out[i].end
 	}
-	out, output = withClosing(lines, out, ending)
-	if out = withOperations(lines, out, ending); !unexplained(out) || slices.ContainsFunc(out, func(f failure) bool { return f.repeated && f.disposition == investigation.DispositionNone }) {
+	out, output = withClosing(lines, out, read.Ending)
+	if out = withOperations(lines, out, read.Ending); !unexplained(out) || slices.ContainsFunc(out, func(f failure) bool { return f.repeated && f.disposition == investigation.DispositionNone }) {
 		output = nil
 	}
 	if len(out) > MaxFailures {
 		omitted = len(out) - MaxFailures
 		out = append(out[:MaxFailures/2:MaxFailures/2], out[len(out)-MaxFailures/2:]...)
 	}
-	return out, output, omitted
+	return out, probes, output, omitted
 }
 
 // readReport reads one report by the first structure that applies. A
@@ -430,6 +444,9 @@ func (f *failure) merge(g failure) {
 		f.context = append(f.context, g.selected)
 	}
 	f.vague = f.vague && g.vague
+	if f.variable != g.variable {
+		f.variable, f.lookup = "", "" // reports of one kind about different names
+	}
 	f.end, f.last = g.end, later(f.last, g.last)
 	f.uncaught = f.uncaught || g.uncaught
 	if f.disposition != g.disposition {
@@ -529,14 +546,14 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 	if f.code != "" && (f.code == named || f.code == stated.Subject) {
 		f.code = "" // a setting's name read as an error code
 	}
-	return investigation.Detail{Exception: f.exception, File: f.file, Line: f.line, Operation: f.operation,
+	return investigation.Detail{Exception: f.exception, File: f.file, Line: f.line, Key: f.variable, Operation: f.operation,
 		Reason: f.code, Host: host, Count: f.count,
 		Failure: investigation.FailureDetail{Format: f.format, Kind: f.kind, Outer: f.outer, Chain: f.chain,
 			Phase: f.phase, Condition: cond, Subject: subject, Entity: entity, Uncaught: f.uncaught,
 			Warning: f.warning, Partial: f.partial, Disposition: f.disposition, Vague: f.vague,
 			Unlabelled: f.unlabelled, Continued: f.continued, Inner: f.inner,
 			Unmarked: f.unmarked, Repeated: f.repeated, LastAt: f.last,
-			Reported: reason, Named: named, Statement: stated}}
+			Named: named, Lookup: f.lookup, FailureText: investigation.FailureText{Reported: reason, Statement: stated}}}
 }
 
 // releaseFields drops from the values derived from the report's messages
@@ -555,6 +572,9 @@ func (f *failure) releaseFields(host, entity *string) {
 	}
 	if verb, object, named := strings.Cut(f.operation, "_"); named && !vouched(object, said) {
 		f.operation = verb
+	}
+	if !vouched(f.variable, said) {
+		f.variable, f.lookup = "", ""
 	}
 	if f.code != "" && !errorForm.MatchString(f.code) && generated(f.code) {
 		f.code = ""

@@ -110,6 +110,9 @@ func (d *diagnosis) terminated(cv *containerView, run Observation) {
 		// The kubelet stopped this run; the probe family states why.
 		support, limits = append(support, kill), nil
 		summary += " A kubelet Killing event for a failed " + kill.Detail.Probe.Kind + " probe falls within this run."
+	} else if p, ok := cv.restartedByProbe(); ok {
+		killed, t = true, max(t, tierSupporting) // probably: the probe finding says why and what is missing
+		summary += patternPhrase(p)
 	}
 	if n, ok := cv.restarts(); ok && n > 1 {
 		summary += " It has restarted " + countText(n) + " times; Kubernetes reports only how the last run ended."

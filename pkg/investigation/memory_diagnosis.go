@@ -55,6 +55,10 @@ func (d *diagnosis) memoryTerminated(cv *containerView, run Observation) int {
 			support, f.Limits, t = append(support, kill), nil, max(t, tierSupporting)
 			f.Summary += " A kubelet Killing event for a failed " + kill.Detail.Probe.Kind + " probe falls within this run."
 		}
+		if p, ok := cv.restartedByProbe(); ok {
+			killed, t = true, max(t, tierSupporting)
+			f.Summary += patternPhrase(p)
+		}
 		f.Support, f.Strength = ids(support...), weakest(support...)
 		i := d.find(t, f)
 		if !killed {

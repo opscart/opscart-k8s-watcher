@@ -100,14 +100,13 @@ func TestKubernetesScenarioDetails(t *testing.T) {
 	t.Run("checkout endpoint and timing", func(t *testing.T) {
 		r := diagnose("checkout-api")
 		a := recommendation(r, investigation.ActionVerifyProbeEndpoint)
-		if !strings.Contains(a.Summary, "/this-path-does-not-exist on port http") || !strings.HasPrefix(a.Summary, "If the liveness probe") ||
-			!strings.Contains(a.Summary, "received HTTP 404 when the earlier failure was reported") || strings.Contains(a.Summary, "receives HTTP") {
+		if !strings.Contains(a.Summary, "/this-path-does-not-exist on port http and receives HTTP 404") ||
+			!strings.Contains(a.Summary, "correct the probe's path, or add that endpoint") {
 			t.Errorf("endpoint check %q", a.Summary)
 		}
-		for _, f := range r.Findings {
-			if f.Code == investigation.FindingProbeRestart || f.Code == investigation.FindingLivenessFailing {
-				t.Errorf("an earlier probe event explained the latest restart: %s", f.Summary)
-			}
+		if f := r.Findings[0]; f.Code != investigation.FindingProbeRestart || f.Certainty != investigation.CertaintyProbable ||
+			!strings.Contains(f.Summary, "no Killing event for it is retained") {
+			t.Errorf("primary %+v", f)
 		}
 	})
 	t.Run("missing pvc", func(t *testing.T) {

@@ -296,6 +296,7 @@ func withClosing(lines []logLine, out []failure, ending Ending) ([]failure, []cl
 	if f.code == "" {
 		f.code = messageCode(f.message())
 	}
+	f.readVariable()
 	f.words = contentWords(f.selected)
 	return append(out, f), nil
 }

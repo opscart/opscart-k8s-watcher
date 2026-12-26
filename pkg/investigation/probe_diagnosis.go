@@ -66,7 +66,9 @@ func (cv *containerView) relate(o Observation) (relation, *Observation) {
 // that probe within the run that ended; failures alone leave the restart
 // cause unverified. An event before the relevant run is history and says
 // nothing about the latest restart. Recommendations follow the observed
-// response and the configured handler; no endpoint is ever proposed.
+// response and the configured handler; no endpoint is ever proposed. A restart
+// loop whose latest run has no event of its own may be attributed by its
+// repeated pattern (probe_restart_pattern.go), as probable.
 func (d *diagnosis) probe() error {
 	for _, p := range d.view.pods {
 		if len(p.unattributed) > 0 {
@@ -74,13 +76,27 @@ func (d *diagnosis) probe() error {
 		}
 		for _, cv := range p.containers {
 			for _, kind := range []string{ProbeLiveness, ProbeStartup, ProbeReadiness} {
-				if len(cv.failures[kind]) > 0 {
+				switch pattern, repeated := cv.probeRestartPattern(kind); {
+				case repeated && !cv.failingNow(kind):
+					d.probeRestart(cv, pattern)
+				case len(cv.failures[kind]) > 0:
 					d.probeOf(cv, kind)
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// failingNow reports a failure of the probe during the current run, which is
+// then what the probe finding is about.
+func (cv *containerView) failingNow(kind string) bool {
+	fail, ok := latestTimed(cv.failures[kind])
+	if !ok {
+		return false
+	}
+	rel, _ := cv.relate(fail)
+	return rel == relCurrent
 }
 
 func (d *diagnosis) probeOf(cv *containerView, kind string) {
@@ -134,6 +150,10 @@ func (d *diagnosis) probeOf(cv *containerView, kind string) {
 		f.Summary += " No kubelet Killing event for this probe falls within the run that ended, so it is not established that the probe caused the latest restart."
 		f.Limits = append(f.Limits, gap(GapCauseUnverified))
 	}
+	if o := cv.loggedRejection(kind, ref); o != nil {
+		support = append(support, *o)
+		f.Summary += loggedSentence(*o)
+	}
 	f.Support, f.Strength = ids(support...), weakest(support...)
 	i := d.find(tierMechanism, f)
 	cited := []int{i}
@@ -146,6 +166,11 @@ func (d *diagnosis) probeOf(cv *containerView, kind string) {
 				cv.lowerNoun() + "'s current specification; its configuration was not observed."}, i)
 	}
 	d.probeCheck(cv, kind, fail, cfg, configured, i)
+	d.confirmProbe(cv, kind, cited...)
+}
+
+// confirmProbe adds the check that the probe passes again.
+func (d *diagnosis) confirmProbe(cv *containerView, kind string, cited ...int) {
 	verify := "No new " + kind + " probe failures or Killing events appear for container " + cv.name +
 		", and its restart count stops increasing."
 	if kind == ProbeReadiness {

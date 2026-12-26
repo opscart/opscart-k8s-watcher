@@ -12,7 +12,7 @@ func reportedIn(read LogRead) Observation {
 		Strength: StrengthReported, Support: []string{read.ID}, Target: read.Target, CollectedAt: at(45),
 		Detail: Detail{Operation: "open_TideLedger", Host: "ledger.harbour.example", Count: 1,
 			Failure: FailureDetail{Kind: KindErrorRecord, Condition: ConditionRefused,
-				Reported: ReportedReason{State: ReasonStated, Text: "cannot open TideLedger: connection refused"}}}}
+				FailureText: FailureText{Reported: ReportedReason{State: ReasonStated, Text: "cannot open TideLedger: connection refused"}}}}}
 }
 
 // The run an operator selects stays the subject after Kubernetes starts the

@@ -282,7 +282,7 @@ func (l *localDiagnosis) adopt(r Result) {
 // logObservation is the first application log observation a finding cites.
 func (l *localDiagnosis) logObservation(f Finding) (Observation, bool) {
 	for _, id := range f.Support {
-		if o, ok := l.obs[id]; ok && o.Source == SourceContainerLog {
+		if o, ok := l.obs[id]; ok && applicationLog(o) {
 			return o, true
 		}
 	}
@@ -431,14 +431,20 @@ func (l *localDiagnosis) examined(a Recommendation) (LogRead, bool) {
 	return LogRead{}, false
 }
 
-// yielded reports an application finding that cites the read.
+// yielded reports a finding that rests on the read: an application finding,
+// or a probe finding that cites the probe's request in it.
 func (l *localDiagnosis) yielded(read LogRead) bool {
 	for _, i := range l.apps {
 		if o, ok := l.logObservation(l.findings[i].Finding); ok && slices.Contains(o.Support, read.ID) {
 			return true
 		}
 	}
-	return false
+	return slices.ContainsFunc(l.findings[:l.kube], func(f draftFinding) bool {
+		return slices.ContainsFunc(f.Support, func(id string) bool {
+			o := l.obs[id]
+			return o.Code == CodeProbeRequestLogged && slices.Contains(o.Support, read.ID)
+		})
+	})
 }
 
 // readGaps records each read that was not examined in full, and each

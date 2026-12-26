@@ -24,6 +24,12 @@ type Read struct {
 	CollectedAt time.Time // when the read completed; zero when unknown
 	Ending      Ending    // how the run stands or ended, as Kubernetes reports it
 	Truncated   bool      // the read stopped at its byte limit, so its last line may be cut
+	// Probes, PodIP and MetricsPath say which requests in the log are not the
+	// application's work: the container's HTTP probes, the address the kubelet
+	// sends them to, and the path metrics are scraped from. Unknown is empty.
+	Probes      []Probe
+	PodIP       string
+	MetricsPath string
 }
 
 // Reading is what Observe recognized in one read. Counts carry no content.
@@ -52,7 +58,8 @@ type Reading struct {
 // each distinct exception, traceback, panic or failure-stating error record
 // the read's structure reveals (see extractFailures), whether or not its
 // type has been seen before; a recognized request record is never also read
-// as a failure. Each observation cites the read. Its time is the kubelet line
+// as a failure, and neither is a rejected request to one of r.Probes
+// (probe_request.go). Each observation cites the read. Its time is the kubelet line
 // time of its first line when that is at or before CollectedAt, and unknown
 // otherwise.
 func Observe(data []byte, r Read) Reading {
@@ -98,7 +105,7 @@ func Observe(data []byte, r Read) Reading {
 		}
 		requests = append(requests, request{o, len(lines) - 1})
 	}
-	failures, output, omitted := extractFailures(lines, r.Ending)
+	failures, probes, output, omitted := extractFailures(lines, r)
 	for _, l := range lines {
 		if l.unclear && !l.read {
 			out.Omitted++ // neither a request nor part of a failure
@@ -108,9 +115,13 @@ func Observe(data []byte, r Read) Reading {
 	if len(requests) == 0 {
 		out.Output = sanitizer.excerpt(output)
 	}
-	out.Recognized += len(failures) + omitted
+	probed := probes.observations(r)
+	if len(probed) > 0 && len(failures) == 0 && r.Ending != EndingFailed {
+		out.Output = investigation.ReportedReason{} // the probe explains the run, not its last words
+	}
+	out.Recognized += len(failures) + omitted + len(probed)
 	out.Omitted += omitted
-	if keep := MaxObservations - len(failures); len(requests) > keep {
+	if keep := MaxObservations - len(failures) - len(probed); len(requests) > keep {
 		out.Omitted += len(requests) - keep
 		requests = requests[len(requests)-keep:]
 	}
@@ -129,6 +140,9 @@ func Observe(data []byte, r Read) Reading {
 	for _, req := range requests {
 		out.Observations = append(out.Observations, req.o)
 	}
+	// Probe requests span the read, so they come last, where a caller that
+	// keeps the newest observations keeps them.
+	out.Observations = append(out.Observations, probed...)
 	return out
 }
 

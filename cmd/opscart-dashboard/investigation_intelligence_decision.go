@@ -22,7 +22,7 @@ import (
 func (ix intelIndex) brief(f investigation.Finding) string {
 	switch f.Code {
 	case investigation.FindingApplicationFailure:
-		if o, ok := ix.cited(f, investigation.CodeApplicationFailure); ok {
+		if o, ok := ix.cited(f, investigation.CodeApplicationFailure); ok && f.Certainty == "" {
 			return failureBrief(o.Detail)
 		}
 	case investigation.FindingTokenRejected, investigation.FindingTokenExpiryReported:
@@ -246,7 +246,8 @@ func (ix intelIndex) impactLabel(f investigation.Finding) string {
 // shown to cause its Kubernetes impact, unless a relation establishes it,
 // and that a selected past run's failure is not shown to continue.
 func (ix intelIndex) caveat(primary investigation.Finding, impact []string, relations []diagRelation) string {
-	return strings.TrimSpace(ix.pastRunNote(primary) + " " + ix.causeNote(primary, impact, relations))
+	notes := []string{ix.certaintyNote(primary), ix.pastRunNote(primary), ix.causeNote(primary, impact, relations)}
+	return strings.Join(slices.DeleteFunc(notes, func(s string) bool { return s == "" }), " ")
 }
 
 // pastRunNote sets a failure of a selected past run apart from the run that

@@ -50,7 +50,7 @@ func (b *caseBuilder) events() {
 		case ev.Reason == "Killing" && kubeletReported(ev) && probeKillKind(message) != "":
 			b.add("event", eventRef(ev), investigation.Observation{Code: investigation.CodeProbeRestart,
 				Source: investigation.SourceKubeletEvent, Target: b.target(eventContainerName(ev, pod), ""), EvidenceAt: at,
-				Detail: investigation.Detail{Probe: investigation.ProbeDetail{Kind: probeKillKind(message)}}})
+				Detail: investigation.Detail{Count: eventCount(ev), Probe: investigation.ProbeDetail{Kind: probeKillKind(message)}}})
 		case ev.Reason == "Failed" && kubeletReported(ev) && strings.HasPrefix(message, pullFailedPrefix):
 			b.pullEvent(ev, at, message)
 		case ev.Reason == "FailedScheduling" && !scheduled && schedulerReported(ev):

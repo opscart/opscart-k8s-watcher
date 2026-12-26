@@ -100,25 +100,34 @@ type FailureDetail struct {
 	Named       string // the first resource, setting or file the reported reason names
 	// Unlabelled: no record marks it as an error. It is the last output of a
 	// run that Kubernetes reports as failed, and states a problem.
-	Unlabelled bool `json:"-"`
-	Continued  bool `json:"-"` // the application reported ordinary work after it
+	Unlabelled bool
+	Continued  bool // the application reported ordinary work after it
 	// Inner is the exception type the reported one was raised after or from,
 	// when that one carries no reason of its own.
-	Inner string `json:"-"`
-
+	Inner string
 	// Unmarked: its record carries no level, and the run it was read from had
 	// not failed on its own.
-	Unmarked bool `json:"-"`
+	Unmarked bool
 	// Repeated: an operation that no record marks as an error failed again and
 	// again in the lines read, and none of them reports it working afterwards.
-	Repeated bool `json:"-"`
+	Repeated bool
 	// LastAt is when it was last reported in the lines read; EvidenceAt of the
 	// observation is the first time.
-	LastAt time.Time `json:"-"`
+	LastAt time.Time
+	// Lookup is how the report shows that Detail.Key is an environment variable.
+	Lookup KeyLookup
 
-	Reported ReportedReason `json:"-"`
+	FailureText `json:"-"`
+}
+
+// FailureText holds an application's own words. It exists only in memory:
+// serializing a FailureDetail drops it, and nothing else. No rule chooses,
+// ranks or relates a finding by it; only the wording of a check may differ
+// for a diagnosis made from a decoded observation.
+type FailureText struct {
+	Reported ReportedReason
 	// Statement is what Reported asserts, when its sentence can be read.
-	Statement Statement `json:"-"`
+	Statement Statement
 }
 
 func (f FailureDetail) valid() bool {
@@ -149,7 +158,7 @@ func (f FailureDetail) valid() bool {
 	default:
 		return false
 	}
-	return f.Chain >= 0 && f.Reported.valid() && f.Statement.valid() && (f.Statement == Statement{} || f.Reported.State == ReasonStated) && validToken(f.Named) && validToken(f.Outer) && validToken(f.Inner) && validToken(f.Subject) && validToken(f.Entity) &&
+	return f.Chain >= 0 && f.Lookup.valid() && f.Reported.valid() && f.Statement.valid() && (f.Statement == Statement{} || f.Reported.State == ReasonStated) && validToken(f.Named) && validToken(f.Outer) && validToken(f.Inner) && validToken(f.Subject) && validToken(f.Entity) &&
 		(f.Entity == "" || (f.Entity[0] == '/' && !strings.ContainsAny(f.Entity, "?#@")))
 }
 
@@ -219,14 +228,15 @@ func DiagnoseApplicationFailure(c Case) (Result, bool, error) {
 		if others := append(append([]Observation(nil), r.others...), r.earlier...); len(others) > 0 {
 			f.Limits = append(f.Limits, gap(GapMultipleFailures, others...))
 		}
-		findings = append(findings, f)
-		actions = append(actions, Recommendation{Kind: ActionNextCheck, Code: ActionReviewReportedFailure,
-			Target: primary.Target, Findings: []string{f.ID}, Support: ids(primary), Summary: failureCheck(primary)})
+		check := Recommendation{Kind: ActionNextCheck, Code: ActionReviewReportedFailure,
+			Target: primary.Target, Findings: []string{f.ID}, Support: ids(primary), Summary: failureCheck(primary)}
+		explainEnvironment(&f, &check, primary, c.Evidence)
+		findings, actions = append(findings, f), append(actions, check)
 	}
 	if len(findings) == 0 {
 		return Result{}, false, nil
 	}
-	return c.conclude(OutcomePartial, findings, actions, nil)
+	return c.conclude(outcomeOf(findings, actions, nil), findings, actions, nil)
 }
 
 // failureRank orders candidates; lower ranks first. The order of the

@@ -101,7 +101,8 @@ func kubeScenarios() []kubeScenario {
 		noText: []string{"probe", "memory", "Secret", "ConfigMap", "OOM", "deterministic"}})
 
 	// 2: NGINX completes with exit 0 while its liveness probe requests a
-	// path that returns 404; the last probe event predates the latest run.
+	// path that returns 404 at a failure threshold of 1; the last probe event
+	// predates the latest run and no Killing event is retained.
 	checkout := fixturePod("payments", "checkout-api-6d8f9c7b5-x2x9q", "uid-checkout", nil,
 		corev1.Container{Name: "nginx", Image: "nginx:1.27",
 			LivenessProbe: httpProbe("/this-path-does-not-exist", intstr.FromString("http"), 1)})
@@ -110,8 +111,8 @@ func kubeScenarios() []kubeScenario {
 	out = append(out, kubeScenario{name: "checkout-api", subject: deployment("minikube", "payments", "checkout-api"),
 		ev: evidence(checkout, podEventFor(checkout, "ev-live", "Warning", "Unhealthy", "kubelet", "spec.containers{nginx}",
 			"Liveness probe failed: HTTP probe failed with statuscode: 404", 27, 5*time.Minute)),
-		family: investigation.FamilyTermination,
-		findings: []investigation.FindingCode{investigation.FindingExitsSuccessfully, investigation.FindingProbeEarlier,
+		family: investigation.FamilyProbe,
+		findings: []investigation.FindingCode{investigation.FindingProbeRestart, investigation.FindingExitsSuccessfully,
 			investigation.FindingRestartBackoff},
 		forbidden: []investigation.ActionCode{investigation.ActionCompareDeployedRoute, investigation.ActionInspectRunLogs},
 		noText:    []string{"/health", "/ready", "dependency route", "outbound"}})

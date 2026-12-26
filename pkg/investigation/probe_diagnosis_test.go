@@ -18,6 +18,16 @@ func checkoutCase(f podFixture, failAt int, extra ...Observation) Case {
 	return f.newCase(append(obs, extra...)...)
 }
 
+// withThreshold sets the failure threshold of every probe in c.
+func withThreshold(c Case, n int) Case {
+	for i := range c.Evidence {
+		if c.Evidence[i].Code == CodeProbeConfigured {
+			c.Evidence[i].Detail.Probe.Threshold = n
+		}
+	}
+	return c
+}
+
 func TestDiagnoseProbeLivenessEndpoint(t *testing.T) {
 	for _, f := range pods() {
 		t.Run(f.name()+"/attributed", func(t *testing.T) {
@@ -51,7 +61,7 @@ func TestDiagnoseProbeLivenessEndpoint(t *testing.T) {
 			assertNoUnsupported(t, r)
 		})
 		t.Run(f.name()+"/unattributed", func(t *testing.T) {
-			r := mustMatch(t, DiagnoseKubernetes, checkoutCase(f, -85))
+			r := mustMatch(t, DiagnoseKubernetes, withThreshold(checkoutCase(f, -85), 3))
 			live := finding(t, r, FindingLivenessFailing)
 			if !hasLimitCode(live, GapCauseUnverified) || !strings.Contains(live.Summary, "not established that the probe caused") {
 				t.Errorf("liveness finding %+v", live)
@@ -84,7 +94,7 @@ func TestDiagnoseProbeLivenessEndpoint(t *testing.T) {
 			}
 		})
 		t.Run(f.name()+"/earlier access denial", func(t *testing.T) {
-			c := checkoutCase(f, -200)
+			c := withThreshold(checkoutCase(f, -200), 3)
 			for i, o := range c.Evidence {
 				if o.Code == CodeLivenessFailed {
 					c.Evidence[i].Status = 403

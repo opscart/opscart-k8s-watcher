@@ -232,10 +232,10 @@ try {
         s.supporting.includes(UNSEEN_BEFORE) && !/rewound past retention|cursor \$\{id\}|Recommended action|@quasar/.test(s.text),
     },
     checkout: {
-      before: /^Container nginx exits with code 0/, run: 'Analyze previous logs locally', target: 'nginx · previous run',
-      after: s => s.headline === 'Container nginx exits with code 0 under restartPolicy Always' && s.src === '' &&
-        s.supporting.includes('Earlier liveness probe failure (HTTP 404), before the latest run') &&
-        /not evidence of a healthy application/.test(s.notice) && !/\/health|\/ready|outbound|dependency route|is healthy|application is running/.test(s.text),
+      before: 'Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts', run: 'Analyze previous logs locally', target: 'nginx · previous run',
+      after: s => s.headline === 'Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts' && s.src === '' &&
+        s.supporting.includes('Container nginx exits with code 0 under restartPolicy Always') &&
+        s.stats === '4 lines examined, 1 signal recognized · 1 log finding' && s.notice === '' && !/\/health|\/ready|outbound|dependency route|is healthy|application is running/.test(s.text),
     },
   };
   const findings = {};

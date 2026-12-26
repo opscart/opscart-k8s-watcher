@@ -1,0 +1,283 @@
+{
+  "apiVersion": "v1",
+  "kind": "EventList",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "count": 1,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:39:35Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T16:39:35Z",
+      "message": "Successfully assigned lab/web-0a1b2c3d4e-abcde to node-1",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:39:35Z",
+        "name": "event-0",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000100"
+      },
+      "reason": "Scheduled",
+      "reportingComponent": "default-scheduler",
+      "reportingInstance": "",
+      "source": {
+        "component": "default-scheduler"
+      },
+      "type": "Normal"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 1,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:39:38Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T16:39:38Z",
+      "message": "Pulling image \"nginx:alpine\"",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:39:38Z",
+        "name": "event-1",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000101"
+      },
+      "reason": "Pulling",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Normal"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 1,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:39:55Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T16:39:55Z",
+      "message": "Successfully pulled image \"nginx:alpine\" in 5.107s (16.566s including waiting). Image size: 68425741 bytes.",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:39:55Z",
+        "name": "event-2",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000102"
+      },
+      "reason": "Pulled",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Normal"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 6,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:39:55Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T16:41:51Z",
+      "message": "Container created",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:39:55Z",
+        "name": "event-3",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000103"
+      },
+      "reason": "Created",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Normal"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 6,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:39:55Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T16:41:51Z",
+      "message": "Container started",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:39:55Z",
+        "name": "event-4",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000104"
+      },
+      "reason": "Started",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Normal"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 8,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:40:00Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T16:46:15Z",
+      "message": "Liveness probe failed: HTTP probe failed with statuscode: 404",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:40:00Z",
+        "name": "event-5",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000105"
+      },
+      "reason": "Unhealthy",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Warning"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 6,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:40:00Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T16:41:55Z",
+      "message": "Container app failed liveness probe, will be restarted",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:40:00Z",
+        "name": "event-6",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000106"
+      },
+      "reason": "Killing",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Normal"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 18,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:40:01Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T17:17:31Z",
+      "message": "Container image \"nginx:alpine\" already present on machine and can be accessed by the pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:40:01Z",
+        "name": "event-7",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000107"
+      },
+      "reason": "Pulled",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Normal"
+    },
+    {
+      "apiVersion": "v1",
+      "count": 53,
+      "eventTime": null,
+      "firstTimestamp": "2026-12-25T16:40:11Z",
+      "involvedObject": {
+        "apiVersion": "v1",
+        "fieldPath": "spec.containers{app}",
+        "kind": "Pod",
+        "name": "web-0a1b2c3d4e-abcde",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000001"
+      },
+      "kind": "Event",
+      "lastTimestamp": "2026-12-25T17:20:16Z",
+      "message": "Back-off restarting failed container app in pod web-0a1b2c3d4e-abcde_lab(00000000-0000-4000-8000-000000000001)",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T16:40:11Z",
+        "name": "event-8",
+        "namespace": "lab",
+        "uid": "00000000-0000-4000-8000-000000000108"
+      },
+      "reason": "BackOff",
+      "reportingComponent": "kubelet",
+      "reportingInstance": "node-1",
+      "source": {
+        "component": "kubelet",
+        "host": "node-1"
+      },
+      "type": "Warning"
+    }
+  ]
+}

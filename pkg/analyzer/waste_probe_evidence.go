@@ -73,11 +73,11 @@ func probeFailurePodsFromEvents(events []corev1.Event) map[string]bool {
 // same raw issue vocabulary produced by pkg/scanner, then delegates the
 // priority decision to the shared classifier. Evidence collection remains in
 // the analyzer for now; sharing that snapshot collector is a separate change.
-func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent bool) (StalePod, bool) {
+func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent bool, now time.Time) (StalePod, bool) {
 	issues := make([]models.EmergencyIssue, 0, len(pod.Status.ContainerStatuses)*2)
 	var totalRestarts int32
 	var notReady, notReadyProbed int
-	hasDirectFailure := false
+	hasDirectFailure, looping := false, false
 
 	newIssue := func(cs corev1.ContainerStatus, severity, reason, message string) models.EmergencyIssue {
 		return models.EmergencyIssue{
@@ -133,6 +133,15 @@ func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent b
 				fmt.Sprintf("Container %s exited with code %d and is restarting (%d restarts)", cs.Name, terminated.ExitCode, cs.RestartCount)))
 		}
 
+		// The next run of the same loop is the same failure, although it looks
+		// healthy until it ends (restart_loop.go).
+		if pod.Status.Phase == corev1.PodRunning && inRestartLoop(cs, now) {
+			hasDirectFailure, looping = true, true
+			issues = append(issues, newIssue(cs, "critical", "CrashLoopBackOff",
+				fmt.Sprintf("Container %s is crash looping: it runs now, and its last run ended with exit code %d (%d restarts)",
+					cs.Name, cs.LastTerminationState.Terminated.ExitCode, cs.RestartCount)))
+		}
+
 		// OOM evidence is reported by Kubernetes on the last termination
 		// state, not normally as the current Waiting reason. The old dashboard
 		// path missed this evidence even though the CLI scanner already used it.
@@ -148,7 +157,7 @@ func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent b
 		}
 	}
 
-	if hasProbeFailureEvent && notReady > 0 {
+	if hasProbeFailureEvent && (notReady > 0 || looping) {
 		// Event evidence is direct enough to classify immediately; no restart
 		// threshold is required. The explicit issue also lets a Running pod
 		// classify as standalone ProbeFailure while a Waiting pod merges it
@@ -329,7 +338,7 @@ func evaluateStalePod(pod corev1.Pod, ageDays int, warnings podWarningIndex, min
 	// through pkg/classify. classifyStalePodFailure deliberately inspects
 	// every container before deciding; API container order cannot choose
 	// the winning issue. Age is not a gate for an active malfunction.
-	if stale, ok := classifyStalePodFailure(pod, ageDays, warnings.probeFailures[pod.Name]); ok {
+	if stale, ok := classifyStalePodFailure(pod, ageDays, warnings.probeFailures[pod.Name], now); ok {
 		return stale, true
 	}
 	if stale, ok := classifyPodStartup(pod, ageDays, warnings.volumeFailures[pod.UID]); ok {

@@ -24,6 +24,8 @@ type traceback struct {
 	typ  string
 	msg  string
 	bare bool // typ lost its package, which was not safe to show
+	// environ: its innermost frame is the runtime reading the environment
+	environ bool
 }
 
 // parsePython reads the chained tracebacks of a report. The first is the
@@ -43,6 +45,7 @@ func parsePython(lines []string) ([]traceback, bool) {
 		case pythonFrame.MatchString(t):
 			m := pythonFrame.FindStringSubmatch(t)
 			cur.file, cur.line = sourceFile(m[1], m[2])
+			cur.environ = environFrame.MatchString(t)
 		case cur.typ == "" && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t):
 			typ, msg, _ := strings.Cut(t, ":")
 			cur.typ, cur.msg, open = safeType(typ), bound(msg), true
@@ -84,6 +87,9 @@ func pythonFailure(lines []string) (failure, bool) {
 	first, last := tbs[at], tbs[len(tbs)-1]
 	f := failure{format: investigation.FormatPython, kind: investigation.KindException,
 		exception: first.typ, file: first.file, line: first.line, chain: len(tbs), selected: first.msg}
+	if name, ok := first.environLookup(); ok {
+		f.variable, f.lookup = name, investigation.LookupRuntime
+	}
 	if last.typ != first.typ {
 		f.outer = last.typ
 	}

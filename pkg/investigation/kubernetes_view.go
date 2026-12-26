@@ -35,6 +35,7 @@ type containerView struct {
 	probes                    map[string]Observation
 	failures                  map[string][]Observation // probe failure events by kind
 	kills, pulls, missingRefs []Observation
+	probeRequests             []Observation // probe requests its own log records
 }
 
 // status codes make a pod current.
@@ -108,7 +109,7 @@ func kubernetesCode(c Code) bool {
 		CodeStartupFailed, CodeProbeFailed, CodeProbeRestart, CodeImagePullFailed,
 		CodePullSecretReferenced, CodeConfigMissing, CodeSchedulingFailed, CodeSchedulingBlocker,
 		CodeVolumeFailed, CodeNodePressure, CodeEventLookupFailed, CodeInitContainer,
-		CodeClaimFound, CodeClaimNotFound, CodeClaimLookupFailed:
+		CodeClaimFound, CodeClaimNotFound, CodeClaimLookupFailed, CodeProbeRequestLogged:
 		return true
 	}
 	return statusCode(c)
@@ -186,6 +187,8 @@ func (p *podView) add(o Observation) {
 		cv.failures[probeKindOf(o.Code)] = append(cv.failures[probeKindOf(o.Code)], o)
 	case CodeProbeRestart:
 		cv.kills = append(cv.kills, o)
+	case CodeProbeRequestLogged:
+		cv.probeRequests = append(cv.probeRequests, o)
 	case CodeImagePullFailed:
 		cv.pulls = append(cv.pulls, o)
 	case CodeConfigMissing:

@@ -252,12 +252,12 @@ func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
 	return coverage, analyzed, stats
 }
 
-// logFindings counts the findings the panel shows that cite application
-// log evidence; a relation's own statement is presented as the relation.
+// logFindings counts the findings the panel shows that cite the log, a probe
+// finding that rests on the probe's logged request among them; a relation's own statement is presented as the relation.
 func logFindings(v *localDiagnosisView) int {
 	ix, n := newIntelIndex(v.Result), 0
 	for _, f := range v.Result.Findings {
-		if ix.fromLogs(f) && !slices.ContainsFunc(v.Relations, func(r diagRelation) bool { return r.Statement == f.ID }) {
+		if ix.citesLog(f) && !slices.ContainsFunc(v.Relations, func(r diagRelation) bool { return r.Statement == f.ID }) {
 			n++
 		}
 	}

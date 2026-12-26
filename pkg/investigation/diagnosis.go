@@ -27,9 +27,11 @@ type Finding struct {
 	Summary  string
 	Basis    Basis
 	Strength Strength
-	Target   Target
-	Support  []string // observation IDs in the same Result
-	Limits   []Gap
+	// Certainty is how firmly the rule holds the conclusion, when it says so.
+	Certainty Certainty
+	Target    Target
+	Support   []string // observation IDs in the same Result
+	Limits    []Gap
 }
 
 // ActionKind is what a recommendation asks the operator to do. The values

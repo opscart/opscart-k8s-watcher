@@ -44,8 +44,16 @@ func (ix intelIndex) cited(f investigation.Finding, codes ...investigation.Code)
 	return investigation.Observation{}, false
 }
 
-// fromLogs reports a finding that cites application log evidence.
+// fromLogs reports a finding about what the application logged. A probe
+// finding stays Kubernetes' own when the log merely shows the probe's request.
 func (ix intelIndex) fromLogs(f investigation.Finding) bool {
+	return slices.ContainsFunc(f.Support, func(id string) bool {
+		return ix.obs[id].Source == investigation.SourceContainerLog && ix.obs[id].Code != investigation.CodeProbeRequestLogged
+	})
+}
+
+// citesLog reports a finding that cites anything read from a log.
+func (ix intelIndex) citesLog(f investigation.Finding) bool {
 	return slices.ContainsFunc(f.Support, func(id string) bool { return ix.obs[id].Source == investigation.SourceContainerLog })
 }
 
@@ -53,8 +61,20 @@ func (ix intelIndex) noun(container string) string {
 	return containerNoun(container, ix.inits[container])
 }
 
-// title is a finding's compact heading.
+// title is a finding's compact heading, led by its certainty when the rule
+// states one.
 func (ix intelIndex) title(f investigation.Finding) string {
+	switch text := ix.heading(f); f.Certainty {
+	case investigation.CertaintyConfirmed:
+		return "Confirmed: " + text
+	case investigation.CertaintyProbable:
+		return "Probable: " + text
+	default:
+		return text
+	}
+}
+
+func (ix intelIndex) heading(f investigation.Finding) string {
 	who := capitalize(ix.noun(f.Target.Container))
 	status := func(codes ...investigation.Code) string {
 		if o, ok := ix.cited(f, codes...); ok && o.Status > 0 {
@@ -82,6 +102,9 @@ func (ix intelIndex) title(f investigation.Finding) string {
 		codes := []investigation.Code{investigation.CodeProbeFailed, investigation.CodeLivenessFailed, investigation.CodeStartupFailed}
 		return "Earlier " + probe(codes...) + " failure" + status(codes...) + ", before the latest run"
 	case investigation.FindingProbeRestart:
+		if f.Certainty == investigation.CertaintyProbable {
+			return ix.probeLoopTitle(f)
+		}
 		return who + " restarted after a failing " + probe(investigation.CodeLivenessFailed, investigation.CodeStartupFailed)
 	case investigation.FindingExitNonZero:
 		if o, ok := ix.cited(f, investigation.CodeContainerTerminated); ok && o.Detail.ExitCodeKnown {
@@ -120,6 +143,9 @@ func (ix intelIndex) title(f investigation.Finding) string {
 	case investigation.FindingSameRun:
 		return "Failures in the same run"
 	case investigation.FindingApplicationFailure:
+		if o, ok := ix.cited(f, investigation.CodeEnvironmentKey); ok && f.Certainty != "" {
+			return o.Detail.Key + " is not set on " + ix.noun(f.Target.Container)
+		}
 		if o, ok := ix.cited(f, investigation.CodeApplicationFailure); ok {
 			return failureTitle(o.Detail)
 		}
@@ -315,6 +341,13 @@ func evidenceRef(o investigation.Observation) intelRef {
 		r.Label = capitalize(d.Probe.Kind) + " probe settings"
 	case investigation.CodeRestartPolicy:
 		r.Label = "restartPolicy " + d.Reason
+	case investigation.CodeProbeRequestLogged:
+		r.Label = "Probe request in the log"
+		if o.Status > 0 {
+			r.Label = fmt.Sprintf("Logged %s HTTP %d", d.Path, o.Status)
+		}
+	case investigation.CodeEnvironmentKey:
+		r.Label = "Container environment"
 	case investigation.CodeRequestFailed:
 		switch {
 		case d.Method != "" && d.Path != "":
@@ -439,34 +472,36 @@ func strengthTag(s investigation.Strength) string {
 // gapTexts are the limitations operators need explained. A code without an
 // entry is still a limitation and keeps a neutral sentence.
 var gapTexts = map[investigation.GapCode]string{
-	investigation.GapCauseUnverified:    "The cause is not verified by the collected evidence.",
-	investigation.GapConfigUnknown:      "OpsCart did not read the related configuration, so it remains unverified.",
-	investigation.GapLogPartial:         "Part of the log was not examined: the read was bounded or held lines that could not be classified safely.",
-	investigation.GapUnsupported:        "Some collected evidence is not interpreted by OpsCart's local rules.",
-	investigation.GapBeforeCandidate:    "A probe failure predates the latest run, so it is historical.",
-	investigation.GapLogsDisabled:       "Application log reads are disabled in this deployment.",
-	investigation.GapLogDenied:          "Access to the container log was denied.",
-	investigation.GapLogTimeout:         "The container log read timed out.",
-	investigation.GapLogUnavailable:     "Kubernetes retains no log for the selected run.",
-	investigation.GapEventsUnknown:      "Kubernetes events could not be read.",
-	investigation.GapStale:              "Cluster data may be stale.",
-	investigation.GapPreviousRun:        "Some evidence concerns an earlier run of the container.",
-	investigation.GapOtherContainer:     "Some evidence concerns a different container.",
-	investigation.GapBounded:            "Lower-priority findings were omitted.",
-	investigation.GapTerminationUnknown: "Kubernetes did not report how the run ended.",
-	investigation.GapUsageUnknown:       "Actual resource usage is not measured.",
-	investigation.GapSchedulerReason:    "The scheduler did not report a reason.",
-	investigation.GapRecovered:          "The container now reports Ready, so the condition may have recovered.",
-	investigation.GapRunUnconfirmed:     "The evidence could not be confirmed to belong to the reported run.",
-	investigation.GapUnknownRun:         "The container run is not identified.",
-	investigation.GapReplacedPod:        "The pod was replaced.",
-	investigation.GapAccessDenied:       "A Kubernetes read was refused.",
-	investigation.GapReadTimeout:        "A Kubernetes read timed out.",
-	investigation.GapReadFailed:         "A Kubernetes read failed.",
-	investigation.GapExpired:            "Some evidence has expired.",
-	investigation.GapConflict:           "Some collected evidence conflicts.",
-	investigation.GapHistoryMissing:     "Incident history is not available.",
-	investigation.GapMultipleFailures:   "The application reported more than one failure, and the log does not show whether one caused another.",
+	investigation.GapCauseUnverified:     "The cause is not verified by the collected evidence.",
+	investigation.GapConfigUnknown:       "OpsCart did not read the related configuration, so it remains unverified.",
+	investigation.GapLogPartial:          "Part of the log was not examined: the read was bounded or held lines that could not be classified safely.",
+	investigation.GapUnsupported:         "Some collected evidence is not interpreted by OpsCart's local rules.",
+	investigation.GapBeforeCandidate:     "A probe failure predates the latest run, so it is historical.",
+	investigation.GapLogsDisabled:        "Application log reads are disabled in this deployment.",
+	investigation.GapLogDenied:           "Access to the container log was denied.",
+	investigation.GapLogTimeout:          "The container log read timed out.",
+	investigation.GapLogUnavailable:      "Kubernetes retains no log for the selected run.",
+	investigation.GapEventsUnknown:       "Kubernetes events could not be read.",
+	investigation.GapStale:               "Cluster data may be stale.",
+	investigation.GapPreviousRun:         "Some evidence concerns an earlier run of the container.",
+	investigation.GapOtherContainer:      "Some evidence concerns a different container.",
+	investigation.GapBounded:             "Lower-priority findings were omitted.",
+	investigation.GapTerminationUnknown:  "Kubernetes did not report how the run ended.",
+	investigation.GapUsageUnknown:        "Actual resource usage is not measured.",
+	investigation.GapSchedulerReason:     "The scheduler did not report a reason.",
+	investigation.GapRecovered:           "The container now reports Ready, so the condition may have recovered.",
+	investigation.GapRunUnconfirmed:      "The evidence could not be confirmed to belong to the reported run.",
+	investigation.GapUnknownRun:          "The container run is not identified.",
+	investigation.GapReplacedPod:         "The pod was replaced.",
+	investigation.GapAccessDenied:        "A Kubernetes read was refused.",
+	investigation.GapReadTimeout:         "A Kubernetes read timed out.",
+	investigation.GapReadFailed:          "A Kubernetes read failed.",
+	investigation.GapExpired:             "Some evidence has expired.",
+	investigation.GapConflict:            "Some collected evidence conflicts.",
+	investigation.GapHistoryMissing:      "Incident history is not available.",
+	investigation.GapRestartEventMissing: "No Killing event is retained for the latest run: Kubernetes limits how often it updates repeated events and lets them expire.",
+	investigation.GapEnvironmentSource:   "OpsCart does not read what other objects add to the container's environment.",
+	investigation.GapMultipleFailures:    "The application reported more than one failure, and the log does not show whether one caused another.",
 }
 
 // logGaps restate a log notice the panel already shows.

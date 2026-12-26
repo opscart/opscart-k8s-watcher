@@ -135,6 +135,8 @@ func (r Result) validFinding(f Finding, evidence map[string]Observation) error {
 	case !validID(f.ID) || !validCode(string(f.Code)) || !validSummary(f.Summary) ||
 		(f.Basis != BasisDirect && f.Basis != BasisInferred) || !validStrength(f.Strength):
 		return invalid("finding fields")
+	case !validCertainty(f):
+		return invalid("finding certainty contradicts its limits")
 	case !validGaps(f.Limits, evidence):
 		return invalid("finding limit")
 	}

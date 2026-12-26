@@ -53,7 +53,7 @@ var (
 	// recoveryText is a record that something succeeded after failing.
 	recoveryText = regexp.MustCompile(`\b(?:recovered|reconnected|re-?established|restored|succeeded|connected|resumed|retry successful|back online)\b`)
 	// handledText is a failure report that says it was expected or ignored.
-	handledText = regexp.MustCompile(`\b(?:ignor(?:ed|ing)|expected (?:exception|error|failure)|safe to ignore|can be (?:safely )?ignored|handled gracefully|(?:exception|error) (?:was )?handled|continuing without)\b`)
+	handledText = regexp.MustCompile(`\b(?:ignor(?:ed|ing)|expected (?:exception|error|failure)|safe to ignore|can be (?:safely )?ignored|handled gracefully|(?:exception|error) (?:was )?handled|handled (?:exception|error)|continuing without)\b`)
 	// genericWords never relate a recovery to a failure.
 	genericWords = map[string]bool{"failed": true, "failure": true, "error": true, "errors": true, "exception": true,
 		"unable": true, "could": true, "cannot": true, "retry": true, "retrying": true, "attempt": true, "after": true,

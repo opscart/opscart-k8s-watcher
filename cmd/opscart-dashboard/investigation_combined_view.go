@@ -104,6 +104,7 @@ type diagFinding struct {
 	Summary   string   `json:"summary"`
 	Basis     string   `json:"basis"`
 	Strength  string   `json:"strength"`
+	Certainty string   `json:"certainty,omitempty"` // confirmed or probable, when the rule says so
 	Container string   `json:"container,omitempty"`
 	Run       string   `json:"run,omitempty"`
 	Support   []string `json:"support"`
@@ -208,7 +209,7 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 	v.Outcome = string(r.Outcome)
 	for i, f := range r.Findings {
 		lf := diagFinding{ID: f.ID, Code: string(f.Code), Summary: f.Summary, Basis: string(f.Basis),
-			Strength: string(f.Strength), Container: f.Target.Container, Run: runName(f.Target.Recency),
+			Strength: string(f.Strength), Certainty: string(f.Certainty), Container: f.Target.Container, Run: runName(f.Target.Recency),
 			Support: slices.Clone(f.Support), Limits: gapCodes(f.Limits)}
 		if family, ok := investigation.FindingFamily(f.Code); ok {
 			lf.Family = string(family)

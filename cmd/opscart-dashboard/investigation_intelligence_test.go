@@ -131,13 +131,13 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 				forbid: []string{"Analyze", "kubectl logs", "Recommended action", "volume_claim", "From logs"}},
 		},
 		"checkout-api": {
-			before: state{headline: "Container nginx exits with code 0 under restartPolicy Always", outcome: "Partial diagnosis",
+			before: state{headline: "Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts", outcome: "Partial diagnosis",
 				coverage: "Kubernetes evidence only", action: "Analyze previous logs locally",
-				want:   []string{"Earlier liveness probe failure (HTTP 404), before the latest run", "historical", "Liveness HTTP 404"},
-				forbid: []string{"Outbound", "outbound", "Recommended action", "Liveness probe failing"}},
-			after: state{headline: "Container nginx exits with code 0 under restartPolicy Always", outcome: "Partial diagnosis",
+				want:   []string{"Probable, not confirmed: no Killing event is retained for the latest run", "Container nginx exits with code 0", "Liveness HTTP 404"},
+				forbid: []string{"Outbound", "outbound", "Recommended action", "historical", "Confirmed"}},
+			after: state{headline: "Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + previous run logs", action: "Analyze again",
-				want:   []string{"4 lines examined, no signal recognized · no log finding", "Earlier liveness probe failure"},
+				want:   []string{"4 lines examined, 1 signal recognized · 1 log finding", "Logged /this-path-does-not-exist HTTP 404"},
 				forbid: []string{"Outbound", "outbound", "dependency route", "is healthy.", "From logs"}},
 		},
 	}

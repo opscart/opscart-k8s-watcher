@@ -10,7 +10,7 @@ func (l *localDiagnosis) relate() {
 	for _, ai := range l.apps {
 		app := l.findings[ai].Finding
 		lo, ok := l.logObservation(app)
-		if !ok || app.Basis != BasisDirect {
+		if !ok || app.Basis != BasisDirect && app.Code != FindingApplicationFailure {
 			continue // an inferred finding explains the direct one it cites
 		}
 		for ki := range l.findings[:l.kube] {

@@ -15,14 +15,14 @@ func TestUnfamiliarFailureCheck(t *testing.T) {
 		f    FailureDetail
 		want string
 	}{
-		"names a resource": {FailureDetail{Reported: stated, Named: "ledger-2026"},
+		"names a resource": {FailureDetail{FailureText: FailureText{Reported: stated}, Named: "ledger-2026"},
 			"Look up ledger-2026, which the reported reason names, where the application gets it from while settling batch (error code LX42). " +
 				"If it is not as the reason requires, that explains the failure; if it is, the application reads another or an older copy; WindowGate was reported at Gate.java line 7."},
-		"stated": {FailureDetail{Reported: stated},
+		"stated": {FailureDetail{FailureText: FailureText{Reported: stated}},
 			"Start at Gate.java line 7, where WindowGate was reported, and identify which input or outside state decides the outcome while settling batch; compare its present value with the reason the application gave (error code LX42). OpsCart has no more specific check for this reason."},
-		"withheld": {FailureDetail{Reported: ReportedReason{State: ReasonWithheld}},
+		"withheld": {FailureDetail{FailureText: FailureText{Reported: ReportedReason{State: ReasonWithheld}}},
 			"Read this run's log with authorized access: the application gave a reason for WindowGate at Gate.java line 7 (error code LX42), but OpsCart withheld it because it could not be shown safely."},
-		"absent": {FailureDetail{Reported: ReportedReason{State: ReasonAbsent}},
+		"absent": {FailureDetail{FailureText: FailureText{Reported: ReportedReason{State: ReasonAbsent}}},
 			"Inspect the code at Gate.java line 7 while settling batch for the condition that raises WindowGate (error code LX42); the report does not say why it failed."},
 	} {
 		got := failureCheck(Observation{Detail: Detail{Exception: "a.b.WindowGate", File: "Gate.java", Line: 7,
@@ -63,18 +63,18 @@ func TestStatementCheck(t *testing.T) {
 		"shown already": {"", Statement{AssertFact, "recipe G-14", "x", ""}, "compare it with the reason the application gave. If they agree", "reports: x"},
 		"only a noun":   {ConditionNotFound, Statement{AssertAbsent, "host", "", ""}, "Identify which", "the host exists"},
 	} {
-		o := Observation{Detail: Detail{Exception: "a.B", Failure: FailureDetail{Condition: tc.c, Reported: stated, Statement: tc.st}}}
+		o := Observation{Detail: Detail{Exception: "a.B", Failure: FailureDetail{Condition: tc.c, FailureText: FailureText{Reported: stated, Statement: tc.st}}}}
 		if got := failureCheck(o); !strings.Contains(got, tc.want) || tc.not != "" && strings.Contains(got, tc.not) || len(got) > maxSummaryLength {
 			t.Errorf("%s: %s", name, got)
 		}
 	}
 	for _, bad := range []Statement{{AssertState, "a", "", ""}, {"", "a", "", ""}, {AssertHeld, "", "", "b"}, {"other", "a", "", ""},
 		{AssertHeld, strings.Repeat("x", MaxPhrase+1), "", ""}, {AssertHeld, "a\nb", "", ""}} {
-		if (FailureDetail{Reported: stated, Statement: bad}).valid() {
+		if (FailureDetail{FailureText: FailureText{Reported: stated, Statement: bad}}).valid() {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	if (FailureDetail{Statement: Statement{AssertHeld, "a", "", ""}}).valid() {
+	if (FailureDetail{FailureText: FailureText{Statement: Statement{AssertHeld, "a", "", ""}}}).valid() {
 		t.Error("a statement without a stated reason was accepted")
 	}
 }
@@ -84,7 +84,7 @@ func TestStatementRecovery(t *testing.T) {
 	seen := map[string]Assertion{}
 	for _, a := range []Assertion{AssertState, AssertRequires, AssertDiffers, AssertHeld, AssertInUse, AssertRejected, AssertDenied, AssertLogin,
 		AssertAbsent, AssertUnset, AssertExhausted, AssertContent, AssertDeadlock, AssertUntrusted, AssertThrottled, AssertUnreachable, AssertClock} {
-		got := recoveredClause(Observation{Detail: Detail{Failure: FailureDetail{Statement: Statement{a, "item a-1", "stopped", "b-2"}}}})
+		got := recoveredClause(Observation{Detail: Detail{Failure: FailureDetail{FailureText: FailureText{Statement: Statement{a, "item a-1", "stopped", "b-2"}}}}})
 		if other, dup := seen[got]; dup || got == "" || got == "a new run no longer reports the failure" {
 			t.Errorf("%s: %q (as %s)", a, got, other)
 		}
@@ -95,8 +95,8 @@ func TestStatementRecovery(t *testing.T) {
 // A statement is read from the reported reason and, like it, stays within
 // the request: no encoding carries it to a store, a log or a provider.
 func TestStatementIsNotSerialized(t *testing.T) {
-	data, err := json.Marshal(FailureDetail{Reported: ReportedReason{State: ReasonStated, Text: "berth N7 is suspended"},
-		Statement: Statement{AssertState, "berth N7", "suspended", ""}})
+	data, err := json.Marshal(FailureDetail{FailureText: FailureText{Reported: ReportedReason{State: ReasonStated, Text: "berth N7 is suspended"},
+		Statement: Statement{AssertState, "berth N7", "suspended", ""}}})
 	if err != nil || strings.Contains(string(data), "berth") || strings.Contains(string(data), "suspended") {
 		t.Errorf("%s, %v", data, err)
 	}
@@ -122,7 +122,7 @@ func TestReportedReasonValidation(t *testing.T) {
 	s := subjects[0]
 	diagnose := func(r ReportedReason) error {
 		_, _, err := DiagnoseApplicationFailure(s.newCase(obsFailure(s.container("app", RecencyPrevious), "log1",
-			Detail{Exception: "X", Failure: FailureDetail{Kind: KindException, Uncaught: true, Reported: r}})))
+			Detail{Exception: "X", Failure: FailureDetail{Kind: KindException, Uncaught: true, FailureText: FailureText{Reported: r}}})))
 		return err
 	}
 	for name, r := range map[string]ReportedReason{

@@ -15,9 +15,10 @@ import (
 // OOMKilled, eviction) stays first. A failure the application reported in
 // the latest run of a failing container comes next: its operation,
 // dependency, resource or code location says more than how Kubernetes saw
-// the run end. Specific Kubernetes reports (a probe endpoint that rejects
+// the run end. A restart loop attributed to a failing probe by its pattern
+// follows, then specific Kubernetes reports (a probe endpoint that rejects
 // the request, a scheduler that cannot place the pod, a successful exit
-// under restartPolicy Always) follow, then the generic symptoms: exit
+// under restartPolicy Always), then the generic symptoms: exit
 // codes, signals, backoff, probe errors and restarts. Reported failures
 // that are simulated, logged while stopping, or about a container with no
 // failure of its own never outrank a symptom.
@@ -33,12 +34,13 @@ import (
 type specificity int
 
 const (
-	specBlocker     specificity = iota // a Kubernetes condition that alone keeps the workload from running
-	specApplication                    // a failure the application reported in a failing container's latest run
-	specKubernetes                     // a specific Kubernetes report short of a blocker
-	specSymptom                        // how Kubernetes saw a failure: exit, signal, backoff, probe error, restart
-	specAside                          // a reported failure that is simulated, logged while stopping, or about a healthy container
-	specContext                        // a relationship or other context
+	specBlocker      specificity = iota // a Kubernetes condition that alone keeps the workload from running
+	specApplication                     // a failure the application reported in a failing container's latest run
+	specProbeRestart                    // a restart loop attributed to a probe the kubelet reports failing
+	specKubernetes                      // a specific Kubernetes report short of a blocker
+	specSymptom                         // how Kubernetes saw a failure: exit, signal, backoff, probe error, restart
+	specAside                           // a reported failure that is simulated, logged while stopping, or about a healthy container
+	specContext                         // a relationship or other context
 )
 
 // blockerFindings are Kubernetes findings that alone keep the workload from running.
@@ -74,11 +76,17 @@ func (d *diagnosis) priority() priority {
 // log is the first application log observation a finding cites, if any.
 func (r priority) log(f Finding) *Observation {
 	for _, id := range f.Support {
-		if o, ok := r.obs[id]; ok && o.Source == SourceContainerLog {
+		if o, ok := r.obs[id]; ok && applicationLog(o) {
 			return &o
 		}
 	}
 	return nil
+}
+
+// applicationLog reports an observation the application's own log made about
+// the application. A probe's request in that log is evidence about the probe.
+func applicationLog(o Observation) bool {
+	return o.Source == SourceContainerLog && o.Code != CodeProbeRequestLogged
 }
 
 func (r priority) specificity(f Finding) specificity {
@@ -98,6 +106,8 @@ func (r priority) specificity(f Finding) specificity {
 	switch {
 	case slices.Contains(blockerFindings, f.Code):
 		return specBlocker
+	case f.Code == FindingProbeRestart && f.Certainty == CertaintyProbable:
+		return specProbeRestart
 	case f.Code == FindingUnschedulable, f.Code == FindingExitsSuccessfully, r.probeRejected(f):
 		return specKubernetes
 	}

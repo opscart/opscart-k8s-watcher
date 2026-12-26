@@ -166,8 +166,9 @@ func combinedScenarios() []combinedScenario {
 		forbidden: []investigation.ActionCode{investigation.ActionInspectRunLogs, investigation.ActionConfirmStableRun},
 		noText:    []string{"kubectl logs", "log of", "restart the"}})
 
-	// 7: NGINX exits 0 under restartPolicy Always while an earlier liveness
-	// probe got 404 from a path that does not exist; its log holds startup
+	// 7: NGINX exits 0 in a restart loop while its liveness probe, which fails
+	// at the first failure, gets 404 from a path that does not exist. No
+	// Killing event is retained, as in a loop that has run for long; its log holds startup
 	// notices and the kubelet's own probe request.
 	checkout := fixturePod("payments", "checkout-api-6d8f9c7b5-x2x9q", "uid-checkout", nil,
 		corev1.Container{Name: "nginx", Image: "nginx:1.27",
@@ -178,11 +179,11 @@ func combinedScenarios() []combinedScenario {
 		events: []corev1.Event{podEventFor(checkout, "ev-live", "Warning", "Unhealthy", "kubelet", "spec.containers{nginx}",
 			"Liveness probe failed: HTTP probe failed with statuscode: 404", 27, 5*time.Minute)},
 		read:     fixtureRead("nginx", "nginx-8", investigation.RecencyPrevious, nginxStartup...),
-		primary:  investigation.FindingExitsSuccessfully,
-		findings: []investigation.FindingCode{investigation.FindingProbeEarlier, investigation.FindingRestartBackoff},
+		primary:  investigation.FindingProbeRestart,
+		findings: []investigation.FindingCode{investigation.FindingExitsSuccessfully, investigation.FindingRestartBackoff},
 		forbidden: []investigation.ActionCode{investigation.ActionCompareDeployedRoute, investigation.ActionInspectRunLogs,
 			investigation.ActionChangeDependencyRoute},
-		limits: []investigation.GapCode{investigation.GapUnsupported},
+		limits: []investigation.GapCode{investigation.GapRestartEventMissing},
 		noText: []string{"/health", "/ready", "outbound", "dependency route", "is healthy", "application is running"}})
 	return out
 }
