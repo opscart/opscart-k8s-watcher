@@ -188,7 +188,7 @@ func replayAnalysis(t *testing.T, c replayCase, lines []string, mode string, win
 	h, pod, data, run, id := replayCluster(t, lines, mode)
 	r := replayResult{File: c.File, Mode: mode, Window: "dashboard", SourceLines: len(lines)}
 	reads := 0
-	h.srv.podLogReader = func(_ context.Context, _ kubernetes.Interface, ns, name string, o *corev1.PodLogOptions) ([]byte, error) {
+	h.srv.podLogReader = singleWindow(func(_ context.Context, _ kubernetes.Interface, ns, name string, o *corev1.PodLogOptions) ([]byte, error) {
 		reads++
 		if ns != pod.Namespace || name != pod.Name || o.Container != "app" || o.Previous != (run == "previous") || !o.Timestamps || o.TailLines == nil || o.LimitBytes == nil {
 			t.Fatal("wrong log request")
@@ -220,7 +220,7 @@ func replayAnalysis(t *testing.T, c replayCase, lines []string, mode string, win
 			t.Fatal("evidence windows differ")
 		}
 		return b, nil
-	}
+	})
 	form := analysisForm(pod, "Pod/"+pod.Name, "app", run, id)
 	v := decodeView(t, h.post("lab", form, nil))
 	w := h.post("lab", form, func(req *http.Request) { req.Header.Set("Accept", "text/html") })

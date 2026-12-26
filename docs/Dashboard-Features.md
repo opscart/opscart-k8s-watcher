@@ -30,7 +30,7 @@ correlated.
 **OpsCart Intelligence** — The local diagnosis at the top of a pod-level investigation. It needs no AI provider.
 
 - Opening the page diagnoses scheduling, image, configuration, memory, termination and probe failures from pod state and events. It reads no logs.
-- **Analyze logs locally** reads one selected container run, extracts the application failure it reports and combines it with the Kubernetes evidence. The read is limited to 200 lines and 256 KiB, and the content is discarded after the analysis. It uses the same setting and permission as the log viewer.
+- **Analyze logs locally** reads one selected container run, extracts the application failure it reports and combines it with the Kubernetes evidence. It reads the start of the log and, for a longer log, its recent tail (at most three requests, about 2.4 MiB). The panel says which part was read, and the content is discarded after the analysis. It uses the same setting and permission as the log viewer.
 - Failures are recognized by structure: exception chains, Python tracebacks, Go panics, JSON or key-value error records and error lines that state a failure. The reason the application reported is sanitized on a best-effort basis, or withheld when it cannot be made safe.
 - The panel shows the primary finding, one next check or recommended action, the Kubernetes impact and how to verify recovery. **View supporting evidence** holds further findings, checks and references.
 - **Supported finding**, **Partial diagnosis** and **Insufficient evidence** state how far the evidence goes. An application error and a restart in the same run are not presented as cause and effect unless the evidence records it. When no rule applies, the page says that there is no local diagnosis.

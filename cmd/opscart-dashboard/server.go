@@ -135,8 +135,10 @@ type server struct {
 	// should target. An alias missing here has no known context (Nodes page
 	// kubectl command, nodes_kubectl.go).
 	kubectlContexts map[string]string
-	// localAnalyses bounds explicit local log analyses per cluster.
+	// localAnalyses bounds explicit local log analyses, all clusters together.
 	localAnalyses analysisSlots
+	// analysisTimeout bounds one of them: localAnalysisTimeout, except in tests.
+	analysisTimeout time.Duration
 }
 
 func newServer(clusterList []string, db store.Store, retentionDays int, dbPersistent bool) *server {
@@ -146,13 +148,14 @@ func newServer(clusterList []string, db store.Store, retentionDays int, dbPersis
 	}
 	logAuthConfig(auth)
 	return &server{
-		clusterList:   clusterList,
-		states:        make(map[string]*dashboardState),
-		db:            db,
-		retentionDays: retentionDays,
-		dbPersistent:  dbPersistent,
-		auth:          auth,
-		logsEnabled:   logPreviewEnabledFromEnv(),
+		clusterList:     clusterList,
+		states:          make(map[string]*dashboardState),
+		db:              db,
+		retentionDays:   retentionDays,
+		analysisTimeout: localAnalysisTimeout,
+		dbPersistent:    dbPersistent,
+		auth:            auth,
+		logsEnabled:     logPreviewEnabledFromEnv(),
 		// A safe, always-positive default so aiTimeout is never zero
 		// before (or absent) AI configuration applies its own validated
 		// value via configureAITimeout — see that method's doc comment.

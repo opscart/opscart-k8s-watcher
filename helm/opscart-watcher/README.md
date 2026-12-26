@@ -152,8 +152,9 @@ helm upgrade opscart-watcher ./helm/opscart-watcher \
   --set logs.enabled=false
 ```
 
-When enabled, the chart adds only `get` on the `pods/log` subresource. Each request is
-limited to the last 200 lines and 256 KiB. Logs are fetched directly from
+When enabled, the chart adds only `get` on the `pods/log` subresource. The log viewer
+reads the last 200 lines, up to 256 KiB. Local analysis reads up to about 2.4 MiB
+of one run in at most three requests. Logs are fetched directly from
 Kubernetes, returned with `Cache-Control: no-store`, and never written to the
 OpsCart SQLite database. There is no combined-container view or download.
 

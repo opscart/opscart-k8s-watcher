@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"slices"
 	"time"
@@ -41,6 +42,8 @@ type localDiagnosisView struct {
 	Targets   []diagLogTarget `json:"log_targets,omitempty"` // runs that may be selected for log analysis
 
 	Result investigation.Result `json:"-"`
+
+	notStarted []string // containers that have never run
 }
 
 type diagWorkload struct {
@@ -84,6 +87,11 @@ type diagLogStatus struct {
 	// Output is the run's last output when no failure was recognized in it.
 	// It exists only in this response.
 	Output *diagReported `json:"last_output,omitempty"`
+	// Coverage is what the analysis read of the run's available log.
+	Coverage *logCoverage `json:"coverage,omitempty"`
+	// InitBlocking: the analyzed container is the init container the
+	// application waits for.
+	InitBlocking bool `json:"init_blocking,omitempty"`
 }
 
 // diagDecision is the engine's prioritized reading (investigation.Decision):
@@ -167,7 +175,7 @@ func (srv *server) pageLocalDiagnosis(cluster string, pod *corev1.Pod, id owners
 		access = investigation.LogsNotRequested
 	}
 	ev := kubernetesEvidence{pod: pod, events: events, eventsErr: eventsErr, collectedAt: collectedAt}
-	d, err := diagnoseCombined(investigationSubject(cluster, pod, id), ev, access, nil, time.Now().UTC())
+	d, err := diagnoseCombined(context.Background(), investigationSubject(cluster, pod, id), ev, access, nil, time.Now().UTC())
 	view := srv.localView(cluster, pod, id, ev, d, access)
 	if err != nil {
 		log.Printf("investigation: local diagnosis unavailable for %s/%s: %v", pod.Namespace, pod.Name, err)
@@ -200,6 +208,15 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 		v.Logs.RunLabel = executionLabel(pod, r.Target)
 		if out := r.Output; out.State != investigation.ReasonUnknown {
 			v.Logs.Output = &diagReported{State: string(out.State), Text: out.Text, Truncated: out.Truncated, Redacted: out.Redacted}
+		}
+	}
+	v.Logs.Coverage = d.Coverage
+	if blocking, _ := blockingInitContainer(pod); blocking != nil {
+		v.Logs.InitBlocking = blocking.Name == v.Logs.Container
+	}
+	for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+		if _, status, _ := focusedLogTarget(pod, c.Name); neverRan(status) {
+			v.notStarted = append(v.notStarted, c.Name)
 		}
 	}
 	if !d.Local.Matched {

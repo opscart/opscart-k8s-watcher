@@ -17,7 +17,8 @@ import (
 // TestLiveCombinedInvestigation runs the production local investigation of
 // one pod on a local Minikube cluster twice: Kubernetes-only, as the
 // Evidence page builds it from the pod and events it already read, then
-// with one explicitly requested log analysis of one selected run, as the
+// with one explicitly requested log analysis of one selected run, in at
+// most maxLogRequests log requests, as the
 // local analysis endpoint performs it. It is skipped unless
 // OPSCART_RUN_LOCAL_INVESTIGATION=1 and needs the same explicit context,
 // namespace and workload as TestLiveLocalInvestigation, with
@@ -105,8 +106,8 @@ func TestLiveCombinedInvestigation(t *testing.T) {
 		}
 		combined = srv.localView(settings.context, inv.ev.pod, inv.identity, inv.ev, inv.diagnosis, "requested")
 		reportCombined(t.Logf, combined)
-		if n := guard.logRequests() - logs; n > 1 {
-			t.Fatalf("one selected run was read %d times", n)
+		if n := guard.logRequests() - logs; n > maxLogRequests || n != inv.logReads {
+			t.Fatalf("one selected run took %d log requests, %d counted", n, inv.logReads)
 		}
 	}
 	t.Logf("== difference: kubernetes-only findings=%d (%s); combined findings=%d (%s)",
@@ -192,6 +193,10 @@ func reportCombined(logf func(string, ...any), v *localDiagnosisView) {
 	default:
 		logf("  application logs: access=%s outcome=%s analyzed=%v container=%s run=%s container_id=%s lines=%d recognized=%d omitted=%d truncated=%v",
 			l.Access, l.Outcome, l.Analyzed, l.Container, l.Run, shortID(l.ContainerID), l.Lines, l.Recognized, l.Omitted, l.Truncated)
+	}
+	if c := l.Coverage; c != nil {
+		logf("  log coverage: requests=%d bytes=%d complete=%v gap=%s newest_unverified=%v retried=%v identity=%s — %s",
+			c.Requests, c.Bytes, c.Complete, c.Gap, c.NewestUnverified, c.Retried, c.Identity, strings.Join(c.notes(), " "))
 	}
 	var targets []string
 	for _, t := range v.Targets {

@@ -31,10 +31,12 @@ type intelligencePanel struct {
 	Outcome      string // the engine outcome or outcomeConfirmed, for styling
 	OutcomeLabel string
 	Coverage     string
-	Analyzed     string // the analyzed execution, named as the log viewer names it
-	LogStats     string // what the analysis examined and recognized
-	LogNotice    string // a requested read that yielded nothing to interpret
-	LogNoticeBad bool   // the read failed rather than yielded nothing
+	Analyzed     string   // the analyzed execution, named as the log viewer names it
+	LogStats     string   // what the analysis examined and recognized
+	LogNotice    string   // a requested read that yielded nothing to interpret
+	LogNoticeBad bool     // the read failed rather than yielded nothing
+	LogCoverage  []string // what the analysis read of the run's available log
+	LogPartial   bool     // LogCoverage states a limitation, so it is shown first
 	Headline     string
 	Summary      string         // one or two sentences about the primary finding
 	Detail       string         // the engine's full statement, when Summary condenses it
@@ -93,6 +95,7 @@ type intelAnalysis struct {
 	Again                              bool
 	Type, Namespace, Pod, PodUID, Work string
 	Action                             string
+	NotStarted                         string // the investigated container has no log, though others may
 	Targets                            []intelTarget
 }
 
@@ -117,6 +120,7 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 	p.Analysis = newIntelAnalysis(v, issueType, focus.ContainerName, active)
 	p.Coverage, p.Analyzed, p.LogStats = coverageOf(v)
 	p.LogNotice, p.LogNoticeBad = logNotice(v.Logs, logFindings(v))
+	p.LogCoverage, p.LogPartial = logCoverageNotes(v)
 	switch {
 	case !v.Available:
 		p.Headline = "Local analysis could not use the collected evidence"
@@ -242,6 +246,9 @@ func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
 		analyzed += " · " + when
 	}
 	stats = countNoun(v.Logs.Lines, "line", "lines") + " examined"
+	if c := v.Logs.Coverage; c != nil && c.Gap == gapUncertain {
+		stats = "up to " + stats // the segments may repeat records
+	}
 	if v.Logs.Lines > 0 {
 		// A recognized line is a classifier signal; a log finding is what a
 		// rule concluded from signals. They are counted apart.
@@ -255,10 +262,26 @@ func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
 		}
 		stats += ", " + signals + " · " + findings
 	}
-	if v.Logs.Truncated || v.Logs.Lines >= int(investigationLogTailLines) {
+	if v.Logs.Truncated {
 		stats += " · bounded read"
 	}
 	return coverage, analyzed, stats
+}
+
+// logCoverageNotes says what an analysis read of the selected run's log, and
+// whether that leaves something out. A read that failed is explained by the
+// log notice instead.
+func logCoverageNotes(v *localDiagnosisView) (notes []string, partial bool) {
+	c := v.Logs.Coverage
+	if c == nil || !v.Logs.Analyzed {
+		return nil, false
+	}
+	notes = c.notes()
+	if v.Logs.InitBlocking {
+		notes = append([]string{"The application is waiting for initialization. The selected init container's " +
+			v.Logs.Run + " run was analyzed."}, notes...)
+	}
+	return notes, !c.Complete || c.StartupMissing > 0
 }
 
 // logFindings counts the findings the panel shows that cite the log, a probe
@@ -299,6 +322,9 @@ func logNotice(l diagLogStatus, findings int) (string, bool) {
 	case investigation.ReadUnavailable:
 		return "Kubernetes retains no log for the selected run, so nothing was analyzed.", true
 	case investigation.ReadUnattributed:
+		if c := l.Coverage; c != nil {
+			return strings.Join(c.notes(), " ") + " Refresh the investigation and analyze again.", true
+		}
 		return "The container restarted during analysis, so the log could not be attributed to the selected run and was discarded. Refresh the investigation and analyze again.", true
 	}
 	return "The log read failed, so the logs were not analyzed. The Kubernetes diagnosis is unchanged.", true
@@ -315,6 +341,10 @@ func logNotice(l diagLogStatus, findings int) (string, bool) {
 func newIntelAnalysis(v *localDiagnosisView, issueType, focus string, active bool) intelAnalysis {
 	a := intelAnalysis{Permitted: v.Logs.Permitted, Again: v.Logs.Analyzed, Type: issueType, Namespace: v.Namespace,
 		Pod: v.Pod.Name, PodUID: v.Pod.UID, Work: v.Workload.Label}
+	subject := focus // the container under investigation
+	if v.Primary != nil && v.Primary.Container != "" {
+		subject = v.Primary.Container
+	}
 	switch {
 	case !a.Permitted:
 		a.Unavailable = "Application log analysis is disabled in this deployment."
@@ -324,7 +354,14 @@ func newIntelAnalysis(v *localDiagnosisView, issueType, focus string, active boo
 		return a
 	case len(v.Targets) == 0:
 		a.Unavailable = "Kubernetes reports no container run with logs yet, so there is nothing to analyze."
+		if slices.Contains(v.notStarted, subject) || subject == "" && len(v.notStarted) > 0 {
+			a.Unavailable = "No application logs are available because this container has not started."
+		}
 		return a
+	}
+	if slices.Contains(v.notStarted, subject) {
+		a.NotStarted = "No application logs are available for container " + subject +
+			" because it has not started. The logs offered here are from other containers."
 	}
 	selected := -1
 	find := func(match func(diagLogTarget) bool) {

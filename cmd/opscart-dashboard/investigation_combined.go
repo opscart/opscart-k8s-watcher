@@ -20,8 +20,8 @@ import (
 )
 
 // Unified local investigation of one pod: the Kubernetes evidence a caller
-// already read and, only when an operator explicitly asked, one bounded log
-// read of one selected container run, combined by investigation.DiagnoseLocal.
+// already read and, only when an operator explicitly asked, the bounded log
+// reads of one selected container run, combined by investigation.DiagnoseLocal.
 // It consults neither the AI settings nor the log transmission policy, calls
 // no provider and keeps no log bytes: only the observations logsignal
 // derives. Page rendering passes no reads, so it never fetches a log.
@@ -33,18 +33,23 @@ const combinedKubernetesObservations = 40
 
 // combinedDiagnosis is the Case built from the evidence, what each read
 // contributed and the engine's result. Omitted counts Kubernetes
-// observations dropped by the bound.
+// observations dropped by the bound. Coverage is the collected read's, and
+// Earlier what it observed before an unread interval and the engine did not
+// reason over (segmentedReading).
 type combinedDiagnosis struct {
-	Case    investigation.Case
-	Reads   []investigation.LogRead
-	Local   investigation.Local
-	Omitted int
+	Case     investigation.Case
+	Reads    []investigation.LogRead
+	Local    investigation.Local
+	Omitted  int
+	Coverage *logCoverage
+	Earlier  []investigation.Observation
 }
 
 // diagnoseCombined builds one Case for subject from ev and the reads, in
 // order, and diagnoses it. A read's outcome is ReadLines or ReadEmpty only
 // when its content was examined; its data is read here and not retained.
-func diagnoseCombined(subject investigation.Target, ev kubernetesEvidence, access investigation.LogAccess,
+// A read whose content ctx leaves no time to examine is a timed-out read.
+func diagnoseCombined(ctx context.Context, subject investigation.Target, ev kubernetesEvidence, access investigation.LogAccess,
 	reads []localLogRead, now time.Time) (combinedDiagnosis, error) {
 	limit := maxKubernetesObservations
 	if len(reads) > 0 {
@@ -59,15 +64,30 @@ func diagnoseCombined(subject investigation.Target, ev kubernetesEvidence, acces
 		t.PodName, t.PodUID, t.Container, t.Recency = ev.pod.Name, string(ev.pod.UID), read.container, read.recency
 		t.Run = investigation.Run{ContainerID: read.containerID}
 		r := investigation.LogRead{ID: "log" + strconv.Itoa(i+1), Target: t, Outcome: read.outcome,
-			CollectedAt: read.collectedAt, Truncated: read.truncated}
+			CollectedAt: read.collectedAt, Truncated: read.partial()}
+		d.Coverage = read.coverage
+		var reading segmentedReading
 		if read.outcome == investigation.ReadLines {
-			reading := logsignal.Observe(read.data, logContext(ev, read, t, r.ID))
+			var err error
+			if reading, err = observeRead(ctx, c, ev, read, t, r.ID); err != nil {
+				r.Outcome, r.Truncated = investigation.ReadTimeout, false
+			}
+		}
+		if r.Outcome == investigation.ReadLines {
 			obs := reading.Observations
+			r.EndUnseen = reading.endUnseen
+			d.Earlier = append(d.Earlier, reading.earlier...)
+			if read.coverage != nil {
+				cov := *read.coverage
+				cov.Unranked = unrankedFailures(reading.earlier)
+				cov.EarlierLeads = reading.endUnseen && !cov.NewestUnverified
+				d.Coverage = &cov
+			}
 			checks := environmentChecks(ev, obs)
 			c.Evidence, room = append(c.Evidence, checks...), room-len(checks)
 			if keep := max(room, 0); len(obs) > keep {
 				reading.Omitted += len(obs) - keep
-				obs = obs[len(obs)-keep:]
+				obs = trimObservations(obs, reading.leading, keep)
 			}
 			room -= len(obs)
 			r.Lines, r.Recognized, r.Omitted, r.Output = reading.Lines, reading.Recognized, reading.Omitted, reading.Output
@@ -207,9 +227,10 @@ type localLogInvestigation struct {
 
 // investigateLocalLogs performs one explicitly requested local log
 // analysis: it reads the pod and binds the request to its UID, workload,
-// container and run, reads the pod's events and one bounded log of that run
-// through the dashboard's reader, confirms in a fresh read of the pod that
-// the run did not change, and combines the evidence. It never switches to
+// container and run, reads the pod's events and that run's log in at most
+// maxLogRequests bounded requests through the dashboard's reader, confirms
+// in a fresh read of the pod that the run did not change (readSelectedRun),
+// and combines the evidence. It never switches to
 // another pod, container or run: a mismatch is an error. A failed or
 // unattributable log read is a limitation of the result, not an error. The
 // caller has checked that local log reads are permitted.
@@ -234,11 +255,7 @@ func (srv *server) investigateLocalLogs(ctx context.Context, client kubernetes.I
 	// The request names an execution. A selected current run that has since
 	// ended is the same execution, now read as the previous run; any other
 	// change refuses the request.
-	run := "current"
-	if req.previous {
-		run = "previous"
-	}
-	previous, err := resolveExecution(status, run, req.containerID)
+	previous, err := resolveExecution(status, req.run(), req.containerID)
 	if err != nil {
 		if _, currentErr := selectedRun(status, false); !req.previous && errors.Is(currentErr, errLocalCurrentNotRunning) {
 			return localLogInvestigation{}, errLocalCurrentNotRunning
@@ -246,34 +263,21 @@ func (srv *server) investigateLocalLogs(ctx context.Context, client kubernetes.I
 		return localLogInvestigation{}, err
 	}
 	req.previous = previous
-	runID := req.containerID
-	before := runIdentity(*status)
-	events, eventsErr := listPodEvents(ctx, client, pod.Namespace, pod.Name, string(pod.UID))
-	ev := kubernetesEvidence{pod: pod, events: events, eventsErr: eventsErr, collectedAt: time.Now().UTC()}
-
-	recency := investigation.RecencyCurrent
-	if req.previous {
-		recency = investigation.RecencyPrevious
+	evidence := func(pod *corev1.Pod) kubernetesEvidence {
+		events, eventsErr := listPodEvents(ctx, client, pod.Namespace, pod.Name, string(pod.UID))
+		return kubernetesEvidence{pod: pod, events: events, eventsErr: eventsErr, collectedAt: time.Now().UTC()}
 	}
-	read := localLogRead{container: req.container, containerID: runID, recency: recency}
-	opts := &corev1.PodLogOptions{Container: req.container, Previous: req.previous, Timestamps: true,
-		TailLines: int64Pointer(investigationLogTailLines), LimitBytes: int64Pointer(investigationLogMaxBytes)}
-	data, err := srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
-	read.collectedAt = time.Now().UTC()
-	read.outcome = logReadOutcome(err, runID)
-	if err == nil {
-		read.data, read.truncated = data, int64(len(data)) >= investigationLogMaxBytes
-		if !sameRun(ctx, pods, pod, req.container, before) {
-			read.outcome, read.data, read.truncated = investigation.ReadUnattributed, nil, false
-		}
-	}
-	d, err := diagnoseCombined(investigationSubject(req.cluster, pod, identity), ev,
+	requester := &logRequester{read: func(ctx context.Context, opts *corev1.PodLogOptions) ([]byte, error) {
+		return srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
+	}}
+	read, ev := srv.readSelectedRun(ctx, pods, evidence, pod, req, requester)
+	d, err := diagnoseCombined(ctx, investigationSubject(req.cluster, ev.pod, identity), ev,
 		investigation.LogsRequested, []localLogRead{read}, time.Now().UTC())
-	read.data = nil // no log bytes outlive the diagnosis
+	read.segments = nil // no log bytes outlive the diagnosis
 	if err != nil {
 		return localLogInvestigation{}, err
 	}
-	return localLogInvestigation{diagnosis: d, ev: ev, identity: identity, logReads: 1}, nil
+	return localLogInvestigation{diagnosis: d, ev: ev, identity: identity, logReads: requester.requests}, nil
 }
 
 // sameRun reports that a fresh read of the pod still shows the same pod UID

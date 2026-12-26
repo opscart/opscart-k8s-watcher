@@ -64,6 +64,9 @@ type LogRead struct {
 	Recognized  int
 	Omitted     int
 	Truncated   bool
+	// EndUnseen: records after the read's leading failure were not examined,
+	// so nothing in the read supports that failure as the end of the run.
+	EndUnseen bool
 	// Output is the run's last output when nothing in the read was recognized
 	// as a failure: sanitized, uninterpreted and used by no rule.
 	Output ReportedReason `json:"-"`

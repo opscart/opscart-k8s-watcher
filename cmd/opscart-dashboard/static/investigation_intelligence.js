@@ -24,7 +24,7 @@
   var failures = {
     401: 'Your dashboard session has expired. Reload the page to sign in again.',
     404: 'Log analysis is not available for this target. Refresh the investigation to see the current state.',
-    429: 'Another local analysis is already running for this cluster. Try again in a moment.',
+    429: 'Other local analyses are already running. Try again in a moment.',
     502: 'OpsCart could not read from the cluster, so the logs were not analyzed.',
     504: 'Reading from the cluster timed out, so the logs were not analyzed.'
   };

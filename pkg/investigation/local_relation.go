@@ -29,7 +29,7 @@ func (l *localDiagnosis) relate() {
 				// Neither the same nor another run: nothing is related.
 			case kr.Target.Run.ContainerID != lo.Target.Run.ContainerID:
 				l.independent(ki, ai, GapPreviousRun)
-			case endsRun(app, k.Finding, lo):
+			case endsRun(app, k.Finding, lo) && !l.endUnseen(lo):
 				l.relations = append(l.relations, draftRelation{k: ki, a: ai, statement: -1, kind: RelationSupported})
 			default:
 				l.sameRun(ki, ai, kr, lo)
@@ -45,6 +45,12 @@ func endsRun(app, k Finding, lo Observation) bool {
 	f := lo.Detail.Failure
 	return app.Certainty == CertaintyConfirmed && k.Code == FindingExitNonZero &&
 		f.Uncaught && !f.Continued && f.Disposition == DispositionNone
+}
+
+// endUnseen reports that the read lo cites did not examine what followed
+// its leading failure.
+func (l *localDiagnosis) endUnseen(lo Observation) bool {
+	return slices.ContainsFunc(l.in.Reads, func(r LogRead) bool { return r.EndUnseen && slices.Contains(lo.Support, r.ID) })
 }
 
 func (l *localDiagnosis) independent(k, a int, why GapCode) {

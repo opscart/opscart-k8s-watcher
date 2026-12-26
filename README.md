@@ -89,8 +89,8 @@ inside the dashboard and works with AI disabled.
 
 - **Kubernetes evidence first.** Opening an investigation diagnoses scheduling, image, configuration, memory, termination
   and probe failures from pod state and events. It does not read logs.
-- **Log analysis on demand.** **Analyze logs locally** reads one selected container run (at most 200 lines and 256 KiB) and
-  discards the content after the analysis.
+- **Log analysis on demand.** **Analyze logs locally** reads the start and recent tail of one selected container run
+  (at most three requests, about 2.4 MiB), says what it covered, and discards the content after the analysis.
 - **Application failures and exceptions.** Failures are recognized by structure, such as exception chains, Python
   tracebacks, Go panics and structured error records, so an unfamiliar exception type can still be reported.
 - **Recommended next check.** One action aimed at the primary finding, with further checks under **View supporting evidence**.

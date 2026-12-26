@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ func combine(t *testing.T, s combinedScenario, withLogs bool) (combinedDiagnosis
 	if withLogs && s.read != nil {
 		access, reads = investigation.LogsRequested, []localLogRead{*s.read}
 	}
-	d, err := diagnoseCombined(s.subject, s.evidence(), access, reads, kubeNow)
+	d, err := diagnoseCombined(context.Background(), s.subject, s.evidence(), access, reads, kubeNow)
 	if err != nil {
 		t.Fatalf("%s: %v", s.name, err)
 	}

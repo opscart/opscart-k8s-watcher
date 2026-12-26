@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -19,10 +19,10 @@ import (
 )
 
 const (
-	localAnalysisPath       = "/api/investigation/local-analysis"
-	localAnalysisTimeout    = 10 * time.Second
-	localAnalysisMaxForm    = 4 << 10
-	localAnalysesPerCluster = 2
+	localAnalysisPath    = "/api/investigation/local-analysis"
+	localAnalysisTimeout = 10 * time.Second
+	localAnalysisMaxForm = 4 << 10
+	maxLocalAnalyses     = 2
 )
 
 // handleLocalLogAnalysis runs one local log analysis that an operator
@@ -34,8 +34,8 @@ const (
 // authentication, with the selection in a form body so no identifier reaches
 // a URL. It requires local log reads to be enabled and never consults the AI
 // settings or the log transmission policy; it calls no provider, stores
-// nothing and returns no log content. Each cluster runs at most
-// localAnalysesPerCluster analyses at once.
+// nothing and returns no log content. The process runs at
+// most maxLocalAnalyses at once.
 func (srv *server) handleLocalLogAnalysis(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -77,11 +77,11 @@ func (srv *server) handleLocalLogAnalysis(w http.ResponseWriter, r *http.Request
 		writeLocalAnalysisError(w, http.StatusNotFound, "finding_inactive", "active investigation target not found")
 		return
 	}
-	if !srv.localAnalyses.acquire(cluster) {
-		writeLocalAnalysisError(w, http.StatusTooManyRequests, "busy", "local log analyses are already running for this cluster")
+	if !srv.localAnalyses.acquire() {
+		writeLocalAnalysisError(w, http.StatusTooManyRequests, "busy", "other local log analyses are already running")
 		return
 	}
-	defer srv.localAnalyses.release(cluster)
+	defer srv.localAnalyses.release()
 
 	client, err := srv.kubeClientFor(cluster, nil)
 	if err != nil {
@@ -89,7 +89,7 @@ func (srv *server) handleLocalLogAnalysis(w http.ResponseWriter, r *http.Request
 		writeLocalAnalysisError(w, http.StatusBadGateway, "cluster_unavailable", "cluster connection failed: "+strings.ToLower(liveClientFailureLabel(err)))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), localAnalysisTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), srv.analysisTimeout)
 	defer cancel()
 	inv, err := srv.investigateLocalLogs(ctx, client, scan.ownershipIndex(), req)
 	if err != nil {
@@ -176,31 +176,18 @@ func boundedToken(v string, limit int) bool {
 	return v != "" && len(v) <= limit && !strings.ContainsFunc(v, func(r rune) bool { return r <= ' ' || r > '~' })
 }
 
-// analysisSlots bounds concurrent local analyses per cluster, so repeated
-// requests cannot create unbounded work. The zero value is ready; clusters
-// are the configured ones, so the map stays bounded.
-type analysisSlots struct {
-	mu     sync.Mutex
-	active map[string]int
-}
+// analysisSlots bounds the local analyses this process runs at once, for all
+// clusters together: they share its CPU and memory, and each classifies up
+// to maxLogRequests reads (docs/Log-Collection.md, Concurrency). A request
+// beyond the bound is refused at once, never queued. The zero value is ready.
+type analysisSlots struct{ active atomic.Int32 }
 
-func (s *analysisSlots) acquire(cluster string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.active == nil {
-		s.active = map[string]int{}
-	}
-	if s.active[cluster] >= localAnalysesPerCluster {
+func (s *analysisSlots) acquire() bool {
+	if s.active.Add(1) > maxLocalAnalyses {
+		s.active.Add(-1)
 		return false
 	}
-	s.active[cluster]++
 	return true
 }
 
-func (s *analysisSlots) release(cluster string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.active[cluster]--; s.active[cluster] <= 0 {
-		delete(s.active, cluster)
-	}
-}
+func (s *analysisSlots) release() { s.active.Add(-1) }

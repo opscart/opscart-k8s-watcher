@@ -44,6 +44,7 @@
   <p class="inv-intel-summary">OpsCart draws no conclusion from this evidence. The current observation and recent events below show what Kubernetes reports.</p>
   {{end}}
   {{with .LogNotice}}<p class="inv-intel-notice" data-tone="{{if $.LogNoticeBad}}bad{{else}}info{{end}}">{{.}}</p>{{end}}
+  {{if .LogPartial}}<p class="inv-intel-notice" id="inv-intel-log-coverage" data-tone="info">{{range $i, $x := .LogCoverage}}{{if $i}} {{end}}{{$x}}{{end}}</p>{{end}}
 
   <div class="inv-intel-decision">
     <div class="inv-intel-action" data-kind="{{if eq .ActionLabel "Recommended action"}}fix{{else}}next{{end}}">
@@ -104,7 +105,7 @@
       <h4>Evidence</h4>
       <ul class="inv-intel-refs" aria-label="Supporting evidence">{{range .Refs}}<li><a href="{{.Href}}"{{if .Container}} data-log-container="{{.Container}}" data-log-run="{{.Run}}"{{end}}>{{.Label}}</a></li>{{end}}</ul>
       {{end}}
-      {{with .LogStats}}<h4>Log analysis</h4><p class="inv-intel-stats">{{.}}</p>{{end}}
+      {{with .LogStats}}<h4>Log analysis</h4><p class="inv-intel-stats">{{.}}</p>{{if not $.LogPartial}}{{range $.LogCoverage}}<p class="inv-intel-stats">{{.}}</p>{{end}}{{end}}{{end}}
     </div>
   </details>
   {{end}}
@@ -129,6 +130,7 @@
 {{define "inv-intel-analyze"}}
 <div class="inv-intel-analyze" id="inv-intel-analyze" data-kind="analyze" data-type="{{.Type}}" data-ns="{{.Namespace}}" data-pod="{{.Pod}}" data-pod-uid="{{.PodUID}}" data-workload="{{.Work}}">
   {{if .Targets}}
+  {{with .NotStarted}}<p class="inv-muted">{{.}}</p>{{end}}
   <div class="inv-intel-controls" data-needs-script hidden>
     {{if gt (len .Targets) 1}}<label for="inv-intel-target">Run to analyze</label>{{end}}
     <select id="inv-intel-target" class="inv-log-select"{{if eq (len .Targets) 1}} hidden aria-hidden="true"{{end}}>

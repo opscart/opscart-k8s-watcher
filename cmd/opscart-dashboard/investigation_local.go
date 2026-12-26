@@ -27,6 +27,10 @@ type localLogRead struct {
 	data        []byte
 	truncated   bool // the read stopped at its byte limit
 	collectedAt time.Time
+	// segments and coverage replace data and truncated for a read collected
+	// by collectRunLog.
+	segments []logSegment
+	coverage *logCoverage
 	// outcome is what the read yielded for the unified local investigation
 	// (diagnoseCombined); diagnoseLocalLogs reads data only.
 	outcome investigation.ReadOutcome

@@ -40,15 +40,17 @@ bodies, or the failure reasons that local log analysis extracts. Treat the
 database file with the same sensitivity as `kubectl get` output — it reveals cluster topology and workload names, not application
 data.
 
-When log access is enabled, each log read fetches a maximum of 200 lines and 256
-KiB from Kubernetes, and only after a user requests it. The response is marked
+When log access is enabled, the log viewer fetches a maximum of 200 lines and 256
+KiB per read from Kubernetes, and only after a user requests it. The response is marked
 `no-store`; log bodies are not written to SQLite or application logs. They
 are cleared from the page when the user navigates away. Application logs can
 contain secrets, tokens, or personal data, so dashboard access should be
 granted accordingly.
 
-**Analyze logs locally** interprets one such read inside the dashboard. It
-contacts no AI provider, ignores the AI settings and returns the sanitized
+**Analyze logs locally** interprets one container run's log inside the dashboard.
+It makes at most three requests on demand, about 2.4 MiB in total: the start of
+the log and, for a longer log, its recent tail. The content is held in memory
+only while it is analyzed. It contacts no AI provider, ignores the AI settings and returns the sanitized
 diagnosis, not the log. The log viewer shows the log unsanitized.
 
 ## What can leave the cluster

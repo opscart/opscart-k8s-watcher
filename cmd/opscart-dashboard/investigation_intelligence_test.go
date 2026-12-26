@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"html"
 	"net/http"
 	"regexp"
@@ -126,7 +127,7 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 			before: state{headline: "Referenced PersistentVolumeClaim not found (scheduler report)", outcome: "Supported finding", coverage: "Kubernetes evidence only",
 				want: []string{"FailedScheduling", "PersistentVolumeClaim opscart-lab-absent-data",
 					"Next check Ask an operator with existing read access to verify whether claim opscart-lab-absent-data exists",
-					"Kubernetes reports no container run with logs yet, so there is nothing to analyze.", "OpsCart did not read the related configuration",
+					"No application logs are available because this container has not started.", "OpsCart did not read the related configuration",
 					"kubectl describe pvc 'opscart-lab-absent-data' -n 'opscart-ai-lab' --context 'opscart'"},
 				forbid: []string{"Analyze", "kubectl logs", "Recommended action", "volume_claim", "From logs"}},
 		},
@@ -201,7 +202,7 @@ func TestIntelligenceRemediation(t *testing.T) {
 		Reason: "CreateContainerConfigError", Message: `configmap "app-settings" not found`}}}}
 	subject := standalone("lab", pod)
 	ev := evidence(pod)
-	d, err := diagnoseCombined(subject, ev, investigation.LogsNotRequested, nil, kubeNow)
+	d, err := diagnoseCombined(context.Background(), subject, ev, investigation.LogsNotRequested, nil, kubeNow)
 	if err != nil || !d.Local.Matched {
 		t.Fatalf("no diagnosis: %v", err)
 	}

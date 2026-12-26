@@ -42,7 +42,7 @@ type localHarness struct {
 
 const logSentinel = "c2VjcmV0LXNob3VsZC1uZXZlci1sZWF2ZQ"
 
-func newLocalHarness(t *testing.T, objects map[string][]runtime.Object, active map[string]*corev1.Pod) *localHarness {
+func newLocalHarness(t testing.TB, objects map[string][]runtime.Object, active map[string]*corev1.Pod) *localHarness {
 	t.Helper()
 	h := &localHarness{clients: map[string]*fake.Clientset{}}
 	var clusters []string
@@ -52,6 +52,7 @@ func newLocalHarness(t *testing.T, objects map[string][]runtime.Object, active m
 	}
 	h.srv = newServer(clusters, store.NullStore{}, 0, false)
 	h.srv.logsEnabled = true
+	h.srv.analysisTimeout = 5 * time.Minute // classification is many times slower under the race detector
 	h.srv.logTransmission = aianalysis.LogTransmissionOff
 	h.srv.kubeClientFor = func(cluster string, _ *apiCounters) (kubernetes.Interface, error) {
 		if c, ok := h.clients[cluster]; ok {
@@ -251,15 +252,18 @@ func TestLocalAnalysisRequestGuards(t *testing.T) {
 	})
 	t.Run("concurrency bound", func(t *testing.T) {
 		h := singleCluster(t, pod)
-		for range localAnalysesPerCluster {
-			h.srv.localAnalyses.acquire("lab")
+		for range maxLocalAnalyses {
+			h.srv.localAnalyses.acquire() // whichever cluster they are for
 		}
 		if w := h.post("lab", good, nil); w.Code != http.StatusTooManyRequests || h.readCount() != 0 {
 			t.Fatalf("status %d reads %d", w.Code, h.readCount())
 		}
-		h.srv.localAnalyses.release("lab")
+		h.srv.localAnalyses.release()
 		if w := h.post("lab", good, nil); w.Code != http.StatusOK {
 			t.Fatalf("a released slot was not reusable: %d", w.Code)
+		}
+		if n := h.srv.localAnalyses.active.Load(); n != maxLocalAnalyses-1 {
+			t.Fatalf("%d slots held after a refusal and an analysis, want %d", n, maxLocalAnalyses-1)
 		}
 	})
 	t.Run("registered behind authentication", func(t *testing.T) {
@@ -307,7 +311,11 @@ func TestLocalAnalysisReadOutcomes(t *testing.T) {
 			h := singleCluster(t, pod.DeepCopy())
 			h.data, h.err, h.during = tc.data, tc.err, tc.during
 			v := decodeView(t, h.post("lab", form, nil))
-			if v.Logs.Outcome != tc.outcome || v.Logs.Analyzed != tc.analyzed || h.readCount() != 1 {
+			reads := 1
+			if len(tc.data) > int(logStartMaxBytes) {
+				reads = 2 // the start reached its limit, so the tail was read too
+			}
+			if v.Logs.Outcome != tc.outcome || v.Logs.Analyzed != tc.analyzed || h.readCount() != reads {
 				t.Fatalf("log status %+v reads %d", v.Logs, h.readCount())
 			}
 			if !strings.Contains(limitList(v.Limits), tc.limit) {

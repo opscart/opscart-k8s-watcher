@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func diagnoseLoop(t *testing.T, pod *corev1.Pod, events []corev1.Event, now time
 	if len(reads) > 0 {
 		access = investigation.LogsRequested
 	}
-	d, err := diagnoseCombined(subject, ev, access, reads, now)
+	d, err := diagnoseCombined(context.Background(), subject, ev, access, reads, now)
 	if err != nil {
 		t.Fatal(err)
 	}

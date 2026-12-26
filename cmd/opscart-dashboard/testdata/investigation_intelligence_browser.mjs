@@ -215,7 +215,7 @@ try {
     },
     spring: {
       before: SPRING_BEFORE, run: 'Analyze previous logs locally', target: 'relay · previous run',
-      after: s => /^Previous run of container relay · exited .* with code 137$/.test(s.note) && s.stats === '200 lines examined, 2 signals recognized · 1 log finding · bounded read' &&
+      after: s => /^Previous run of container relay · exited .* with code 137$/.test(s.note) && s.stats === '200 lines examined, 2 signals recognized · 1 log finding' &&
         decision(s, 'Messaging entity could not be found',
           /^Compare the messaging entity the application names, example\.servicebus\.windows\.net\/orders\/subscriptions\/order-consumer, and its parent scope with the resources deployed in the intended environment/,
           'Exit code 137 without OOMKilled · Startup probe HTTP 500 · CrashLoopBackOff · 6 restarts',
@@ -259,7 +259,7 @@ try {
         before.headline === 'Referenced PersistentVolumeClaim not found (scheduler report)' && before.outcome === 'Supported finding' && !before.run &&
         /^Ask an operator with existing read access to verify whether claim opscart-lab-absent-data exists in namespace opscart-ai-lab; the scheduler reported it not found\.$/.test(before.next) &&
         before.verify === 'Pod missing-pvc-lab reports PodScheduled=True and its containers start.' && before.src === '' &&
-        before.unavailable === 'Kubernetes reports no container run with logs yet, so there is nothing to analyze.' && !/kubectl logs|log of|restart the/.test(before.text) &&
+        before.unavailable === 'No application logs are available because this container has not started.' && !/kubectl logs|log of|restart the/.test(before.text) &&
         /opscart-lab-absent-data/.test(before.text), JSON.stringify(before).slice(0, 600));
       const page = await js(`const t = e => e.textContent.replace(/\\s+/g, ' ').trim();
         return { cmd: [...document.querySelectorAll('#opscart-intelligence code')].map(t),
@@ -438,7 +438,7 @@ try {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' } });
     window.__busy = [post(), post()]; await new Promise(r => setTimeout(r, 200)); return true;`);
   s = await analyze();
-  check('concurrency limit (429): try again later, diagnosis kept', /^Another local analysis is already running for this cluster\. Try again in a moment\./.test(s.error), s.error);
+  check('concurrency limit (429): try again later, diagnosis kept', /^Other local analyses are already running\. Try again in a moment\./.test(s.error), s.error);
   await js(`await Promise.allSettled(window.__busy);`);
   await control('mode?m=', 'local');
   // 409: the run changed since the page loaded.
