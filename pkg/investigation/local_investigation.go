@@ -86,6 +86,9 @@ type Relationship string
 const (
 	// RelationEstablished: a finding's own evidence connects both.
 	RelationEstablished Relationship = "established"
+	// RelationSupported: a confirmed failure went unhandled in the run that
+	// then exited with an error, which supports it as the reason for the exit.
+	RelationSupported Relationship = "supported"
 	// RelationPossible: both were observed in the same verified run, and the
 	// cause is not established.
 	RelationPossible Relationship = "possible"
@@ -131,7 +134,9 @@ var localRules = []func(Case) (Result, bool, error){DiagnoseRoute, DiagnoseToken
 //     one whose run cannot be confirmed is kept with that limit.
 //   - An application finding and a Kubernetes mechanism of the same verified
 //     run are related as possible, in a finding of their own whose cause
-//     stays unverified, with the check that would establish it. Different
+//     stays unverified, with the check that would establish it. A confirmed
+//     unhandled failure and its run's non-zero exit are related as supported,
+//     which leaves no such check. Different
 //     containers, runs or pods are independent. Names, times, restart
 //     counts and statuses never relate findings.
 //   - A Kubernetes check to inspect logs that an examined read already

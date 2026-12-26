@@ -3,6 +3,7 @@ package logsignal
 import (
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // loggedRequest is one HTTP request a record reports, as access logs, web
@@ -24,7 +25,12 @@ var (
 	requestMethod = regexp.MustCompile(`\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b`)
 	pathField     = regexp.MustCompile(`\b(?:url|uri|path|route|target|request_uri)"?\s*[:=]\s*"?(?:https?://([^\s"/:]+)(?::(\d+))?)?(/[^\s"?#,}]*)`)
 	statusField   = regexp.MustCompile(`(?i)\bstatus(?:[_ ]?code)?"?\s*[:=]\s*"?(\d{3})\b`)
-	hostField     = regexp.MustCompile(`\bhost"?\s*[:=]\s*"?([^\s",:]+)(?::(\d+))?`)
+	// protocolMethod is the method of a full request line, whatever it is called.
+	protocolMethod = regexp.MustCompile(`\b([A-Z]+) \S+ HTTP/\d`)
+	methodField    = regexp.MustCompile(`(?i)\bmethod"?\s*[:=]\s*"?([a-z]+)`)
+	agentField     = regexp.MustCompile(`(?i)user[_-]?agent"?\s*[:=]\s*\[?(?:"([^"]*)"|([^\s",}\]]+))`)
+	productToken   = regexp.MustCompile(`^[A-Za-z][\w.+-]*/\d`)
+	hostField      = regexp.MustCompile(`\bhost"?\s*[:=]\s*"?([^\s",:]+)(?::(\d+))?`)
 )
 
 // readRequest reads the request a record reports, and its response status
@@ -55,6 +61,55 @@ func readRequest(text string) (loggedRequest, bool) {
 		r.host, r.port = m[1], m[2]
 	}
 	return r, true
+}
+
+// kubeletAgent begins the User-Agent of the kubelet's own probe requests.
+const kubeletAgent = "kube-probe/"
+
+// shownMethod is the request method text shows, empty when it shows none.
+func shownMethod(text string) string {
+	text = text[:min(len(text), maxRequestLine)]
+	for _, re := range []*regexp.Regexp{protocolMethod, methodField} {
+		if m := re.FindStringSubmatch(text); m != nil {
+			return strings.ToUpper(m[1])
+		}
+	}
+	return requestMethod.FindString(text)
+}
+
+// shownAgent is the User-Agent text shows, in a field that names it or after
+// the status of an access record, empty when it shows none.
+func shownAgent(text string) string {
+	text = text[:min(len(text), maxRequestLine)]
+	agent := ""
+	if m := agentField.FindStringSubmatch(text); m != nil {
+		agent = m[1] + m[2] // one of them matched
+	} else if at := accessRecord.FindStringIndex(text); at != nil {
+		agent = accessAgent(quotedSegment.FindAllString(text[at[1]:], -1))
+	}
+	if agent == "-" {
+		return ""
+	}
+	return agent
+}
+
+// accessAgent picks the agent among the quoted fields that follow an access
+// record's status: the kubelet's wherever a custom format puts it, else the
+// second, after the referrer, else a lone field that names a product.
+func accessAgent(fields []string) string {
+	for i, f := range fields {
+		fields[i] = strings.Trim(f, `"`)
+		if strings.HasPrefix(fields[i], kubeletAgent) {
+			return fields[i]
+		}
+	}
+	switch {
+	case len(fields) > 1:
+		return fields[1]
+	case len(fields) == 1 && productToken.MatchString(fields[0]):
+		return fields[0]
+	}
+	return ""
 }
 
 func group(s string, m []int, i int) string {

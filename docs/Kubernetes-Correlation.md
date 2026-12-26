@@ -20,7 +20,7 @@ Inputs already in the Case: `probe_configured`, `liveness_probe_failed` / `start
 If no Killing event falls inside the run, attribute the restart as **probable** when all of these hold:
 
 - At least 2 restarts, and the latest run ended with 0, 137 or 143 and was not OOMKilled.
-- The run lasted at least the probe's initial delay.
+- The run lasted at least `initialDelay + (failureThreshold - 1) x period`, less 1 s for whole-second timestamps. A shorter run cannot have failed the probe often enough, so its cause stays "not established". An unknown threshold or period counts as too short.
 - A failure of that probe kind is still recorded for this pod UID. When no event remains, the probe's own rejected request in the log (D2) counts as that failure.
 - Either (A) Killing was counted at least twice, or (B) no Killing is retained, `failureThreshold` is 1 and at least 2 failures were counted. With threshold 1, every liveness or startup failure makes the kubelet stop the container.
 
@@ -32,7 +32,7 @@ Result: `probe_restart_attributed` with a new gap, `restart_event_not_in_run`. I
 
 `logsignal.Read` gains the container's HTTP probes, the pod IP and any configured Host header, all from the pod spec and status. A matching record becomes a new observation, **`probe_request_logged`** (`Detail.Path`, `Detail.Probe.Kind`, `Status`, `Detail.Count`), instead of `application_failure_reported`. Only the *configured* path is kept; other request paths never leave `logsignal`.
 
-A record matches when its request path equals the probe path **and** it reports nothing beyond that path being rejected. "GET /ready 503: database refused connection" stays an application failure. For the path `/`, the record must also identify the kubelet (`kube-probe` agent, or Host equal to the pod IP). Ports are compared only when the record states one.
+A record matches when its request path equals the probe path **and** it reports nothing beyond that path being rejected. "GET /ready 503: database refused connection" stays an application failure. A record that shows a method other than GET, or a user agent other than `kube-probe/`, is another client's and never matches; the agent is not compared when the probe's `httpHeaders` set a `User-Agent`. A record that shows neither, such as an nginx error line, is matched by its path. For the path `/`, the record must also identify the kubelet (`kube-probe` agent, or Host equal to the pod IP). Ports are compared only when the record states one.
 
 `server: [REDACTED]` comes from the release vocabulary, not credential masking. `localhost` stays redacted in this milestone: a known limitation.
 
@@ -59,7 +59,7 @@ After the log read, the adapter checks the reported key against the container's 
 
 | Certainty | Panel | Requires |
 |---|---|---|
-| `confirmed` | "Confirmed" | The spec or status states the fact; no unverified-cause gap |
+| `confirmed` | "Confirmed", also as the badge, without the generic "not established" notes. An unhandled failure is a "Supported link" to the same run's non-zero exit | The spec or status states the fact; no unverified-cause gap |
 | `probable` | "Probable: …" plus one sentence saying why | At least one gap naming what is missing |
 | empty | As today | |
 
@@ -75,7 +75,7 @@ A round trip lost `Continued`, `Repeated`, `Unmarked`, `Unlabelled`, `Inner` and
 | same / unattributed; earlier access denial | Threshold 1, 40 failures: now case B, probable. |
 | `checkout-api` in the Kubernetes and combined fixtures, and "checkout endpoint and timing" | They assert that an earlier probe event never explains the restart. This is the live defect. |
 
-New negative cases keep the old caution: threshold 3 without Killing, exit 1, OOMKilled, one restart, and a run shorter than the initial delay.
+New negative cases keep the old caution: threshold 3 without Killing, exit 1, OOMKilled, one restart, and a run too short to reach the failure threshold.
 
 ## Decisions taken in review
 

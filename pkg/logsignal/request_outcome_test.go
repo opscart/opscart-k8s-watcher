@@ -67,6 +67,53 @@ func TestProbeRequestLogged(t *testing.T) {
 	}
 }
 
+// Another client's request to the probed path says nothing about the probe. A
+// record that shows neither a method nor an agent is matched by its path.
+func TestProbeRequestClient(t *testing.T) {
+	access := func(request, tail string) string {
+		return `10.0.0.1 - - [25/Dec/2026:17:17:40 +0000] "` + request + ` HTTP/1.1" 404 153` + tail
+	}
+	nginx := func(request string) string {
+		return `2026/12/25 17:17:40 [error] 31#31: *1 open() "/usr/share/nginx/html/live" failed (2: No such file or directory), client: 10.0.0.1, server: localhost, request: "` +
+			request + ` HTTP/1.1", host: "10.0.0.29:80"`
+	}
+	for name, tc := range map[string]struct {
+		record string
+		custom bool // the probe's headers set a User-Agent
+		want   bool
+	}{
+		"kubelet":                         {access("GET /live", ` "-" "kube-probe/1.35" "-"`), false, true},
+		"curl":                            {access("GET /live", ` "-" "curl/8.5" "-"`), false, false},
+		"curl, unquoted":                  {"GET /live curl/8.5 404", false, false},
+		"curl, probe with its own agent":  {access("GET /live", ` "-" "curl/8.5" "-"`), true, true},
+		"browser":                         {access("GET /live", ` "https://shop.example/" "Mozilla/5.0 (X11; Linux x86_64)"`), false, false},
+		"agent as the only field":         {access("GET /live", ` "curl/8.5"`), false, false},
+		"kubelet in another field":        {access("GET /live", ` "10.0.0.29" "-" "kube-probe/1.35"`), false, true},
+		"named agent field":               {access("GET /live", ` user_agent="curl/8.5"`), false, false},
+		"no agent sent":                   {access("GET /live", ` "-" "-"`), false, true},
+		"no agent logged":                 {access("GET /live", ""), false, true},
+		"POST":                            {"ERROR POST /live 404", false, false},
+		"POST from the kubelet's agent":   {access("POST /live", ` "-" "kube-probe/1.35" "-"`), false, false},
+		"POST, probe with its own agent":  {access("POST /live", ` "-" "curl/8.5" "-"`), true, false},
+		"HEAD":                            {access("HEAD /live", ` "-" "-"`), false, false},
+		"a method the reader has no name": {access("PROPFIND /live", ` "-" "-"`), false, false},
+		"error record of a GET":           {nginx("GET /live"), false, true},
+		"error record of a POST":          {nginx("POST /live"), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := probedRead("/live")
+			r.Probes[0].CustomAgent = tc.custom
+			if got := codes(observe(r, tc.record), investigation.CodeProbeRequestLogged); (len(got) == 1) != tc.want {
+				t.Errorf("probe requests %+v, want %v", got, tc.want)
+			}
+		})
+	}
+	// The path of an error record that is not the probe's stays a failure.
+	if f := codes(observe(probedRead("/live"), nginx("POST /live")), investigation.CodeApplicationFailure); len(f) != 1 {
+		t.Errorf("failures %+v", f)
+	}
+}
+
 // A served request is ordinary work, so an earlier failure did not stop the
 // application. A probe, a metrics scrape or a rejected request shows nothing.
 func TestServedRequestIsWork(t *testing.T) {

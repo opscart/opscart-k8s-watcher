@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
+	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
 // probeLoopEvidence is the captured evidence of an nginx pod in a restart
@@ -114,6 +115,63 @@ func TestProbeLoopEvidence(t *testing.T) {
 	}
 }
 
+// The probe card agrees with the diagnosis: a failure of the probe that the
+// pattern names supports it, and any other earlier failure stays apart.
+func TestProbeCardOfProbeLoop(t *testing.T) {
+	const apart, supports = "not evidence about the latest restart", "It supports the diagnosis that this probe probably causes the restarts."
+	card := func(t *testing.T, pod *corev1.Pod, events []corev1.Event, now time.Time) string {
+		t.Helper()
+		subject := deployment("lab", pod.Namespace, "web")
+		srv := &server{logsEnabled: true, podLogReader: localReader, kubectlContexts: map[string]string{"lab": "lab"}}
+		v := srv.pageLocalDiagnosis("lab", pod, fixtureIdentity(subject), events, nil, now)
+		e := buildFailureEvidence(store.IssueProbeFailure, pod, "app", events, true, now)
+		e.supportDiagnosis(v, "app")
+		return strings.Join(e.Notes, " ")
+	}
+	pod, events, _, now := probeLoopEvidence(t)
+	if note := card(t, pod, events, now); strings.Contains(note, apart) || !strings.Contains(note, supports) || !strings.HasPrefix(note, "Last observed 2026-12-25 16:46:15 UTC") {
+		t.Errorf("attributed: %q", note)
+	}
+
+	// The run is too short for three failures: nothing is attributed.
+	slow := pod.DeepCopy()
+	slow.Spec.Containers[0].LivenessProbe.FailureThreshold = 3
+	slow.Spec.Containers[0].LivenessProbe.PeriodSeconds = 10
+	if note := card(t, slow, events, now); !strings.Contains(note, apart) || strings.Contains(note, supports) {
+		t.Errorf("not attributed: %q", note)
+	}
+
+	// The newest failure is of the readiness probe, which restarts nothing.
+	other := pod.DeepCopy()
+	other.Spec.Containers[0].ReadinessProbe = other.Spec.Containers[0].LivenessProbe.DeepCopy()
+	var ready corev1.Event
+	for _, e := range events {
+		if e.Reason == "Unhealthy" {
+			ready = *e.DeepCopy()
+		}
+	}
+	ready.Name, ready.UID, ready.Message = "readiness", "readiness", strings.Replace(ready.Message, "Liveness", "Readiness", 1)
+	ready.LastTimestamp.Time = ready.LastTimestamp.Add(time.Minute)
+	if note := card(t, other, append(events[:len(events):len(events)], ready), now); !strings.Contains(note, apart) || strings.Contains(note, supports) {
+		t.Errorf("another probe: %q", note)
+	}
+}
+
+// Only the presence of a User-Agent header reaches the log reader.
+func TestProbeAgentHeader(t *testing.T) {
+	pod, _, read, now := probeLoopEvidence(t)
+	for header, want := range map[string]bool{"": false, "Accept": false, "user-agent": true} {
+		p := pod.DeepCopy()
+		if header != "" {
+			p.Spec.Containers[0].LivenessProbe.HTTPGet.HTTPHeaders = []corev1.HTTPHeader{{Name: header, Value: "health/1"}}
+		}
+		got := logContext(kubernetesEvidence{pod: p, collectedAt: now}, read, investigation.Target{}, "log1").Probes
+		if len(got) != 1 || got[0].CustomAgent != want {
+			t.Errorf("header %q: %+v", header, got)
+		}
+	}
+}
+
 // A pod of the same name with another UID shares nothing with these events:
 // its probes may differ.
 func TestProbeLoopOfReplacedPod(t *testing.T) {
@@ -188,12 +246,67 @@ func TestMissingEnvironmentVariable(t *testing.T) {
 			if p.Headline != tc.headline || !strings.Contains(p.Caveat, tc.caveat) {
 				t.Errorf("headline %q caveat %q", p.Headline, p.Caveat)
 			}
+			// A confirmed finding is labelled so and carries no generic doubt.
+			confirmed := tc.certainty == investigation.CertaintyConfirmed
+			body := renderPanel(t, p)
+			text := panelText(body)
+			if (p.OutcomeLabel == "Confirmed") != confirmed || strings.Contains(body, `data-outcome="diagnosis_confirmed"`) != confirmed ||
+				strings.Contains(text, "Partial diagnosis") == confirmed {
+				t.Errorf("badge %q (%s)", p.OutcomeLabel, p.Outcome)
+			}
+			for _, note := range []string{"does not interpret this kind of failure", "Not established: whether this failure caused"} {
+				if confirmed && strings.Contains(text, note) {
+					t.Errorf("a confirmed finding says %q", note)
+				}
+			}
+			if !confirmed && !strings.Contains(p.Caveat, "Not established: whether this failure caused the restarts.") {
+				t.Errorf("caveat %q", p.Caveat)
+			}
 			if name == "envFrom source" && (!strings.Contains(f.Summary, "ConfigMap worker-config, whose keys OpsCart cannot read with its current permissions") ||
 				!strings.Contains(p.Action.Summary, "ConfigMap worker-config")) {
 				t.Errorf("summary %q action %q", f.Summary, p.Action.Summary)
 			}
-			if text := panelText(renderPanel(t, p)); strings.Contains(text, "orders-value") {
+			if strings.Contains(text, "orders-value") {
 				t.Error("a variable's value is shown")
+			}
+		})
+	}
+}
+
+// A confirmed failure that nothing handled is a supported link to the error
+// exit of its run. Any weaker case keeps the open question.
+func TestConfirmedFailureEndsRun(t *testing.T) {
+	const open = "Whether one caused the other is not verified"
+	exit := func(code int32, reason string) *corev1.Pod {
+		pod := failedPod(nil)
+		run := pod.Status.ContainerStatuses[0].LastTerminationState.Terminated
+		run.ExitCode, run.Reason = code, reason
+		return pod
+	}
+	optional := failedPod(nil, corev1.EnvFromSource{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "worker-config"}}})
+	missing := environTrace("KAFKA_BROKERS")
+	for name, tc := range map[string]struct {
+		pod  *corev1.Pod
+		log  []string
+		want investigation.Relationship
+	}{
+		"exit 1":                 {exit(1, "Error"), missing, investigation.RelationSupported},
+		"killed":                 {exit(137, "Error"), missing, investigation.RelationPossible},
+		"work after the failure": {exit(1, "Error"), append(missing[:len(missing):len(missing)], "INFO GET /v1/orders/7 200 12ms", "INFO GET /v1/orders/8 200 9ms"), investigation.RelationPossible},
+		"only probable":          {optional, missing, investigation.RelationPossible},
+		"unhandled, unconfirmed": {exit(1, "Error"), []string{"INFO worker starting", "Traceback (most recent call last):", `  File "/app/main.py", line 9, in run`, "ValueError: ledger closed"}, investigation.RelationPossible},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, p := diagnoseLoop(t, tc.pod, nil, kubeNow, *fixtureRead("app", "worker-7", investigation.RecencyPrevious, tc.log...))
+			if rel := d.Local.Relations; len(rel) != 1 || rel[0].Kind != tc.want {
+				t.Fatalf("relations %+v, want %s", rel, tc.want)
+			}
+			text, supported := panelText(renderPanel(t, p)), tc.want == investigation.RelationSupported
+			if strings.Contains(text, open) == supported || strings.Contains(text, "Supported link") != supported {
+				t.Errorf("panel: %s", text)
+			}
+			if supported && (strings.Contains(text, "not shown to be related") || strings.Contains(text, "The cause is not verified")) {
+				t.Errorf("a supported link is still doubted: %s", text)
 			}
 		})
 	}

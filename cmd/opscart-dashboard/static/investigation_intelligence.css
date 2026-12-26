@@ -12,7 +12,7 @@
 .inv-intel-meta {display:flex;flex-wrap:wrap;align-items:center;gap:.3rem .55rem;margin:0 0 .4rem!important;font-size:.8rem}
 .inv-intel-outcome,.inv-intel-coverage {display:inline-flex;align-items:center;gap:.35rem;padding:.05rem .55rem;border-radius:999px;border:1px solid var(--rule);font-weight:650;white-space:nowrap}
 .inv-intel-outcome {--tone:var(--quiet);color:var(--tone);border-color:color-mix(in srgb,var(--tone) 50%,transparent)}
-.inv-intel-outcome[data-outcome=diagnosis_supported] {--tone:var(--green)}
+.inv-intel-outcome[data-outcome=diagnosis_supported],.inv-intel-outcome[data-outcome=diagnosis_confirmed] {--tone:var(--green)}
 .inv-intel-outcome[data-outcome=diagnosis_partial] {--tone:var(--yellow)}
 .inv-intel-coverage {color:var(--ink);background:#132238}
 .inv-intel-coverage[data-analyzed=true] {border-color:color-mix(in srgb,var(--link) 60%,transparent)}

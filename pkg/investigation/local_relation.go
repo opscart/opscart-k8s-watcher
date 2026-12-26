@@ -5,7 +5,8 @@ import "slices"
 // relate relates each application finding to each Kubernetes mechanism of
 // the same pod. Only identity decides: pod UID, container and run container
 // ID. A finding that connects both through its own evidence establishes the
-// relationship; no rule infers one across sources today.
+// relationship; short of that, a confirmed failure that ended its run is a
+// supported link (endsRun).
 func (l *localDiagnosis) relate() {
 	for _, ai := range l.apps {
 		app := l.findings[ai].Finding
@@ -28,11 +29,22 @@ func (l *localDiagnosis) relate() {
 				// Neither the same nor another run: nothing is related.
 			case kr.Target.Run.ContainerID != lo.Target.Run.ContainerID:
 				l.independent(ki, ai, GapPreviousRun)
+			case endsRun(app, k.Finding, lo):
+				l.relations = append(l.relations, draftRelation{k: ki, a: ai, statement: -1, kind: RelationSupported})
 			default:
 				l.sameRun(ki, ai, kr, lo)
 			}
 		}
 	}
+}
+
+// endsRun reports that app, reported by lo, supports k as the exit it led to:
+// a confirmed failure that nothing handled, after which the application did no
+// more work, in a run that exited with an error of its own.
+func endsRun(app, k Finding, lo Observation) bool {
+	f := lo.Detail.Failure
+	return app.Certainty == CertaintyConfirmed && k.Code == FindingExitNonZero &&
+		f.Uncaught && !f.Continued && f.Disposition == DispositionNone
 }
 
 func (l *localDiagnosis) independent(k, a int, why GapCode) {

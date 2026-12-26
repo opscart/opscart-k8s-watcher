@@ -243,8 +243,9 @@ func (ix intelIndex) impactLabel(f investigation.Finding) string {
 }
 
 // caveat keeps visible that an application-reported primary finding is not
-// shown to cause its Kubernetes impact, unless a relation establishes it,
-// and that a selected past run's failure is not shown to continue.
+// shown to cause its Kubernetes impact, unless a relation establishes it or
+// the finding is confirmed, and that a selected past run's failure is not
+// shown to continue.
 func (ix intelIndex) caveat(primary investigation.Finding, impact []string, relations []diagRelation) string {
 	notes := []string{ix.certaintyNote(primary), ix.pastRunNote(primary), ix.causeNote(primary, impact, relations)}
 	return strings.Join(slices.DeleteFunc(notes, func(s string) bool { return s == "" }), " ")
@@ -274,7 +275,7 @@ func (ix intelIndex) pastRunNote(primary investigation.Finding) string {
 }
 
 func (ix intelIndex) causeNote(primary investigation.Finding, impact []string, relations []diagRelation) string {
-	if !ix.fromLogs(primary) || len(impact) == 0 {
+	if !ix.fromLogs(primary) || len(impact) == 0 || primary.Certainty == investigation.CertaintyConfirmed {
 		return ""
 	}
 	if slices.ContainsFunc(relations, func(r diagRelation) bool {

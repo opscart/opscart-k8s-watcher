@@ -1218,6 +1218,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	}
 	data.FailureEvidence = buildFailureEvidence(issueType, pod, data.ContainerName, rawEvents, eventsErr == nil, time.Now())
 	data.LocalDiagnosis = srv.pageLocalDiagnosis(ctx, pod, podOwnership, rawEvents, eventsErr, time.Now().UTC())
+	data.FailureEvidence.supportDiagnosis(data.LocalDiagnosis, data.ContainerName)
 	data.ConfigMaps, data.Secrets, data.PVCs = referencedResources(pod)
 
 	// Blast radius

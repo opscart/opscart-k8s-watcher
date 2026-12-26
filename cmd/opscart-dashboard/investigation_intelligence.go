@@ -28,7 +28,7 @@ import (
 // supporting evidence the operator can expand.
 type intelligencePanel struct {
 	State        string // diagnosed, undiagnosed or unavailable
-	Outcome      string // the engine outcome, for styling
+	Outcome      string // the engine outcome or outcomeConfirmed, for styling
 	OutcomeLabel string
 	Coverage     string
 	Analyzed     string // the analyzed execution, named as the log viewer names it
@@ -125,12 +125,17 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 		p.Headline = "No local rule explains this state"
 	default:
 		p.State, p.Outcome, p.OutcomeLabel = "diagnosed", v.Outcome, outcomeLabel(v.Outcome)
+		if v.Result.Findings[0].Certainty == investigation.CertaintyConfirmed {
+			p.Outcome, p.OutcomeLabel = outcomeConfirmed, "Confirmed"
+		}
 		p.present(v)
 	}
 	p.Output = newIntelOutput(v.Logs)
 	p.Limits = limitTexts(v.Limits, p.LogNotice != "")
-	if slices.ContainsFunc(p.Relations, func(r intelRelation) bool { return r.Kind == string(investigation.RelationPossible) }) {
-		// The possible relationship already says the cause is unverified.
+	if slices.ContainsFunc(p.Relations, func(r intelRelation) bool {
+		return r.Kind == string(investigation.RelationPossible) || r.Kind == string(investigation.RelationSupported)
+	}) {
+		// The relationship already says how far the cause is verified.
 		p.Limits = slices.DeleteFunc(p.Limits, func(t string) bool { return t == gapTexts[investigation.GapCauseUnverified] })
 	}
 	return p
@@ -200,6 +205,10 @@ func (p *intelligencePanel) present(v *localDiagnosisView) {
 func intelActionOf(a diagAction) intelAction {
 	return intelAction{Summary: a.Summary, Command: a.Command, CommandNote: a.CommandNote}
 }
+
+// outcomeConfirmed replaces the engine outcome of a diagnosis whose primary
+// finding is confirmed. What else the evidence leaves open stays listed.
+const outcomeConfirmed = "diagnosis_confirmed"
 
 func outcomeLabel(o string) string {
 	switch investigation.Outcome(o) {

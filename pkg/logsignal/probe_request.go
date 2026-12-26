@@ -21,6 +21,9 @@ type Probe struct {
 	Path string // without query
 	Port string // number, empty when it cannot be resolved
 	Host string // configured Host header or host, empty for the pod's own address
+	// CustomAgent: the probe's headers set a User-Agent, so its requests do
+	// not carry the kubelet's own.
+	CustomAgent bool
 }
 
 // probeRecord counts the records of one response to one probed path.
@@ -76,16 +79,24 @@ func (rs *probeRecords) take(r Read, text string, l logLine) bool {
 	return taken
 }
 
-// requested reports that a record is about the probe's request. The path
-// alone identifies it, except the root, which any client requests: there the
-// record must name the kubelet, by its agent or by the address it probes.
+// requested reports that a record is about the probe's request. A record that
+// shows another method than the kubelet's GET, or another client's agent, is
+// not. Otherwise the path alone identifies it, except the root, which any
+// client requests: there the record must name the kubelet, by its agent or by
+// the address it probes.
 func (p Probe) requested(req loggedRequest, isRequest bool, text, podIP string) bool {
+	if m := shownMethod(text); m != "" && m != "GET" {
+		return false
+	}
+	if a := shownAgent(text); a != "" && !p.CustomAgent && !strings.HasPrefix(a, kubeletAgent) {
+		return false
+	}
 	toPod := podIP != "" && req.host == podIP
 	if toPod && req.port != "" && p.Port != "" && req.port != p.Port {
 		return false
 	}
 	if p.Path == "/" {
-		return isRequest && req.path == "/" && (toPod || strings.Contains(text, "kube-probe/") || p.Host != "" && req.host == p.Host)
+		return isRequest && req.path == "/" && (toPod || strings.Contains(text, kubeletAgent) || p.Host != "" && req.host == p.Host)
 	}
 	if isRequest {
 		return req.path == p.Path

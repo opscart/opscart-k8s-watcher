@@ -269,6 +269,10 @@ func (ix intelIndex) relation(rel diagRelation) (intelRelation, bool) {
 		r.Label = "Possible relationship"
 		r.Text = "Both failures were observed in the " + runWord(a.Target.Recency) + " of " + ix.noun(a.Target.Container) +
 			". Whether one caused the other is not verified."
+	case investigation.RelationSupported:
+		r.Label = "Supported link"
+		r.Text = "The failure went unhandled in the " + runWord(a.Target.Recency) + " of " + ix.noun(a.Target.Container) +
+			", which then exited with an error. This supports the failure as the reason for the exit."
 	case investigation.RelationEstablished:
 		r.Label = "Related by evidence"
 		r.Text = "OpsCart's collected evidence connects these findings."

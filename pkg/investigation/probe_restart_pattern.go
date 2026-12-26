@@ -44,11 +44,11 @@ type restartPattern struct {
 //
 // The pattern holds only when the container restarted at least twice, the run
 // ended as a container the kubelet stops does (exit code 0, 137 or 143, and
-// not OOMKilled) after the probe's initial delay, and either the kubelet
-// reported stopping it for this probe at least twice, or none of those events
-// is retained and the failure threshold is 1, with which each failure stops
-// the container. A higher threshold without Killing events shows failures
-// that may never have reached it.
+// not OOMKilled) after lasting long enough for the probe to fail as often as
+// its threshold requires, and either the kubelet reported stopping it for this
+// probe at least twice, or none of those events is retained and the failure
+// threshold is 1, with which each failure stops the container. A higher
+// threshold without Killing events shows failures that may never have reached it.
 func (cv *containerView) probeRestartPattern(kind string) (restartPattern, bool) {
 	run := cv.lastRun()
 	cfg, configured := cv.probes[kind]
@@ -57,7 +57,7 @@ func (cv *containerView) probeRestartPattern(kind string) (restartPattern, bool)
 		return restartPattern{}, false
 	}
 	start, end := run.Target.Run.StartedAt, run.EvidenceAt
-	if start.IsZero() || end.IsZero() || end.Sub(start) < time.Duration(cfg.Detail.Probe.InitialDelay)*time.Second {
+	if start.IsZero() || end.IsZero() || !reachesThreshold(cfg.Detail.Probe, end.Sub(start)) {
 		return restartPattern{}, false
 	}
 	if _, killed := cv.probeKill(run, ""); killed {
@@ -92,6 +92,21 @@ func (cv *containerView) probeRestartPattern(kind string) (restartPattern, bool)
 	// With threshold 1 a rejected request in the latest run's own log is a
 	// failure that stopped it, which stands in when no failure event remains.
 	return p, failures >= minPatternEvents || p.fail == nil
+}
+
+// timestampSkew is what whole-second run timestamps can take off a run.
+const timestampSkew = time.Second
+
+// reachesThreshold reports that a run of length ran is long enough for the
+// probe to fail threshold times in a row: the first probe follows the initial
+// delay, each further one a period. An unknown threshold or period shows no
+// such thing.
+func reachesThreshold(p ProbeDetail, ran time.Duration) bool {
+	if p.Threshold < 1 || p.Threshold > 1 && p.Period < 1 {
+		return false
+	}
+	least := time.Duration(p.InitialDelay+(p.Threshold-1)*p.Period) * time.Second
+	return ran >= least-timestampSkew
 }
 
 // stoppedEnding reports an ending the kubelet's stop produces: a process that

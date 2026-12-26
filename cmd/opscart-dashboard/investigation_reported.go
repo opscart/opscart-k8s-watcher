@@ -16,7 +16,7 @@ type diagReported struct {
 	State       string `json:"state"` // stated, absent or withheld
 	Text        string `json:"text,omitempty"`
 	Context     string `json:"context,omitempty"`
-	Interpreted bool   `json:"interpreted"` // OpsCart recognizes the condition it states
+	Interpreted bool   `json:"interpreted"` // OpsCart recognizes the condition it states, or confirmed what it reports
 	Truncated   bool   `json:"truncated,omitempty"`
 	Redacted    bool   `json:"redacted,omitempty"`
 }
@@ -29,7 +29,13 @@ func reportedReason(r investigation.Result, f investigation.Finding) *diagReport
 	}
 	x := o.Detail.Failure.Reported
 	return &diagReported{State: string(x.State), Text: x.Text, Context: x.Context, Truncated: x.Truncated, Redacted: x.Redacted,
-		Interpreted: o.Detail.Failure.Condition != investigation.ConditionNone}
+		Interpreted: interpreted(o.Detail, f.Certainty)}
+}
+
+// interpreted reports that OpsCart says more about a failure than its report:
+// it knows the condition, or it confirmed the finding that rests on it.
+func interpreted(d investigation.Detail, c investigation.Certainty) bool {
+	return d.Failure.Condition != investigation.ConditionNone || c == investigation.CertaintyConfirmed
 }
 
 // intelReported is a reported reason in the panel. Text and Context are the
@@ -40,7 +46,7 @@ type intelReported struct {
 	Kubernetes                 bool // Kubernetes' message, not the application's
 }
 
-func newIntelReported(d investigation.Detail) *intelReported {
+func newIntelReported(d investigation.Detail, c investigation.Certainty) *intelReported {
 	x := d.Failure.Reported
 	r := &intelReported{State: string(x.State), Text: x.Text, Context: x.Context}
 	var notes []string
@@ -53,7 +59,9 @@ func newIntelReported(d investigation.Detail) *intelReported {
 			if d.Failure.Unlabelled {
 				notes = append(notes, "This is the last output of the failed run, not a record marked as an error.")
 			}
-			notes = append(notes, "OpsCart shows this reason as reported; it does not interpret this kind of failure.")
+			if !interpreted(d, c) {
+				notes = append(notes, "OpsCart shows this reason as reported; it does not interpret this kind of failure.")
+			}
 		}
 		if x.Truncated {
 			notes = append(notes, "Shortened.")
@@ -102,7 +110,7 @@ func (ix intelIndex) reported(f investigation.Finding) *intelReported {
 	if !ok {
 		return nil
 	}
-	return newIntelReported(o.Detail)
+	return newIntelReported(o.Detail, f.Certainty)
 }
 
 // kubernetesMessage is what Kubernetes says about the condition f reports,
@@ -135,7 +143,7 @@ func (ix intelIndex) otherReports(f investigation.Finding) []intelFinding {
 		for _, id := range limit.Support {
 			if o, ok := ix.obs[id]; ok && o.Code == investigation.CodeApplicationFailure {
 				out = append(out, intelFinding{Title: failureTitle(o.Detail), Summary: failureBrief(o.Detail), FromLogs: true,
-					Reported: newIntelReported(o.Detail)})
+					Reported: newIntelReported(o.Detail, "")})
 			}
 		}
 	}

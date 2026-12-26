@@ -1,6 +1,7 @@
 package investigation
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 )
@@ -8,6 +9,7 @@ import (
 // loop is a container in a restart loop whose latest run has no Killing event:
 // failures and kills are what the events of this pod still count.
 type loop struct {
+	kind                      string // liveness unless set
 	reason                    string
 	exit, restarts, threshold int
 	start, end, delay         int
@@ -16,21 +18,22 @@ type loop struct {
 }
 
 func (l loop) build(f podFixture) Case {
-	cfg := f.httpProbe("web", ProbeLiveness, "/this-path-does-not-exist", "http", l.threshold)
+	kind := cmp.Or(l.kind, ProbeLiveness)
+	cfg := f.httpProbe("web", kind, "/this-path-does-not-exist", "http", l.threshold)
 	cfg.Detail.Probe.InitialDelay = l.delay
 	run := f.ended("web", RecencyPrevious, l.reason, l.exit, l.start, l.end)
 	obs := []Observation{f.policy("Always"), cfg, run, f.waiting("web", "CrashLoopBackOff", l.restarts)}
 	if l.failures > 0 {
-		obs = append(obs, f.probeFailed("web", ProbeLiveness, 404, l.failures, -1900))
+		obs = append(obs, f.probeFailed("web", kind, 404, l.failures, -1900))
 	}
 	if l.kills > 0 {
-		k := f.kill("web", ProbeLiveness, -2000)
+		k := f.kill("web", kind, -2000)
 		k.Detail.Count = l.kills
 		obs = append(obs, k)
 	}
 	if l.logged > 0 {
 		o := Observation{Code: CodeProbeRequestLogged, Source: SourceContainerLog, Strength: StrengthReported, Target: run.Target,
-			Status: l.logged, Support: []string{"log1"}, Detail: Detail{Path: "/this-path-does-not-exist", Count: 1, Probe: ProbeDetail{Kind: ProbeLiveness}}}
+			Status: l.logged, Support: []string{"log1"}, Detail: Detail{Path: "/this-path-does-not-exist", Count: 1, Probe: ProbeDetail{Kind: kind}}}
 		obs = append(obs, o)
 	}
 	return f.newCase(obs...)
@@ -45,21 +48,29 @@ func TestProbeRestartPattern(t *testing.T) {
 		loop loop
 		want bool
 	}{
-		"killed repeatedly":               {base, true},
-		"killed repeatedly, threshold 3":  {edit(func(l *loop) { l.threshold = 3 }), true},
-		"no killing event, threshold 1":   {edit(func(l *loop) { l.kills = 0 }), true},
-		"exit 137":                        {edit(func(l *loop) { l.reason, l.exit = "Error", 137 }), true},
-		"exit 143":                        {edit(func(l *loop) { l.reason, l.exit = "Error", 143 }), true},
-		"only the log, threshold 1":       {edit(func(l *loop) { l.kills, l.failures, l.logged = 0, 0, 404 }), true},
-		"only the log, threshold 3":       {edit(func(l *loop) { l.kills, l.failures, l.logged, l.threshold = 0, 0, 404, 3 }), false},
-		"only the log, request succeeded": {edit(func(l *loop) { l.kills, l.failures, l.logged = 0, 0, 200 }), false},
-		"no killing event, threshold 3":   {edit(func(l *loop) { l.kills, l.threshold = 0, 3 }), false},
-		"no killing event, one failure":   {edit(func(l *loop) { l.kills, l.failures = 0, 1 }), false},
-		"one killing event":               {edit(func(l *loop) { l.kills = 1 }), false},
-		"exit 1":                          {edit(func(l *loop) { l.reason, l.exit = "Error", 1 }), false},
-		"OOMKilled":                       {edit(func(l *loop) { l.reason, l.exit = "OOMKilled", 137 }), false},
-		"one restart":                     {edit(func(l *loop) { l.restarts = 1 }), false},
-		"run shorter than initial delay":  {edit(func(l *loop) { l.delay = 10 }), false},
+		"killed repeatedly":              {base, true},
+		"killed repeatedly, threshold 3": {edit(func(l *loop) { l.threshold, l.end = 3, -75 }), true},
+		"threshold 3, whole-second skew": {edit(func(l *loop) { l.threshold, l.end = 3, -78 }), true},
+		"threshold 3, just too short":    {edit(func(l *loop) { l.threshold, l.end = 3, -79 }), false},
+		// 8 failures and 6 Killing events, but three failures take 23 s.
+		"threshold 3, run of 5 s":          {edit(func(l *loop) { l.threshold = 3 }), false},
+		"unknown threshold":                {edit(func(l *loop) { l.threshold = 0 }), false},
+		"startup, killed repeatedly":       {edit(func(l *loop) { l.kind = ProbeStartup }), true},
+		"startup, threshold 3":             {edit(func(l *loop) { l.kind, l.threshold, l.end = ProbeStartup, 3, -75 }), true},
+		"startup, threshold 3, run of 5 s": {edit(func(l *loop) { l.kind, l.threshold = ProbeStartup, 3 }), false},
+		"no killing event, threshold 1":    {edit(func(l *loop) { l.kills = 0 }), true},
+		"exit 137":                         {edit(func(l *loop) { l.reason, l.exit = "Error", 137 }), true},
+		"exit 143":                         {edit(func(l *loop) { l.reason, l.exit = "Error", 143 }), true},
+		"only the log, threshold 1":        {edit(func(l *loop) { l.kills, l.failures, l.logged = 0, 0, 404 }), true},
+		"only the log, threshold 3":        {edit(func(l *loop) { l.kills, l.failures, l.logged, l.threshold = 0, 0, 404, 3 }), false},
+		"only the log, request succeeded":  {edit(func(l *loop) { l.kills, l.failures, l.logged = 0, 0, 200 }), false},
+		"no killing event, threshold 3":    {edit(func(l *loop) { l.kills, l.threshold = 0, 3 }), false},
+		"no killing event, one failure":    {edit(func(l *loop) { l.kills, l.failures = 0, 1 }), false},
+		"one killing event":                {edit(func(l *loop) { l.kills = 1 }), false},
+		"exit 1":                           {edit(func(l *loop) { l.reason, l.exit = "Error", 1 }), false},
+		"OOMKilled":                        {edit(func(l *loop) { l.reason, l.exit = "OOMKilled", 137 }), false},
+		"one restart":                      {edit(func(l *loop) { l.restarts = 1 }), false},
+		"run shorter than initial delay":   {edit(func(l *loop) { l.delay = 10 }), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, f := range pods() {
@@ -92,6 +103,14 @@ func TestProbeRestartPattern(t *testing.T) {
 				assertNoUnsupported(t, r)
 			}
 		})
+	}
+	// Without its period a threshold above 1 has no known duration.
+	c := edit(func(l *loop) { l.threshold, l.end = 3, -40 }).build(pods()[0])
+	for i := range c.Evidence {
+		c.Evidence[i].Detail.Probe.Period = 0
+	}
+	if r := mustMatch(t, DiagnoseKubernetes, c); containsCode(findingCodes(r), FindingProbeRestart) {
+		t.Error("attributed with an unknown period")
 	}
 }
 

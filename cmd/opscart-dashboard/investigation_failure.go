@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -23,6 +24,37 @@ type failureEvidence struct {
 	Title    string
 	Rows     []investigationRow
 	Notes    []string
+
+	// probe is the kind of the probe failure shown, and caution the sentence
+	// of Notes that keeps it apart from the restarts (supportDiagnosis).
+	probe, caution string
+}
+
+// supportDiagnosis relates the probe failure shown to v, when v attributes
+// the restarts of container to that probe by their repeated pattern: the
+// failure is then part of that evidence, even from before the latest run.
+func (e *failureEvidence) supportDiagnosis(v *localDiagnosisView, container string) {
+	if e == nil || e.caution == "" || v == nil || attributedProbe(v.Result, container) != e.probe {
+		return
+	}
+	for i, note := range e.Notes {
+		e.Notes[i] = strings.Replace(note, e.caution, "It supports the diagnosis that this probe probably causes the restarts.", 1)
+	}
+}
+
+// attributedProbe is the kind of the probe that r's restart pattern names for
+// container, empty when there is none.
+func attributedProbe(r investigation.Result, container string) string {
+	ix := newIntelIndex(r)
+	for _, f := range r.Findings {
+		if f.Code != investigation.FindingProbeRestart || f.Certainty != investigation.CertaintyProbable || f.Target.Container != container {
+			continue
+		}
+		if o, ok := ix.cited(f, investigation.CodeProbeConfigured); ok {
+			return o.Detail.Probe.Kind
+		}
+	}
+	return ""
 }
 
 func buildFailureEvidence(issueType string, pod *corev1.Pod, focus string,
@@ -142,6 +174,7 @@ func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, 
 	}
 
 	kind, output := probeKindOf(event.Message)
+	out.probe = strings.ToLower(kind)
 	view, threshold := configuredProbe(pod, focus, kind)
 	out.Rows = append([]investigationRow{
 		rowOf("Probe type", kind),
@@ -156,9 +189,9 @@ func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, 
 		out.Notes = []string{"The event does not report when the failure last occurred, so it cannot be placed relative to the latest run."}
 	case runKnown && at.Before(since):
 		out.Title = "Earlier probe failure"
-		out.Notes = []string{fmt.Sprintf(
-			"Last observed %s, before the latest run of %s began at %s. It is not evidence about the latest restart.",
-			observationTime(at), focus, observationTime(since))}
+		out.caution = "It is not evidence about the latest restart."
+		out.Notes = []string{fmt.Sprintf("Last observed %s, before the latest run of %s began at %s. %s",
+			observationTime(at), focus, observationTime(since), out.caution)}
 	default:
 		out.Headline = kind + " probe failed"
 		if status := httpStatus(output); status != 0 {
@@ -166,7 +199,8 @@ func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, 
 		}
 		note := "The event records the failed probe."
 		if hasRestartEvidence(containerStatusNamed(pod.Status.ContainerStatuses, focus)) {
-			note += " It does not by itself establish why the container last restarted."
+			out.caution = "It does not by itself establish why the container last restarted."
+			note += " " + out.caution
 		}
 		out.Notes = []string{note}
 	}

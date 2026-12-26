@@ -44,7 +44,7 @@ func logContext(ev kubernetesEvidence, read localLogRead, target investigation.T
 		}
 		if path := probeDetail(p.kind, p.probe).Path; path != "" {
 			r.Probes = append(r.Probes, logsignal.Probe{Kind: p.kind, Path: path, Port: probePort(c, p.probe.HTTPGet),
-				Host: probeHost(p.probe.HTTPGet)})
+				Host: probeHost(p.probe.HTTPGet), CustomAgent: setsAgent(p.probe.HTTPGet)})
 		}
 	}
 	return r
@@ -63,8 +63,14 @@ func probePort(c *corev1.Container, h *corev1.HTTPGetAction) string {
 	return ""
 }
 
-// probeHost is the Host a probe is configured to send. No other header is
-// read, and the value is only compared.
+// setsAgent reports that a probe's headers replace the kubelet's User-Agent.
+// The configured value is not read.
+func setsAgent(h *corev1.HTTPGetAction) bool {
+	return slices.ContainsFunc(h.HTTPHeaders, func(x corev1.HTTPHeader) bool { return strings.EqualFold(x.Name, "User-Agent") })
+}
+
+// probeHost is the Host a probe is configured to send. No other header's
+// value is read, and this one is only compared.
 func probeHost(h *corev1.HTTPGetAction) string {
 	for _, header := range h.HTTPHeaders {
 		if strings.EqualFold(header.Name, "Host") {
