@@ -127,6 +127,28 @@ func TestCollectRunLogFullTailIsNotComplete(t *testing.T) {
 	}
 }
 
+// The newest lines, cut by their limit inside a tail that reached its own,
+// are part of that tail and not a segment of their own.
+func TestCollectRunLogCountsNoRecordTwice(t *testing.T) {
+	l := &kubeletLog{at: logT0}
+	l.fill(20000, 100)
+	l.fill(300, 8000)
+	segments, cov, asked := collect(t, l.Bytes())
+	if len(asked) != 3 || len(segments) != 2 || !cov.NewestUnverified || !cov.NewestRead || cov.Complete {
+		t.Fatalf("%d requests %d segments coverage %+v", len(asked), len(segments), cov)
+	}
+	seen := map[string]bool{}
+	for _, s := range segments {
+		records, _ := s.records()
+		for _, r := range records {
+			if seen[string(r)] {
+				t.Fatalf("collected twice: %.80s", r)
+			}
+			seen[string(r)] = true
+		}
+	}
+}
+
 func TestCollectRunLogFailures(t *testing.T) {
 	l := &kubeletLog{at: logT0}
 	l.fill(6000, 600)

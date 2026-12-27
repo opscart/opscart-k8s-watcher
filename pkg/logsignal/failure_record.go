@@ -1,6 +1,7 @@
 package logsignal
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"time"
@@ -117,11 +118,14 @@ var lineTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,
 
 // segment groups the examined lines into reports in line order. The first
 // report of a read that starts inside a stack trace is partial: its head
-// was before the read.
-func segment(lines []logLine) []*report {
+// was before the read. It stops early when ctx is done.
+func segment(ctx context.Context, lines []logLine) []*report {
 	var out []*report
 	var cur *report
 	for i, l := range lines {
+		if ctx.Err() != nil {
+			return out
+		}
 		if l.claimed || l.cut {
 			if cur != nil && l.cut {
 				cur.partial = true

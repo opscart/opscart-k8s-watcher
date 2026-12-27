@@ -1,6 +1,7 @@
 package logsignal
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
@@ -69,10 +70,13 @@ type closingLine struct {
 // closingOutput is the run's last output after line from: at most
 // maxClosingLines lines, in order, without noise and without the progress
 // that precedes what they say.
-func closingOutput(lines []logLine, from int) []closingLine {
+func closingOutput(ctx context.Context, lines []logLine, from int) []closingLine {
 	var kept []closingLine
 	shapes := map[string]int{}
 	for i := from; i < len(lines); i++ {
+		if ctx.Err() != nil {
+			return nil
+		}
 		l := lines[i]
 		if l.cut || l.claimed || l.read {
 			continue
@@ -262,7 +266,7 @@ func goesOnAfter(lines []logLine, last int) bool {
 // report before it can be why the run ended: there is none, the log says it
 // did not stay a failure, or the application worked on after it. output is
 // the run's last output when nothing explains the ending.
-func withClosing(lines []logLine, out []failure, ending Ending) ([]failure, []closingLine) {
+func withClosing(ctx context.Context, lines []logLine, out []failure, ending Ending) ([]failure, []closingLine) {
 	if ending == EndingUnknown || ending == EndingHealthy {
 		return out, nil
 	}
@@ -278,7 +282,7 @@ func withClosing(lines []logLine, out []failure, ending Ending) ([]failure, []cl
 	if !unexplained {
 		return out, nil
 	}
-	output := closingOutput(lines, from)
+	output := closingOutput(ctx, lines, from)
 	if ending != EndingFailed {
 		if from > 0 {
 			return out, nil

@@ -1,10 +1,10 @@
 package logsignal
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
 )
@@ -16,8 +16,8 @@ import (
 // against the same peer keeps failing, and no later record reports it
 // working. Work the application does on something else is not recovery.
 //
-// They are read only when no error explains the run: how a repeated warning
-// ranks against an unrelated error is not decided here.
+// They are always read. When an error explains the run they are kept as
+// evidence and not presented (withOperations).
 
 const (
 	maxOperations     = 64   // distinct failed operations one read counts
@@ -75,18 +75,24 @@ type operationReader struct {
 	found []*operationFailure
 	open  map[string]*operationFailure // not healed, by key
 	seen  map[string]string            // key, empty for a line that states no such failure
+	// beyond counts the records not examined, or not counted, for the bounds.
+	beyond int
 }
 
 // operationFailures reads the failed operations that lines repeat without
 // marking them as errors, and for a run that is not healthy one stated once
-// with its reason. ending says how the run stands.
-func operationFailures(lines []logLine, ending Ending) []failure {
+// with its reason. ending says how the run stands. claim marks their records
+// as read. unexamined counts the records beyond the reader's bounds.
+func operationFailures(ctx context.Context, lines []logLine, ending Ending, claim bool) (out []failure, unexamined int) {
 	if ending == EndingClean {
-		return nil // the run finished its work
+		return nil, 0 // the run finished its work
 	}
 	running := ending == EndingUnready || ending == EndingHealthy
 	r := operationReader{open: map[string]*operationFailure{}, seen: map[string]string{}}
 	for i, l := range lines {
+		if ctx.Err() != nil {
+			return nil, 0
+		}
 		if l.claimed || l.cut || l.read || l.text == "" {
 			continue
 		}
@@ -102,15 +108,14 @@ func operationFailures(lines []logLine, ending Ending) []failure {
 			r.count(i, l.text)
 		}
 	}
-	var out []failure
 	for _, o := range r.found {
 		once := !o.healed && !o.warning && (ending == EndingUnready || ending == EndingStopped) &&
 			statedFirst.MatchString(o.body) && !retrying.MatchString(o.body) && messageCondition(o.body) != investigation.ConditionNone
 		if len(o.at) >= repeatedShape || once {
-			out = append(out, o.failure(lines))
+			out = append(out, o.failure(lines, claim))
 		}
 	}
-	return out
+	return out, r.beyond
 }
 
 func (r *operationReader) count(i int, raw string) {
@@ -126,6 +131,7 @@ func (r *operationReader) count(i int, raw string) {
 		return
 	}
 	if !known && len(r.seen) >= maxOperationLines {
+		r.beyond++
 		return
 	}
 	body, level := recordWordsOf(raw)
@@ -141,6 +147,7 @@ func (r *operationReader) count(i int, raw string) {
 		return
 	}
 	if len(r.found) >= maxOperations {
+		r.beyond++
 		return
 	}
 	for w := range contentWords(body) {
@@ -221,7 +228,7 @@ func samePeer(a, b string) bool {
 	return a == b
 }
 
-func (o *operationFailure) failure(lines []logLine) failure {
+func (o *operationFailure) failure(lines []logLine, claim bool) failure {
 	f, _ := recordFailure(maskMessage(statementOf(o.body)), true)
 	if f.stands == investigation.ConditionNone && messageCondition(f.selected) == investigation.ConditionNone {
 		f.stands = messageCondition(o.body)
@@ -242,7 +249,7 @@ func (o *operationFailure) failure(lines []logLine) failure {
 		f.disposition = investigation.DispositionRecovered
 	}
 	for _, i := range o.at {
-		lines[i].read = true
+		lines[i].read = lines[i].read || claim
 	}
 	return f
 }
@@ -284,12 +291,23 @@ func unexplained(out []failure) bool {
 	})
 }
 
+// repeatedOperations are the failed operations one read repeats.
+type repeatedOperations struct {
+	presented  []failure
+	withheld   []failure // when an error explains the run
+	unexamined int
+}
+
 // withOperations adds the failed operations to the failures read, in line
 // order, when none of those explains the run. A warning that repeats with
-// its exception counts as one.
-func withOperations(lines []logLine, out []failure, ending Ending) []failure {
-	if !unexplained(out) {
-		return out
+// its exception counts as one. When an error does, they are returned as
+// withheld: how they rank against it is not decided here, but an error does
+// not make them disappear.
+func withOperations(ctx context.Context, lines []logLine, out []failure, ending Ending) ([]failure, repeatedOperations) {
+	explained := !unexplained(out)
+	found, unexamined := operationFailures(ctx, lines, ending, !explained)
+	if explained {
+		return out, repeatedOperations{withheld: found, unexamined: unexamined}
 	}
 	for i := range out {
 		if f := &out[i]; f.warning && f.count >= repeatedShape && f.disposition == investigation.DispositionNone &&
@@ -297,15 +315,7 @@ func withOperations(lines []logLine, out []failure, ending Ending) []failure {
 			f.repeated = true
 		}
 	}
-	out = append(out, operationFailures(lines, ending)...)
+	out = append(out, found...)
 	slices.SortStableFunc(out, func(a, b failure) int { return a.first - b.first })
-	return out
-}
-
-// later is the later of two times, either of which may be unknown.
-func later(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
+	return out, repeatedOperations{presented: found, unexamined: unexamined}
 }

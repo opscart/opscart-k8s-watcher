@@ -36,6 +36,9 @@ type segmentedReading struct {
 	// endUnseen: the leading failure comes before records that were not read,
 	// so the read cannot show that it ended the run.
 	endUnseen bool
+	// evidence is each segment's, and omissions sums what is not presented.
+	evidence  []*logsignal.Evidence
+	omissions logsignal.Omissions
 }
 
 // observeRead classifies each segment on its own, so no exception, recovery
@@ -43,18 +46,17 @@ type segmentedReading struct {
 // reason over. The newest segment that reports a failure leads, with
 // whatever follows it; c holds the evidence that does not come from logs.
 // Classification costs far more than the reads, so ctx is checked before each
-// segment; when it is done, nothing observed so far is returned.
+// record; when it is done, nothing observed so far is returned.
 func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidence, read localLogRead, t investigation.Target, id string) (segmentedReading, error) {
 	parts := read.parts()
 	last := len(parts) - 1
 	endSeen := read.coverage == nil || !read.coverage.NewestUnverified
 	observed := make([][]investigation.Observation, len(parts))
-	var out segmentedReading
+	out := segmentedReading{omissions: logsignal.Omissions{Exact: true}}
+	names := logsignal.NewIdentities()
 	for i, part := range parts {
-		if err := ctx.Err(); err != nil {
-			return segmentedReading{}, err
-		}
 		in := logContext(ev, read, t, id)
+		in.Identities = names
 		in.Truncated = part.capped
 		if (i < last || !endSeen) && in.Ending != logsignal.EndingHealthy {
 			in.Ending = logsignal.EndingUnknown // this segment's last output is not the run's
@@ -64,13 +66,20 @@ func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidenc
 			// An empty cut record: a report that ends here may go on unread.
 			data, in.Truncated = append(slices.Clip(data), ' '), true
 		}
-		reading := logsignal.Observe(data, in)
-		if len(parts) > 1 {
-			for k := range reading.Observations {
-				o := &reading.Observations[k]
-				o.ID = id + ".s" + strconv.Itoa(i+1) + strings.TrimPrefix(o.ID, id)
-			}
+		reading, err := logsignal.ObserveContext(ctx, data, in)
+		if err != nil {
+			return segmentedReading{}, err
 		}
+		if len(parts) > 1 {
+			segment := func(o string) string { return id + ".s" + strconv.Itoa(i+1) + strings.TrimPrefix(o, id) }
+			for k := range reading.Observations {
+				reading.Observations[k].ID = segment(reading.Observations[k].ID)
+			}
+			reading.Evidence.Rename(segment)
+		}
+		out.evidence = append(out.evidence, reading.Evidence)
+		out.omissions = out.omissions.Add(reading.Evidence.Omissions)
+		out.omissions.Unread += part.dropped
 		observed[i] = reading.Observations
 		out.Lines += reading.Lines
 		out.Recognized += reading.Recognized
@@ -95,6 +104,7 @@ func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidenc
 			}
 		}
 	}
+	out.omissions.Earlier = len(out.earlier)
 	if lead < last {
 		for _, o := range observed[lead] {
 			if o.Code != investigation.CodeProbeRequestLogged {
@@ -103,14 +113,6 @@ func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidenc
 		}
 	}
 	return out, nil
-}
-
-// trimObservations keeps the newest observations within a bound, after the
-// first leading ones: a failure that leads must not be displaced by later
-// observations that report none.
-func trimObservations(obs []investigation.Observation, leading, keep int) []investigation.Observation {
-	leading = min(leading, keep)
-	return append(slices.Clone(obs[:leading]), obs[len(obs)-(keep-leading):]...)
 }
 
 // reportsFailure asks the engine's own log rules whether observations

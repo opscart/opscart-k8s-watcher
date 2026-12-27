@@ -70,39 +70,47 @@ const (
 	overlapAmbiguous
 )
 
-// joinSegments joins b to a where the records that end a are, in order and
-// with their timestamps, the records that start b. Equal records alone do
-// not prove it: an application may repeat a message within one timestamp.
-// An overlap is proven when exactly one alignment fits and it spans two
-// different timestamps, which cannot recur in a log written in time order,
-// or when a is a whole log that b repeats from its start.
+// joinSegments joins b to a where the two hold the same records, in order
+// and with their timestamps: the records that end a start b, or b lies
+// wholly inside a, as the newest lines do when they reach their limit before
+// the end of a tail that reached its own. Equal records alone do not prove
+// it: an application may repeat a message within one timestamp. An overlap is
+// proven when exactly one alignment fits and it spans two different
+// timestamps, which cannot recur in a log written in time order, or when a is
+// a whole log that b repeats from its start.
 func joinSegments(a, b logSegment, whole bool) (logSegment, overlapMatch) {
 	ar, cut := a.records()
 	br, bcut := b.records()
-	if bcut != nil {
-		br = append(br, bcut)
-	}
-	if whole && alignedAt(ar, cut, br, 0, 0) {
-		b.dropped = a.dropped
-		return b, overlapProven
+	if whole {
+		if ok, inside := alignedAt(ar, cut, br, bcut, 0, 0); ok && !inside {
+			b.dropped = a.dropped
+			return b, overlapProven
+		}
 	}
 	// A tail may start with a fragment of a record that a holds in full.
 	for skip := 0; skip <= 1 && skip < len(br); skip++ {
-		at, fits := -1, 0
+		at, fits, inside := -1, 0, false
 		for p := skip; p < len(ar); p++ {
-			if !alignedAt(ar, cut, br, p, skip) {
+			ok, in := alignedAt(ar, cut, br, bcut, p, skip)
+			if !ok {
 				continue
 			}
 			if fits++; fits > 1 {
 				return logSegment{}, overlapAmbiguous
 			}
-			at = p
+			at, inside = p, in
 		}
 		switch {
 		case fits == 0:
 			continue
-		case !spansTime(ar[at:]):
+		case !spansTime(ar[at:min(len(ar), at+len(br)-skip)]):
 			return logSegment{}, overlapAmbiguous
+		case inside && !b.capped:
+			// b was read later and to the log's end, yet a goes on after it:
+			// the log changed between the reads.
+			return logSegment{}, overlapAmbiguous
+		case inside:
+			return a, overlapProven // b adds nothing
 		}
 		b.dropped = a.dropped
 		if at == 0 && skip == 0 {
@@ -116,28 +124,42 @@ func joinSegments(a, b logSegment, whole bool) (logSegment, overlapMatch) {
 	return logSegment{}, overlapNone
 }
 
-// alignedAt reports that ar[p:] and then the record a's limit cut are what
-// br[skip:] starts with.
-func alignedAt(ar [][]byte, cut []byte, br [][]byte, p, skip int) bool {
-	shared := ar[p:]
-	rest := br[skip:]
-	if len(shared) > len(rest) {
-		return false
-	}
-	for i := range shared {
-		if !bytes.Equal(shared[i], rest[i]) {
-			return false
+// alignedAt reports that from ar[p] and br[skip] on, both segments hold the
+// same records until one of them ends; cut and bcut are the records their
+// limits cut. inside says that b ends first.
+func alignedAt(ar [][]byte, cut []byte, br [][]byte, bcut []byte, p, skip int) (ok, inside bool) {
+	mine, theirs := ar[p:], br[skip:]
+	n := min(len(mine), len(theirs))
+	for i := range n {
+		if !bytes.Equal(mine[i], theirs[i]) {
+			return false, false
 		}
 	}
-	if cut != nil && len(rest) > len(shared) && !bytes.HasPrefix(rest[len(shared)], cut) {
-		return false
+	switch {
+	case len(mine) > n:
+		if n == 0 || !bytes.HasPrefix(mine[n], bcut) {
+			return false, false
+		}
+		inside = true
+	case len(theirs) > n:
+		if !bytes.HasPrefix(theirs[n], cut) {
+			return false, false
+		}
+	case len(bcut) < len(cut):
+		// Both end in the same record, or b before it.
+		if !bytes.HasPrefix(cut, bcut) {
+			return false, false
+		}
+		inside = n > 0 && bcut != nil
+	case !bytes.HasPrefix(bcut, cut):
+		return false, false
 	}
 	if skip == 0 {
-		return true
+		return true, inside
 	}
 	_, whole, _ := logsignal.SplitTimestamp(ar[p-1])
 	_, fragment, dated := logsignal.SplitTimestamp(br[0])
-	return dated && len(fragment) < len(whole) && bytes.HasSuffix(whole, fragment)
+	return dated && len(fragment) < len(whole) && bytes.HasSuffix(whole, fragment), inside
 }
 
 func spansTime(records [][]byte) bool {

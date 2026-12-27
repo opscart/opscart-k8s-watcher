@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
-	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
@@ -154,16 +155,45 @@ func TestEarlierLeadSurvivesTheObservationBound(t *testing.T) {
 	if v.Primary == nil || !strings.Contains(v.Primary.Summary, "ledger") || !v.Logs.Coverage.EarlierLeads {
 		t.Fatalf("primary %+v coverage %+v", v.Primary, v.Logs.Coverage)
 	}
-	obs := make([]investigation.Observation, 10)
-	for i := range obs {
-		obs[i].Status = i
-	}
-	var kept []int
-	for _, o := range trimObservations(obs, 2, 5) {
-		kept = append(kept, o.Status)
-	}
-	if got := trimObservations(obs, 0, 3); got[0].Status != 7 || !slices.Equal(kept, []int{0, 1, 7, 8, 9}) || len(trimObservations(obs, 4, 2)) != 2 {
-		t.Fatalf("kept %v", kept)
+}
+
+// Where the combined case is full, the failure outlasts later requests and
+// each observation left out is counted.
+func TestCombinedBoundKeepsTheFailure(t *testing.T) {
+	for _, n := range []int{8, 21, 22, 23, 24, 31, 40} {
+		log := &kubeletLog{at: time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)}
+		log.add("ERROR Failed to open ledger /data/ledger.db: permission denied")
+		for i := range n {
+			log.add(`{"level":"error","operation":"op_` + strings.Repeat("a", i+1) + `","dependency":"mailer","method":"POST","path":"/x","status":503,"direction":"outbound","msg":"request failed"}`)
+		}
+		pod := backoffPod("trace-1", "uid-trace-1")
+		ev := kubernetesEvidence{pod: pod, collectedAt: time.Now().UTC()}
+		for i := range 80 {
+			ev.events = append(ev.events, podEventFor(pod, "event-"+strconv.Itoa(i), "Warning", "Unhealthy", "kubelet", "spec.containers{trace}",
+				"Liveness probe failed: HTTP probe failed with statuscode: 500", 1, time.Duration(i)*time.Second))
+		}
+		read := localLogRead{container: "trace", containerID: "containerd://trace-1-11", recency: investigation.RecencyPrevious, collectedAt: time.Now().UTC(),
+			outcome: investigation.ReadLines, segments: []logSegment{newLogSegment(log.Bytes(), false)}}
+		d, err := diagnoseCombined(context.Background(), investigation.Target{Cluster: "lab", Namespace: "lab"}, ev,
+			investigation.LogsRequested, []localLogRead{read}, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		requests, failures := 0, 0
+		for _, o := range d.Case.Evidence {
+			switch o.Code {
+			case investigation.CodeRequestFailed:
+				requests++
+			case investigation.CodeApplicationFailure:
+				failures++
+			}
+		}
+		if total := len(d.Case.Evidence) + len(d.Reads); total > maxKubernetesObservations || failures != 1 {
+			t.Fatalf("%d requests: %d observations, %d failures", n, total, failures)
+		}
+		if left := n - requests; left != d.Omissions.Combined+d.Omissions.Requests || left != d.Reads[0].Omitted {
+			t.Fatalf("%d requests: %d left out, counted %+v and %d", n, left, d.Omissions, d.Reads[0].Omitted)
+		}
 	}
 }
 
@@ -252,6 +282,131 @@ func TestAnalysisDeadlineKeepsTheKubernetesDiagnosis(t *testing.T) {
 	text := panelText(h.post("lab", form, func(r *http.Request) { r.Header.Set("Accept", "text/html") }).Body.String())
 	if !strings.Contains(text, "The Kubernetes diagnosis is unchanged.") || strings.Contains(text, "Complete available log") || strings.Contains(text, "ledger") {
 		t.Fatalf("panel %s", text)
+	}
+}
+
+// Wherever the deadline falls, the answer holds all of the log diagnosis or
+// only the Kubernetes diagnosis, and never a part of the first.
+func TestDeadlineAnywhere(t *testing.T) {
+	log := &kubeletLog{at: time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)}
+	for range 400 {
+		log.add("ERROR Failed to open ledger /data/ledger.db: permission denied", "INFO idle")
+	}
+	h, pod := gapHarness(t, log)
+	form := analysisForm(pod, "Pod/trace-1", "trace", "previous", "containerd://trace-1-11")
+	start := time.Now()
+	if v := decodeView(t, h.post("lab", form, nil)); !v.Logs.Analyzed {
+		t.Fatalf("logs %+v", v.Logs)
+	}
+	full := time.Since(start)
+	for i := range 20 {
+		h.srv.analysisTimeout = full * time.Duration(i+1) / 12
+		w := h.post("lab", form, nil)
+		if w.Code == http.StatusGatewayTimeout {
+			continue // not even the pod was read in time
+		}
+		v := decodeView(t, w)
+		if v.Primary == nil || !v.Logs.Analyzed && (len(v.App) != 0 || v.Logs.Outcome != string(investigation.ReadTimeout)) {
+			t.Fatalf("logs %+v primary %+v", v.Logs, v.Primary)
+		}
+	}
+	if n := h.srv.localAnalyses.active.Load(); n != 0 {
+		t.Fatalf("%d analyses still hold a slot", n)
+	}
+}
+
+// A result that completed too late is replaced by one that says nothing of
+// the log.
+func TestLateDiagnosisIsReplaced(t *testing.T) {
+	log := &kubeletLog{at: time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)}
+	log.add("ERROR Failed to open ledger /data/ledger.db: permission denied")
+	h, pod := gapHarness(t, log)
+	inv, err := h.srv.investigateLocalLogs(context.Background(), h.clients["lab"], h.srv.getState("lab").scan.ownershipIndex(),
+		localLogRequest{cluster: "lab", namespace: pod.Namespace, pod: pod.Name, podUID: string(pod.UID), workload: "Pod/trace-1",
+			container: "trace", containerID: "containerd://trace-1-11", previous: true})
+	if err != nil || inv.diagnosis.Reads[0].Outcome != investigation.ReadLines || len(inv.diagnosis.Evidence) != 1 {
+		t.Fatalf("err %v diagnosis %+v", err, inv.diagnosis.Reads)
+	}
+	d, err := inv.withoutLogs()
+	if err != nil || !d.Local.Matched || d.Reads[0].Outcome != investigation.ReadTimeout || d.Reads[0].Lines != 0 || d.Evidence != nil {
+		t.Fatalf("err %v diagnosis %+v", err, d.Reads)
+	}
+	for _, o := range d.Case.Evidence {
+		if strings.HasPrefix(o.ID, "log") {
+			t.Fatalf("observation %s survived", o.ID)
+		}
+	}
+	late, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if !expired(late) || expired(context.Background()) {
+		t.Fatal("expired")
+	}
+}
+
+// Clients that leave free their slots at once, not when the classification
+// would have ended.
+func TestLeavingFreesTheSlot(t *testing.T) {
+	log := &kubeletLog{at: time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)}
+	for i := range 4500 {
+		log.add("ERROR Failed to open ledger /data/" + strconv.Itoa(i) + "/ledger.db: permission denied")
+	}
+	h, pod := gapHarness(t, log)
+	form := analysisForm(pod, "Pod/trace-1", "trace", "previous", "containerd://trace-1-11")
+	start := time.Now()
+	h.post("lab", form, nil)
+	full := time.Since(start)
+	served := make(chan struct{}, 1)
+	h.srv.podLogReader = logServer(log.Bytes, func(*corev1.PodLogOptions) {
+		select {
+		case served <- struct{}{}:
+		default:
+		}
+	})
+	for range 3 {
+		ctx, leave := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.post("lab", form, func(r *http.Request) { *r = *r.WithContext(ctx) })
+		}()
+		<-served
+		time.Sleep(full / 16) // while it classifies
+		left := time.Now()
+		leave()
+		<-done
+		if held := time.Since(left); held > full/2 {
+			t.Fatalf("the slot was held for %v after the client left; an analysis takes %v", held, full)
+		}
+		if n := h.srv.localAnalyses.active.Load(); n != 0 {
+			t.Fatalf("%d slots held", n)
+		}
+	}
+}
+
+// Evidence of both segments is kept with one set of identities, and what an
+// earlier segment reported is counted when it is left out.
+func TestEvidenceAcrossAGap(t *testing.T) {
+	log := &kubeletLog{at: time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)}
+	log.add("ERROR Failed to connect to orders-db.data.svc:5432: connection refused")
+	log.fill(12000, 100)
+	log.add("INFO Reconnected to orders-db.data.svc:5432 successfully", "ERROR Failed to open ledger /data/ledger.db: permission denied")
+	h, pod := gapHarness(t, log)
+	inv, err := h.srv.investigateLocalLogs(context.Background(), h.clients["lab"], h.srv.getState("lab").scan.ownershipIndex(),
+		localLogRequest{cluster: "lab", namespace: pod.Namespace, pod: pod.Name, podUID: string(pod.UID), workload: "Pod/trace-1",
+			container: "trace", containerID: "containerd://trace-1-11", previous: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := inv.diagnosis
+	if len(d.Evidence) != 2 || len(d.Evidence[0].Groups) != 1 || len(d.Evidence[1].Successes) == 0 {
+		t.Fatalf("evidence %+v", d.Evidence)
+	}
+	failed, succeeded := d.Evidence[0].Groups[0], d.Evidence[1].Successes[0]
+	if failed.Identity != succeeded.Identity || failed.Execution == logsignal.Unknown || failed.Observation != d.Earlier[0].ID {
+		t.Fatalf("failed %+v succeeded %+v earlier %s", failed, succeeded, d.Earlier[0].ID)
+	}
+	if d.Omissions.Earlier != 1 || !d.Omissions.Exact {
+		t.Fatalf("omissions %+v", d.Omissions)
 	}
 }
 

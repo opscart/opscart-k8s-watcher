@@ -27,15 +27,16 @@ import (
 // derives. Page rendering passes no reads, so it never fetches a log.
 
 // Bounds of one combined Case. With a log read, the Kubernetes observations
-// leave room for the read's own observations; the newest log observations
-// are kept, as logsignal keeps them.
+// leave room for the read's own observations, which logsignal.Bound keeps
+// by what they say.
 const combinedKubernetesObservations = 40
 
 // combinedDiagnosis is the Case built from the evidence, what each read
 // contributed and the engine's result. Omitted counts Kubernetes
 // observations dropped by the bound. Coverage is the collected read's, and
 // Earlier what it observed before an unread interval and the engine did not
-// reason over (segmentedReading).
+// reason over (segmentedReading). Evidence and Omissions are what the read's
+// segments kept beyond the Case; they stay in memory and are not presented.
 type combinedDiagnosis struct {
 	Case     investigation.Case
 	Reads    []investigation.LogRead
@@ -43,6 +44,9 @@ type combinedDiagnosis struct {
 	Omitted  int
 	Coverage *logCoverage
 	Earlier  []investigation.Observation
+
+	Evidence  []*logsignal.Evidence
+	Omissions logsignal.Omissions
 }
 
 // diagnoseCombined builds one Case for subject from ev and the reads, in
@@ -77,6 +81,7 @@ func diagnoseCombined(ctx context.Context, subject investigation.Target, ev kube
 			obs := reading.Observations
 			r.EndUnseen = reading.endUnseen
 			d.Earlier = append(d.Earlier, reading.earlier...)
+			d.Evidence, d.Omissions = reading.evidence, reading.omissions
 			if read.coverage != nil {
 				cov := *read.coverage
 				cov.Unranked = unrankedFailures(reading.earlier)
@@ -87,7 +92,8 @@ func diagnoseCombined(ctx context.Context, subject investigation.Target, ev kube
 			c.Evidence, room = append(c.Evidence, checks...), room-len(checks)
 			if keep := max(room, 0); len(obs) > keep {
 				reading.Omitted += len(obs) - keep
-				obs = trimObservations(obs, reading.leading, keep)
+				d.Omissions.Combined += len(obs) - keep
+				obs = logsignal.Bound(obs, reading.leading, keep)
 			}
 			room -= len(obs)
 			r.Lines, r.Recognized, r.Omitted, r.Output = reading.Lines, reading.Recognized, reading.Omitted, reading.Output
@@ -223,6 +229,9 @@ type localLogInvestigation struct {
 	ev        kubernetesEvidence
 	identity  ownership.Identity
 	logReads  int
+	// withoutLogs is the diagnosis when time runs out before the result is
+	// published: the Kubernetes evidence, and a log read that timed out.
+	withoutLogs func() (combinedDiagnosis, error)
 }
 
 // investigateLocalLogs performs one explicitly requested local log
@@ -271,13 +280,22 @@ func (srv *server) investigateLocalLogs(ctx context.Context, client kubernetes.I
 		return srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
 	}}
 	read, ev := srv.readSelectedRun(ctx, pods, evidence, pod, req, requester)
-	d, err := diagnoseCombined(ctx, investigationSubject(req.cluster, ev.pod, identity), ev,
-		investigation.LogsRequested, []localLogRead{read}, time.Now().UTC())
+	diagnose := func(read localLogRead) (combinedDiagnosis, error) {
+		return diagnoseCombined(ctx, investigationSubject(req.cluster, ev.pod, identity), ev,
+			investigation.LogsRequested, []localLogRead{read}, time.Now().UTC())
+	}
+	d, err := diagnose(read)
 	read.segments = nil // no log bytes outlive the diagnosis
 	if err != nil {
 		return localLogInvestigation{}, err
 	}
-	return localLogInvestigation{diagnosis: d, ev: ev, identity: identity, logReads: requester.requests}, nil
+	return localLogInvestigation{diagnosis: d, ev: ev, identity: identity, logReads: requester.requests,
+		withoutLogs: func() (combinedDiagnosis, error) {
+			if read.outcome == investigation.ReadLines {
+				read.outcome = investigation.ReadTimeout
+			}
+			return diagnose(read)
+		}}, nil
 }
 
 // sameRun reports that a fresh read of the pod still shows the same pod UID

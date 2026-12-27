@@ -1,7 +1,7 @@
 package logsignal
 
 import (
-	"maps"
+	"context"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,8 +22,8 @@ import (
 // exception's own message is sanitized into the bounded reported reason
 // (sanitize.go) and otherwise dropped.
 
-// MaxFailures bounds the distinct failures one read yields: the earliest
-// and the latest half are kept, and the rest are counted as omitted.
+// MaxFailures bounds the failures one read presents (failure_projection.go).
+// Aggregation has its own bound, and the rest are counted as omitted.
 const MaxFailures = 8
 
 // failure is one report being read. selected is the message of the
@@ -67,6 +67,14 @@ type failure struct {
 	variable string
 	lookup   investigation.KeyLookup
 
+	pattern   uint64 // of its group (failure_group.go), zero when read outside them
+	terminal  bool   // its record says that it ended the application, or kept it from starting
+	contested bool   // a success concerns the same peer or instance
+	recounted bool   // earlier reports of it were dropped, so count is a part
+	judged    bool   // cond and subject hold its condition
+	cond      investigation.Condition
+	subject   string
+
 	first, end  int // first line of its first report; line after its latest report
 	at          time.Time
 	last        time.Time // of its latest report; zero when unknown
@@ -85,7 +93,7 @@ type recovery struct {
 }
 
 // extractFailures reads the failures in lines, in order of their first
-// report. omitted counts distinct failures beyond MaxFailures.
+// report.
 //
 // The phase is startup only on positive evidence: the report says the
 // application failed to start, or the log shows the application starting
@@ -95,12 +103,20 @@ type recovery struct {
 // When the run ended in failure and no report explains it, its last output
 // may (terminal_output.go); output is that text when nothing was read as
 // the failure. Records of the probes' own requests are returned apart.
-func extractFailures(lines []logLine, read Read) (out []failure, probes probeRecords, output []closingLine, omitted int) {
+//
+// ctx is checked before each report, which is the largest unit of work that
+// is not interrupted. When it is done, what was read is incomplete and the
+// caller discards it.
+func extractFailures(ctx context.Context, lines []logLine, read Read) (x extraction) {
 	starting, started, stopping := false, false, false
-	index := map[string]int{}
+	x.groups = newFailureGroups(read.Identities, newSuccesses())
 	var recoveries []recovery
 	var works []workRecord // before the application stops
-	for _, r := range segment(lines) {
+	probes := &x.probes
+	for _, r := range segment(ctx, lines) {
+		if ctx.Err() != nil {
+			return x
+		}
 		f, ok := readReport(r.lines)
 		if r.first == r.last && f.exception == "" && !f.uncaught && probes.take(read, strings.TrimSpace(plain(r.lines[0])), lines[r.first]) {
 			lines[r.first].read = true
@@ -110,7 +126,7 @@ func extractFailures(lines []logLine, read Read) (out []failure, probes probeRec
 			f.code = code // stated under the exception as its code
 		}
 		if !ok {
-			header := strings.ToLower(strings.TrimSpace(r.lines[0]))
+			header, worked := strings.ToLower(strings.TrimSpace(r.lines[0])), false
 			done := len(lifecycle([]byte(header))) > 0 && !gracefulShutdown.MatchString(header) || startupDone.MatchString(header)
 			started = started || done
 			starting = starting || !done && startingText.MatchString(header)
@@ -121,9 +137,16 @@ func extractFailures(lines []logLine, read Read) (out []failure, probes probeRec
 				}
 			} else if !stopping && (done || workText.MatchString(header)) {
 				works = append(works, workRecord{line: r.first, header: header, done: done})
+				worked = !done
 			}
-			if recoveryText.MatchString(header) && !attempt.MatchString(header) && !stopping {
+			recovered := recoveryText.MatchString(header)
+			if recovered && !attempt.MatchString(header) && !stopping {
 				recoveries = append(recoveries, recovery{first: r.first, words: contentWords(header)})
+			}
+			if !stopping && statesSuccess(header, recovered, worked) {
+				if id, ok := read.Identities.successIdentity(r.lines[0], recovered); ok {
+					x.groups.succeeded(id, r.first)
+				}
 			}
 			continue
 		}
@@ -156,32 +179,51 @@ func extractFailures(lines []logLine, read Read) (out []failure, probes probeRec
 			f.last = f.at
 		}
 		f.words = contentWords(text)
-		key := f.key()
-		i, seen := index[key]
-		if !seen {
-			i, seen = sameCode(out, f)
-		}
-		if seen {
-			out[i].merge(f)
-			continue
-		}
-		index[key] = len(out)
-		out = append(out, f)
+		f.terminal = f.uncaught || endsProgram(r.lines[0], text)
+		x.groups.add(f, r.lines[0])
 	}
+	out := x.groups.failures()
 	worked := lastWork(works)
 	for i := range out {
 		out[i].recover(recoveries)
 		out[i].continued = worked >= out[i].end
 	}
-	out, output = withClosing(lines, out, read.Ending)
-	if out = withOperations(lines, out, read.Ending); !unexplained(out) || slices.ContainsFunc(out, func(f failure) bool { return f.repeated && f.disposition == investigation.DispositionNone }) {
-		output = nil
+	closed := len(out)
+	out, x.output = withClosing(ctx, lines, out, read.Ending)
+	if closed < len(out) {
+		x.outside = append(x.outside, out[closed:]...)
 	}
-	if len(out) > MaxFailures {
-		omitted = len(out) - MaxFailures
-		out = append(out[:MaxFailures/2:MaxFailures/2], out[len(out)-MaxFailures/2:]...)
+	out, repeated := withOperations(ctx, lines, out, read.Ending)
+	x.outside = append(x.outside, repeated.presented...)
+	x.withheld, x.unexamined = repeated.withheld, repeated.unexamined
+	if !unexplained(out) || slices.ContainsFunc(out, func(f failure) bool { return f.repeated && f.disposition == investigation.DispositionNone }) {
+		x.output = nil
 	}
-	return out, probes, output, omitted
+	x.found = len(x.groups.seen) + len(x.outside)
+	x.kept, x.failures = out, project(out, MaxFailures)
+	return x
+}
+
+// extraction is what one read reports about failures. failures are the ones
+// presented, found counts the distinct ones, and the rest is evidence that
+// stays in memory (evidence.go).
+type extraction struct {
+	failures   []failure
+	kept       []failure // every one that could be presented
+	found      int
+	probes     probeRecords
+	output     []closingLine
+	groups     *failureGroups
+	outside    []failure // presentable failures read outside the groups
+	withheld   []failure // repeated operations that an error takes precedence over
+	unexamined int       // records in which a repeated operation was not looked for
+}
+
+// endsProgram reports a record that says it ended the application or kept
+// it from starting. text is the report in lower case.
+func endsProgram(header, text string) bool {
+	return containsAny(text, "fatal", "panic", "emerg", "abort") && fatalRecord.MatchString(strings.TrimSpace(header)) ||
+		containsAny(text, "start", "boot", "launch", "initializ", "run failed") && startupStatement.MatchString(text)
 }
 
 // readReport reads one report by the first structure that applies. A
@@ -397,86 +439,12 @@ func recordFailure(msg string, isError bool) (failure, bool) {
 	return f, true
 }
 
-// key identifies the underlying failure, so its repeated reports merge.
-// Location and wording are not part of it: one report may print frames
-// that another omits.
-func (f failure) key() string {
-	cond, subject := f.condition()
-	host, entity := failingHost(f.selected)
-	k := []string{string(f.kind), f.exception, string(cond), subject, host, entity, f.code}
-	if f.exception == "" {
-		k = append(k, f.operation)
-	}
-	if f.vague {
-		// Only its words tell one such record from another. Values in them
-		// (times, counts, ids) hold digits and are not among its words.
-		words := slices.Sorted(maps.Keys(contentWords(f.selected)))
-		k = append(k, words[:min(len(words), 12)]...)
-	}
-	return strings.Join(k, "|")
-}
-
-// sameCode finds an earlier failure that states the same specific error
-// code about the same or an unnamed peer: a client library and the code
-// that uses it often log one failure under different exceptions.
-func sameCode(out []failure, f failure) (int, bool) {
-	if !specificCode(f.code) {
-		return 0, false
-	}
-	host, _ := failingHost(f.selected)
-	for i := range min(len(out), MaxFailures) {
-		if out[i].code != f.code {
-			continue
-		}
-		if h, _ := failingHost(out[i].selected); h == "" || host == "" || h == host {
-			return i, true
-		}
-	}
-	return 0, false
-}
-
-func (f *failure) merge(g failure) {
-	f.count++
-	if !explains(f.message(), f.exception) && explains(g.message(), g.exception) {
-		f.stated, f.wrapper = g.message(), g.wrapper
-	}
-	if len(f.context) < 8 {
-		f.context = append(f.context, g.selected)
-	}
-	f.vague = f.vague && g.vague
-	if f.variable != g.variable {
-		f.variable, f.lookup = "", "" // reports of one kind about different names
-	}
-	f.end, f.last = g.end, later(f.last, g.last)
-	f.uncaught = f.uncaught || g.uncaught
-	if f.disposition != g.disposition {
-		f.disposition = investigation.DispositionNone // reported both ways: not settled by the log
-	}
-	for w := range g.words {
-		f.words[w] = true
-	}
-	f.warning = f.warning && g.warning
-	f.partial = f.partial || g.partial
-	if g.chain > f.chain {
-		f.chain, f.outer = g.chain, g.outer
-	}
-	if f.file == "" {
-		f.file, f.line = g.file, g.line
-	}
-	if f.operation == "" {
-		f.operation = g.operation
-	}
-	if g.phase == investigation.PhaseStartup {
-		f.phase = investigation.PhaseStartup
-	}
-	if f.format == investigation.FormatUnknown {
-		f.format = g.format
-	}
-}
-
 // condition is what the selected exception's type, else its message, else
 // an explicit code reports, with the subject its type names.
 func (f failure) condition() (investigation.Condition, string) {
+	if f.judged {
+		return f.cond, f.subject
+	}
 	if c, subject := typeCondition(f.exception); c != investigation.ConditionNone {
 		return c, subject
 	}
@@ -490,6 +458,12 @@ func (f failure) condition() (investigation.Condition, string) {
 		return c, ""
 	}
 	return f.stands, ""
+}
+
+// judge keeps the condition, which no later report of f changes.
+func (f *failure) judge() {
+	f.cond, f.subject = f.condition()
+	f.judged = true
 }
 
 // message is the text that explains the failure.

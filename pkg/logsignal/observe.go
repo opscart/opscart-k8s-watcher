@@ -2,6 +2,7 @@ package logsignal
 
 import (
 	"bytes"
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,9 @@ type Read struct {
 	Probes      []Probe
 	PodIP       string
 	MetricsPath string
+	// Identities relates the segments of one investigation; nil relates
+	// nothing outside this read.
+	Identities *Identities
 }
 
 // Reading is what Observe recognized in one read. Counts carry no content.
@@ -46,6 +50,8 @@ type Reading struct {
 	// show beside a diagnosis, never a finding.
 	Output  investigation.ReportedReason `json:"-"`
 	Undated int                          // observations whose line had no usable kubelet time
+	// Evidence is what was kept beyond Observations.
+	Evidence *Evidence `json:"-"`
 }
 
 // Observe converts the failures one read reports into observations in line
@@ -63,14 +69,24 @@ type Reading struct {
 // time of its first line when that is at or before CollectedAt, and unknown
 // otherwise.
 func Observe(data []byte, r Read) Reading {
+	out, _ := ObserveContext(context.Background(), data, r)
+	return out
+}
+
+// ObserveContext is Observe until ctx is done. It then returns the context's
+// error and nothing of what was read: a part of a read supports no
+// conclusion. ctx is checked before every record and every report.
+func ObserveContext(ctx context.Context, data []byte, r Read) (Reading, error) {
 	var out Reading
 	var lines []logLine
-	type request struct {
-		o    investigation.Observation
-		line int // index in lines
+	if r.Identities == nil {
+		r.Identities = NewIdentities()
 	}
-	var requests []request
+	requests := newRequestGroups()
 	for len(data) > 0 {
+		if err := ctx.Err(); err != nil {
+			return Reading{}, err
+		}
 		line, rest, complete := bytes.Cut(data, []byte("\n"))
 		data = rest
 		if !complete && r.Truncated {
@@ -103,47 +119,68 @@ func Observe(data []byte, r Read) Reading {
 		} else {
 			out.Undated++
 		}
-		requests = append(requests, request{o, len(lines) - 1})
+		requests.add(loggedFailure{o, len(lines) - 1})
 	}
-	failures, probes, output, omitted := extractFailures(lines, r)
+	x := extractFailures(ctx, lines, r)
+	if err := ctx.Err(); err != nil {
+		return Reading{}, err
+	}
 	for _, l := range lines {
 		if l.unclear && !l.read {
 			out.Omitted++ // neither a request nor part of a failure
 		}
 	}
+	unread := out.Omitted
 	sanitizer := NewSanitizer()
-	if len(requests) == 0 {
-		out.Output = sanitizer.excerpt(output)
+	if requests.records == 0 {
+		out.Output = sanitizer.excerpt(x.output)
 	}
-	probed := probes.observations(r)
-	if len(probed) > 0 && len(failures) == 0 && r.Ending != EndingFailed {
+	probed := x.probes.observations(r)
+	if len(probed) > 0 && len(x.failures) == 0 && r.Ending != EndingFailed {
 		out.Output = investigation.ReportedReason{} // the probe explains the run, not its last words
 	}
-	out.Recognized += len(failures) + omitted + len(probed)
-	out.Omitted += omitted
-	if keep := MaxObservations - len(failures) - len(probed); len(requests) > keep {
-		out.Omitted += len(requests) - keep
-		requests = requests[len(requests)-keep:]
-	}
+	out.Recognized += x.found + len(probed)
 	// Merge both kinds in line order.
-	for i, f := range failures {
+	shown := map[int]string{}
+	ids := map[uint64]string{}
+	candidates := requests.candidates()
+	for i, f := range x.failures {
+		if err := ctx.Err(); err != nil {
+			return Reading{}, err
+		}
 		o := failureObservation(f, r, i+1, sanitizer)
+		if f.pattern != 0 {
+			ids[f.pattern] = o.ID
+		}
+		shown[f.first] = o.ID
 		if o.EvidenceAt.IsZero() {
 			out.Undated++
 		}
-		for len(requests) > 0 && requests[0].line < f.first {
-			out.Observations = append(out.Observations, requests[0].o)
-			requests = requests[1:]
+		for len(candidates) > 0 && candidates[0].line < f.first {
+			out.Observations = append(out.Observations, candidates[0].o)
+			candidates = candidates[1:]
 		}
 		out.Observations = append(out.Observations, o)
 	}
-	for _, req := range requests {
+	for _, req := range candidates {
 		out.Observations = append(out.Observations, req.o)
 	}
 	// Probe requests span the read, so they come last, where a caller that
 	// keeps the newest observations keeps them.
-	out.Observations = append(out.Observations, probed...)
-	return out
+	out.Observations = Bound(append(out.Observations, probed...), 0, MaxObservations)
+	out.Evidence = x.evidence(r, lines, func(f failure) string {
+		if f.pattern != 0 {
+			return ids[f.pattern]
+		}
+		return shown[f.first]
+	})
+	out.Evidence.addRequests(requests, out.Observations, lines)
+	out.Evidence.Omissions.Unread = unread
+	out.Omitted += out.Evidence.Omissions.Failures + out.Evidence.Omissions.Requests
+	if err := ctx.Err(); err != nil {
+		return Reading{}, err
+	}
+	return out, nil
 }
 
 // recognize reads one record without its kubelet timestamp.

@@ -100,13 +100,38 @@ func (srv *server) handleLocalLogAnalysis(w http.ResponseWriter, r *http.Request
 		writeLocalAnalysisError(w, status, reason, message)
 		return
 	}
-	view := srv.localView(cluster, inv.ev.pod, inv.identity, inv.ev, inv.diagnosis, investigation.LogsRequested)
-	if wantsIntelligencePanel(r) {
-		writeIntelligencePanel(w, view, issueType, inv.ev, req.container)
-		return
+	render := func(d combinedDiagnosis) *bufferedResponse {
+		out := &bufferedResponse{ResponseWriter: w}
+		view := srv.localView(cluster, inv.ev.pod, inv.identity, inv.ev, d, investigation.LogsRequested)
+		if wantsIntelligencePanel(r) {
+			writeIntelligencePanel(out, view, issueType, inv.ev, req.container)
+			return out
+		}
+		out.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(out).Encode(view)
+		return out
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(view)
+	if r.Context().Err() != nil {
+		return // nobody reads the answer, and another analysis may need the slot
+	}
+	out := render(inv.diagnosis)
+	if expired(ctx) {
+		// The analysis is complete but late, so it is not published.
+		d, err := inv.withoutLogs()
+		if err != nil {
+			writeLocalAnalysisError(w, http.StatusGatewayTimeout, "timeout", "the analysis ran out of time")
+			return
+		}
+		out = render(d)
+	}
+	out.flush("")
+}
+
+// expired reports that ctx is done or past its deadline, whether or not its
+// timer has run yet.
+func expired(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ctx.Err() != nil || ok && !time.Now().Before(deadline)
 }
 
 // localAnalysisFailure maps a rejected analysis to a status, a reason code

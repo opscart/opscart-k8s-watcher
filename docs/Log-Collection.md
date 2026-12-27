@@ -45,11 +45,11 @@ The kubelet finds the start of the tail, then writes forward until `LimitBytes`.
 | Tail reached its cap | 3 | ≤ 2.375 MiB |
 | Run changed after a single read, retried | 2, or 3 if the log outgrew one read | ≤ 2.25 MiB |
 
-One 10 s deadline covers the investigation's requests; log reads stop 2 s before it so the identity check can still run. Classification follows the reads, is bounded by their bytes and checks the same deadline before each segment. If time has run out, the panel keeps the Kubernetes diagnosis and says the logs were not analyzed. A segment already being classified is finished first.
+One 10 s deadline covers the investigation's requests; log reads stop 2 s before it so the identity check can still run. Classification follows the reads, is bounded by their bytes and checks the same deadline before every record and every report (`logsignal.ObserveContext`). It is checked once more when the answer is ready. If time has run out, the panel keeps the Kubernetes diagnosis and says the logs were not analyzed: a log diagnosis is never published after the deadline. When the client leaves, the analysis stops and frees its slot.
 
 **Retry.** Once, only after an attempt that made a single request, and only while Kubernetes still offers the same container ID, as the current or the previous run.
 
-**Overlap** (`joinSegments`). The end of one segment must equal the start of the next, record by record with timestamps, in exactly one alignment that spans two different timestamps. A shorter overlap could be an application repeating itself, so both segments stay and counts read "up to". An unjoined tail loses its first record, which may be a runtime fragment.
+**Overlap** (`joinSegments`). The end of one segment must equal the start of the next, record by record with timestamps, in exactly one alignment that spans two different timestamps. A shorter overlap could be an application repeating itself, so both segments stay and counts read "up to". The newest lines may also lie wholly inside a tail that reached its own limit; they are then recognized as part of it and not counted twice. An unjoined tail loses its first record, which may be a runtime fragment.
 
 ## Diagnosis across a gap
 
@@ -58,6 +58,17 @@ Each segment is classified on its own, so no exception, recovery or repeat count
 - The newest segment that reports a real failure leads. Failures before it stay in memory (`combinedDiagnosis.Earlier`) for D2, and the panel counts them as not related.
 - An earlier failure leads only when nothing after it reports one. The panel then says it is not shown to have lasted or to have ended the run.
 - `LogRead.EndUnseen` stops the engine from linking such a failure to the run's exit. It is the only change in `pkg/`.
+
+## Evidence and what is presented
+
+`logsignal` aggregates every failure report first and chooses what to present afterwards.
+
+- **Pattern**: what a reader calls one failure (exception, operation, peer, port, condition, code). **Group**: a pattern about one named instance, with its own first and last report, count and workers. At most 512 of each per segment.
+- When a segment has more, the least valuable group is dropped: never one of the newest 64, and after others when it stood, ended something, is of a rare kind, or a success concerns its peer or instance. Dropped reports are counted.
+- Successes about a peer or instance are indexed apart, so dropping a failure does not lose them. Whether one is a recovery is not decided here.
+- At most 8 failures (`MaxFailures`) and 32 observations (`MaxObservations`) are presented. What is left out stays in `Reading.Evidence` and `Omissions`.
+
+Two reports are the same failure only when their known parts agree. An error code alone never joins two, and an unknown part is `Unknown`, never a match. `Evidence` lives in memory with the diagnosis. It holds counts, lines, times and tokens that mean nothing outside one investigation, and no log text.
 
 ## Coverage
 
@@ -98,15 +109,15 @@ With the bound, latency is that of the analyses accepted. The process used 76 to
 
 ## Regression cases for D2
 
-Recorded, not implemented. The harness is the DI-06A replay corpus.
+Not finished. The harness is the DI-06A replay corpus.
 
-| Case | D1 behavior today | Expected of D2 |
+| Case | Behavior today | Expected of D2 |
 |---|---|---|
 | N04, simulated failure in a healthy workload | Leads the diagnosis, labeled as simulated (false alarm; quiet before D1) | Quiet, or ranked below any real evidence |
 | L02, 5,000-line pool exhaustion | Wrong focus: leads with a JDBC startup failure, not the exhausted pool | The pool exhaustion leads |
 | Startup attribution | Once a log shows the application starting, every failure counts as a startup failure until a "Started" line is read, however late (L02, L06, L11, L12) | Startup wording needs positive evidence, not absence alone |
-| Eight failures per segment (`logsignal.MaxFailures`) | The earliest and latest four are kept: with 9 distinct failures 1 is dropped, with 500, 492 | Relevant causes survive; losses are measured |
-| 32 observations per segment, 64 with Kubernetes evidence | The newest are kept; a leading earlier failure is protected | No relevant failure or recovery is dropped by recency alone |
+| Eight failures per segment (`logsignal.MaxFailures`) | Chosen by weight, kind and position from up to 512 kept groups; losses are counted (`Omissions`) | The selection uses the kept evidence |
+| 32 observations per segment, 64 with Kubernetes evidence | A failure, a probe request and the latest of each kind of request outlast repeated requests | Omissions reach the panel |
 | Records above 16 KiB (`logsignal.MaxLine`) | Counted, not interpreted | A failure in such a record is found or its loss is stated |
 | Recovery beyond an unobserved gap | An earlier failure may lead, "not shown to have lasted" | Explicit state: recovery unknown |
 | Pattern-matching cost | Nearly all analysis time (Cost, Concurrency) | Not worse; measured before any optimization |
