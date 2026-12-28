@@ -52,7 +52,7 @@ func TestRepeatedOperations(t *testing.T) {
 			"signal-mast", 3},
 		"python warning": {EndingUnready, times(3, "WARNING:harbour.sync:Failed to connect to buoy-map:8443: timed out"), "buoy-map:8443", 3},
 		"recovered, then failing again": {EndingUnready, join(times(4, warnTide), []string{"INFO connected to tide-gauge.harbour.svc:7070"}, times(3, warnTide)),
-			"tide-gauge.harbour.svc", 3},
+			"tide-gauge.harbour.svc", 7},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, obs := ended(tc.how, tc.lines...)
@@ -168,11 +168,17 @@ func TestUnmarkedOperation(t *testing.T) {
 	}
 }
 
-// A repeated warning never competes with a reported error.
+// A warning that keeps being logged competes with a reported error: it leads
+// when it outlasts the error, and else neither does.
 func TestRepeatedOperationsBesideAnError(t *testing.T) {
-	_, obs := ended(EndingUnready, append(times(6, warnTide), "2026-12-01 10:02:00 ERROR Roster - Failed to parse BerthPlan: row 9 is malformed")...)
-	if len(obs) != 1 || obs[0].Detail.Failure.Repeated {
-		t.Fatalf("%+v", obs)
+	const parse = "2026-12-01 10:00:00 ERROR Roster - Failed to parse BerthPlan: row 9 is malformed"
+	_, obs := ended(EndingUnready, append(times(6, warnTide), parse)...)
+	if f := diagnose(t, obs).Findings[0]; len(obs) != 2 || f.Code != investigation.FindingFailuresUnseparated {
+		t.Fatalf("%s: %+v", f.Summary, obs)
+	}
+	_, obs = ended(EndingUnready, append([]string{parse}, times(6, warnTide)...)...)
+	if f := diagnose(t, obs).Findings[0]; f.Code != investigation.FindingApplicationFailure || f.Support[0] != obs[1].ID {
+		t.Fatalf("%s: %+v", f.Summary, obs)
 	}
 }
 

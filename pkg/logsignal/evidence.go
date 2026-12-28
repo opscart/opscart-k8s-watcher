@@ -57,8 +57,12 @@ type FailureGroup struct {
 	Recounted    bool // earlier reports were dropped, so Count is a part
 	// Observation is the one that presents the pattern, empty when none does.
 	Observation string
+	// Recovery is what the lines read show after the failure's last report, of
+	// the whole Pattern.
+	Recovery investigation.RecoveryState
 	// Withheld: a repeated operation that no record marks as an error, in a
-	// read that also reports an error. It is evidence and is not presented.
+	// read that also reports an error. It is presented only when a selection
+	// cites it.
 	Withheld bool
 }
 
@@ -124,56 +128,67 @@ func (e *Evidence) Rename(id func(string) string) {
 	}
 }
 
-// evidence states what x kept in tokens. shown maps the patterns, and the
-// first lines of the failures read outside them, to their observations.
-func (x extraction) evidence(r Read, lines []logLine, shown func(failure) string) *Evidence {
-	names, g := r.Identities, x.groups
-	run := names.execution(r.Target)
-	at := func(line int) RecordRef { return refTo(lines, line) }
+// evidence states what the read kept in tokens. shown are the observations of
+// the candidates that have one.
+func (e *Examination) evidence(shown map[int]string) *Evidence {
+	x, g := &e.x, e.x.groups
+	names := g.names
+	at := func(line int) RecordRef { return e.records[line] }
 	describe := func(f *failure, id identity) FailureGroup {
 		cond, _ := f.condition()
-		return FailureGroup{Identity: names.of(run, id), Kind: f.kind, Condition: cond, Phase: f.phase, Disposition: f.disposition,
-			Uncaught: f.uncaught, Terminal: f.terminal, Warning: f.warning, Vague: f.vague, Contested: f.contested, Recounted: f.recounted}
+		return FailureGroup{Identity: names.of(x.run, id), Kind: f.kind, Condition: cond, Phase: f.phase, Disposition: f.disposition,
+			Uncaught: f.uncaught, Terminal: f.terminal, Warning: f.warning, Vague: f.vague, Contested: f.contested, Recounted: f.recounted,
+			Recovery: f.recovery}
 	}
-	e := &Evidence{Reports: g.reports}
-	settled := map[uint64]investigation.FailureDisposition{}
-	for i := range x.kept {
-		settled[x.kept[i].pattern] = x.kept[i].disposition
+	out := &Evidence{Reports: g.reports}
+	settled := map[uint64]int{}
+	for i, f := range x.kept {
+		if f.pattern != 0 {
+			settled[f.pattern] = i
+		}
 	}
 	for _, c := range g.list {
-		f := &c.pattern.failure
-		out := describe(f, c.id)
-		out.Disposition, out.Pattern, out.Contested = settled[f.pattern], names.token(reserved(f.pattern)), c.contested
-		out.First, out.Last, out.Count, out.OtherWorkers, out.Unattributed = at(c.first), at(c.last), c.count, c.others, c.unnamed
+		i := settled[c.pattern.pattern]
+		group := describe(&x.kept[i], c.id)
+		group.Pattern, group.Contested, group.Observation = names.token(reserved(c.pattern.pattern)), c.contested, shown[i]
+		group.First, group.Last, group.Count, group.OtherWorkers, group.Unattributed = at(c.first), at(c.last), c.count, c.others, c.unnamed
 		for _, w := range c.workers {
-			out.Workers = append(out.Workers, WorkerCount{names.token(w.worker), w.count, at(w.last)})
+			group.Workers = append(group.Workers, WorkerCount{names.token(w.worker), w.count, at(w.last)})
 		}
-		out.Observation = shown(*f)
-		e.Groups = append(e.Groups, out)
+		out.Groups = append(out.Groups, group)
 	}
-	for i, f := range slices.Concat(x.outside, x.withheld) {
+	presented, warnings := 0, 0
+	for i := range len(x.kept) + len(x.withheld) {
+		f := e.candidate(i)
+		withheld := i >= len(x.kept)
+		switch {
+		case shown[i] != "" && withheld:
+			warnings++
+		case shown[i] != "":
+			presented++
+		}
+		if f.pattern != 0 {
+			continue
+		}
 		id := names.failureIdentity(f, "")
-		out := describe(&f, id)
-		out.First, out.Last, out.Count, out.Unattributed = at(f.first), at(f.end-1), f.count, f.count
-		out.Contested = g.successes.concern(id)
-		if out.Withheld = i >= len(x.outside); !out.Withheld {
-			out.Observation = shown(f)
-		}
-		e.Reports += f.count
-		e.Groups = append(e.Groups, out)
+		group := describe(&f, id)
+		group.First, group.Last, group.Count, group.Unattributed = at(f.first), at(f.end-1), f.count, f.count
+		group.Contested, group.Withheld, group.Observation = g.successes.concern(id), withheld, shown[i]
+		out.Reports += f.count
+		out.Groups = append(out.Groups, group)
 	}
-	slices.SortStableFunc(e.Groups, func(a, b FailureGroup) int { return cmp.Compare(a.First.Line, b.First.Line) })
+	slices.SortStableFunc(out.Groups, func(a, b FailureGroup) int { return cmp.Compare(a.First.Line, b.First.Line) })
 	for _, s := range g.successes.entries {
-		e.Successes = append(e.Successes, Success{Identity: names.of(run, s.id), First: at(s.first), Last: at(s.last), Count: s.count})
+		out.Successes = append(out.Successes, Success{Identity: names.of(x.run, s.id), First: at(s.first), Last: at(s.last), Count: s.count})
 	}
-	e.Omissions = Omissions{Failures: x.found - len(x.failures), Warnings: len(x.withheld), Reports: g.dropped,
-		Successes: g.successes.dropped, Unexamined: x.unexamined, Exact: !g.uncounted && x.unexamined == 0}
-	return e
+	out.Omissions = Omissions{Failures: x.found - presented, Warnings: len(x.withheld) - warnings, Reports: g.dropped,
+		Successes: g.successes.dropped, Unread: e.unread, Unexamined: x.unexamined, Exact: !g.uncounted && x.unexamined == 0}
+	return out
 }
 
 // addRequests states the kinds of failed request, and what observations do
 // not present of them.
-func (e *Evidence) addRequests(g *requestGroups, observations []investigation.Observation, lines []logLine) {
+func (e *Evidence) addRequests(g *requestGroups, observations []investigation.Observation, records []RecordRef) {
 	presented := map[string]bool{}
 	own := 0
 	for _, o := range observations {
@@ -183,7 +198,7 @@ func (e *Evidence) addRequests(g *requestGroups, observations []investigation.Ob
 		}
 	}
 	for kind, k := range g.kinds {
-		out := RequestGroup{Status: kind.status, First: refTo(lines, k.first), Last: refTo(lines, k.latest.line), Count: k.count}
+		out := RequestGroup{Status: kind.status, First: records[k.first], Last: records[k.latest.line], Count: k.count}
 		if presented[k.latest.o.ID] {
 			out.Observation = k.latest.o.ID
 		} else {

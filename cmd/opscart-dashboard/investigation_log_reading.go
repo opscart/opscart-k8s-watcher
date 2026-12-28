@@ -30,9 +30,11 @@ func (r localLogRead) partial() bool {
 type segmentedReading struct {
 	logsignal.Reading
 	earlier []investigation.Observation
-	// leading is how many of the first Observations belong to an earlier
-	// segment whose failure leads; zero when the newest segment leads.
-	leading int
+	// selection is the one made among every failure the segments kept, and
+	// pinned are the observations a bound must not drop: the ones it cites and
+	// those of an earlier segment that leads.
+	selection investigation.FailureSelection
+	pinned    []string
 	// endUnseen: the leading failure comes before records that were not read,
 	// so the read cannot show that it ended the run.
 	endUnseen bool
@@ -41,22 +43,23 @@ type segmentedReading struct {
 	omissions logsignal.Omissions
 }
 
-// observeRead classifies each segment on its own, so no exception, recovery
-// or repeat count spans an unread interval, and selects the observations to
-// reason over. The newest segment that reports a failure leads, with
-// whatever follows it; c holds the evidence that does not come from logs.
+// observeRead examines each segment on its own, so no exception or repeat
+// count spans an unread interval, and then relates them: a success after one
+// may show the recovery of a failure before it (logsignal.Relate). It selects
+// among everything the segments kept, and only then the observations to reason
+// over. The newest segment with a failure that stands leads, with whatever
+// follows it; c holds the evidence that does not come from logs.
 // Classification costs far more than the reads, so ctx is checked before each
 // record; when it is done, nothing observed so far is returned.
 func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidence, read localLogRead, t investigation.Target, id string) (segmentedReading, error) {
 	parts := read.parts()
 	last := len(parts) - 1
 	endSeen := read.coverage == nil || !read.coverage.NewestUnverified
-	observed := make([][]investigation.Observation, len(parts))
-	out := segmentedReading{omissions: logsignal.Omissions{Exact: true}}
-	names := logsignal.NewIdentities()
+	base := logContext(ev, read, t, id)
+	base.Identities = logsignal.NewIdentities()
+	examined := make([]*logsignal.Examination, len(parts))
 	for i, part := range parts {
-		in := logContext(ev, read, t, id)
-		in.Identities = names
+		in := base
 		in.Truncated = part.capped
 		if (i < last || !endSeen) && in.Ending != logsignal.EndingHealthy {
 			in.Ending = logsignal.EndingUnknown // this segment's last output is not the run's
@@ -66,74 +69,134 @@ func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidenc
 			// An empty cut record: a report that ends here may go on unread.
 			data, in.Truncated = append(slices.Clip(data), ' '), true
 		}
-		reading, err := logsignal.ObserveContext(ctx, data, in)
+		var err error
+		if examined[i], err = logsignal.Examine(ctx, data, in); err != nil {
+			return segmentedReading{}, err
+		}
+	}
+	logsignal.Relate(examined, endSeen && !parts[last].capped)
+	var candidates []investigation.FailureCandidate
+	first := make([]int, len(parts)) // each segment's first candidate
+	for i, e := range examined {
+		first[i] = len(candidates)
+		candidates = append(candidates, e.Candidates(i)...)
+	}
+	corroborate(ev, read.container, candidates)
+	healthy := base.Ending == logsignal.EndingHealthy && !c.LivenessFailing(t)
+	selected := investigation.SelectFailure(candidates, healthy)
+
+	out := segmentedReading{omissions: logsignal.Omissions{Exact: true}}
+	observed := make([][]investigation.Observation, len(parts))
+	named := map[int]string{}
+	for i, e := range examined {
+		var cited, all []int
+		for _, k := range selected.Cited {
+			if candidates[k].Segment == i {
+				cited, all = append(cited, k-first[i]), append(all, k)
+			}
+		}
+		reading, ids, err := e.Present(ctx, cited)
 		if err != nil {
 			return segmentedReading{}, err
 		}
+		segment := func(o string) string { return o }
 		if len(parts) > 1 {
-			segment := func(o string) string { return id + ".s" + strconv.Itoa(i+1) + strings.TrimPrefix(o, id) }
+			segment = func(o string) string { return id + ".s" + strconv.Itoa(i+1) + strings.TrimPrefix(o, id) }
 			for k := range reading.Observations {
 				reading.Observations[k].ID = segment(reading.Observations[k].ID)
 			}
 			reading.Evidence.Rename(segment)
 		}
+		for n, k := range all {
+			named[k] = segment(ids[n])
+		}
 		out.evidence = append(out.evidence, reading.Evidence)
 		out.omissions = out.omissions.Add(reading.Evidence.Omissions)
-		out.omissions.Unread += part.dropped
+		out.omissions.Unread += parts[i].dropped
 		observed[i] = reading.Observations
 		out.Lines += reading.Lines
 		out.Recognized += reading.Recognized
-		out.Omitted += reading.Omitted + part.dropped
+		out.Omitted += reading.Omitted + parts[i].dropped
 		out.Undated += reading.Undated
 		out.Output = reading.Output // the newest segment's
 	}
-	lead := last
-	for i := last; i >= 0; i-- {
-		if reportsFailure(c, observed[i]) {
-			lead = i
-			break
-		}
+	lead := leadingSegment(c, observed, candidates, selected)
+	if slices.ContainsFunc(selected.Cited, func(i int) bool { return candidates[i].Segment < lead }) {
+		// A failed request in a newer segment leads: what stood before it is
+		// not related to it.
+		selected.Earlier += selected.Eligible
+		selected.Eligible, selected.Cited = 0, nil
+		selected.Result, selected.Reason = investigation.SelectionInsufficient, investigation.ReasonUnconfirmed
 	}
+	out.selection = selected.For(id, func(k int) string { return named[k] })
+	out.pinned = slices.Clone(out.selection.Cited)
 	out.endUnseen = lead < last || !endSeen
 	for i, obs := range observed {
 		for _, o := range obs {
-			if i < lead || i < last && o.Code == investigation.CodeProbeRequestLogged {
+			switch probe := o.Code == investigation.CodeProbeRequestLogged; {
+			case i < lead, i < last && probe:
 				out.earlier = append(out.earlier, o)
-			} else {
-				out.Observations = append(out.Observations, o)
+				continue
+			case i == lead && lead < last:
+				out.pinned = append(out.pinned, o.ID)
 			}
+			out.Observations = append(out.Observations, o)
 		}
 	}
 	out.omissions.Earlier = len(out.earlier)
-	if lead < last {
-		for _, o := range observed[lead] {
-			if o.Code != investigation.CodeProbeRequestLogged {
-				out.leading++
-			}
-		}
-	}
 	return out, nil
 }
 
-// reportsFailure asks the engine's own log rules whether observations
-// support a finding of a failure that was real and not part of a shutdown.
-func reportsFailure(c investigation.Case, observations []investigation.Observation) bool {
+// leadingSegment is the newest segment that reports a failure: the one the
+// selection cites from, or a later one whose failed requests support a
+// finding of their own. Without either it is the last.
+func leadingSegment(c investigation.Case, observed [][]investigation.Observation, candidates []investigation.FailureCandidate, s investigation.Selected) int {
+	from := -1
+	for n, i := range s.Cited { // the earliest that is cited
+		if at := candidates[i].Segment; n == 0 || at < from {
+			from = at
+		}
+	}
+	for i := len(observed) - 1; i > from; i-- {
+		if reportsFailedRequest(c, observed[i]) {
+			return i
+		}
+	}
+	if from < 0 {
+		return len(observed) - 1
+	}
+	return from
+}
+
+// corroborate marks the failures that the container's specification agrees
+// with: it defines no source for the environment variable reported missing.
+func corroborate(ev kubernetesEvidence, container string, candidates []investigation.FailureCandidate) {
+	c := focusSpec(ev.pod, container)
+	if c == nil {
+		return
+	}
+	for i := range candidates {
+		if key := candidates[i].Key; key != "" {
+			sources := environmentSources(c, key)
+			candidates[i].Corroborated = len(sources) == 1 && sources[0].Reason == investigation.EnvironmentNotSet
+		}
+	}
+}
+
+// reportsFailedRequest asks the engine's own request rules whether
+// observations support a finding.
+func reportsFailedRequest(c investigation.Case, observations []investigation.Observation) bool {
 	if len(observations) == 0 {
 		return false
 	}
 	c.Evidence = append(slices.Clone(c.Evidence), observations...)
-	for _, rule := range []func(investigation.Case) (investigation.Result, bool, error){
-		investigation.DiagnoseRoute, investigation.DiagnoseToken, investigation.DiagnoseApplicationFailure} {
+	for _, rule := range []func(investigation.Case) (investigation.Result, bool, error){investigation.DiagnoseRoute, investigation.DiagnoseToken} {
 		result, matched, err := rule(c)
 		if err != nil || !matched {
 			continue
 		}
 		for _, f := range result.Findings {
-			if slices.ContainsFunc(observations, func(o investigation.Observation) bool {
-				failure := o.Detail.Failure
-				return slices.Contains(f.Support, o.ID) && failure.Disposition == investigation.DispositionNone &&
-					failure.Phase != investigation.PhaseShutdown
-			}) {
+			if slices.ContainsFunc(observations, func(o investigation.Observation) bool { return slices.Contains(f.Support, o.ID) }) {
 				return true
 			}
 		}
@@ -141,12 +204,12 @@ func reportsFailure(c investigation.Case, observations []investigation.Observati
 	return false
 }
 
-// unrankedFailures counts earlier observations that report a failure.
-func unrankedFailures(earlier []investigation.Observation) int {
-	n := 0
+// unrankedFailures counts the failures and failed requests from before an
+// unread interval that do not compete with what leads.
+func unrankedFailures(s investigation.FailureSelection, earlier []investigation.Observation) int {
+	n := s.Earlier
 	for _, o := range earlier {
-		if o.Code == investigation.CodeApplicationFailure && o.Detail.Failure.Disposition == investigation.DispositionNone ||
-			o.Code == investigation.CodeRequestFailed {
+		if o.Code == investigation.CodeRequestFailed {
 			n++
 		}
 	}

@@ -44,7 +44,8 @@ type FailurePhase string
 
 const (
 	PhaseUnknown  FailurePhase = ""
-	PhaseStartup  FailurePhase = "startup"  // positive startup evidence: the report says so, or the log shows the application starting and not yet started
+	PhaseStartup  FailurePhase = "startup"  // the report says so, or the log shows the application starting and Kubernetes that this run had not completed startup
+	PhaseRunning  FailurePhase = "running"  // the run had completed startup or served work before it
 	PhaseShutdown FailurePhase = "shutdown" // reported while the application was stopping or cleaning up
 )
 
@@ -53,7 +54,7 @@ type FailureDisposition string
 
 const (
 	DispositionNone      FailureDisposition = ""
-	DispositionRecovered FailureDisposition = "recovered" // a later record reports the same operation or resource succeeding
+	DispositionRecovered FailureDisposition = "recovered" // a later record reports the same operation on the same endpoint and instance succeeding
 	DispositionHandled   FailureDisposition = "handled"   // the report states the failure was expected or ignored
 	DispositionSimulated FailureDisposition = "simulated" // the report marks it as a fault drill or injected fault
 )
@@ -114,6 +115,16 @@ type FailureDetail struct {
 	// LastAt is when it was last reported in the lines read; EvidenceAt of the
 	// observation is the first time.
 	LastAt time.Time
+	// Terminal: a record says that it ended the application or kept it from starting.
+	Terminal bool
+	// Blocked: its report shows work waiting for a resource it could not get.
+	Blocked bool
+	// Contradicted: a later record reports the same request accepted.
+	Contradicted bool
+	// Recovery is what the lines read show after its last report.
+	Recovery RecoveryState
+	// Open: no later record read could report it working.
+	Open bool
 	// Lookup is how the report shows that Detail.Key is an environment variable.
 	Lookup KeyLookup
 
@@ -142,7 +153,7 @@ func (f FailureDetail) valid() bool {
 		return false
 	}
 	switch f.Phase {
-	case PhaseUnknown, PhaseStartup, PhaseShutdown:
+	case PhaseUnknown, PhaseStartup, PhaseRunning, PhaseShutdown:
 	default:
 		return false
 	}
@@ -158,6 +169,11 @@ func (f FailureDetail) valid() bool {
 	default:
 		return false
 	}
+	switch f.Recovery {
+	case "", RecoveryRecovered, RecoveryUnresolved, RecoveryUnknown:
+	default:
+		return false
+	}
 	return f.Chain >= 0 && f.Lookup.valid() && f.Reported.valid() && f.Statement.valid() && (f.Statement == Statement{} || f.Reported.State == ReasonStated) && validToken(f.Named) && validToken(f.Outer) && validToken(f.Inner) && validToken(f.Subject) && validToken(f.Entity) &&
 		(f.Entity == "" || (f.Entity[0] == '/' && !strings.ContainsAny(f.Entity, "?#@")))
 }
@@ -168,6 +184,14 @@ const (
 	// It does not establish that the failure caused the Kubernetes state.
 	FindingApplicationFailure FindingCode = "application_failure_reported"
 
+	// FindingFailuresUnseparated restates several failures of which the
+	// evidence does not show one to be the primary one.
+	FindingFailuresUnseparated FindingCode = "application_failures_unseparated"
+
+	// FindingFailureConflicting restates a failure that the log also reports
+	// succeeding. It is a limit of the evidence, not a failure.
+	FindingFailureConflicting FindingCode = "application_failure_conflicting"
+
 	ActionReviewReportedFailure ActionCode = "review_reported_failure"
 
 	// GapMultipleFailures: the log reports more than one independent
@@ -176,22 +200,11 @@ const (
 	GapMultipleFailures GapCode = "multiple_failures_reported"
 )
 
-// maxOtherFailures bounds the other failures a finding names.
-const maxOtherFailures = 2
-
 // DiagnoseApplicationFailure restates, for each log read, the application
-// failure its structure ranks first. Ranking uses only structure: a real
-// failure precedes a simulated one; a failure reported while the
-// application stopped is never preferred over an earlier one; a failure the
-// application worked on after does not precede one it did not; a startup
-// failure precedes runtime failures; an unhandled report precedes a handled
-// one; an error precedes a warning; a report that names an operation, a
-// condition or an exception precedes a vague one; and an earlier report
-// precedes a later one. A warning is a candidate only when it reports a
-// startup failure or an operation that kept failing, and a failure the log reports recovered, expected or ignored is never one.
-// Equally ranked independent failures, and earlier lower-ranked ones, are
-// named and recorded as GapMultipleFailures. Frequency never ranks a
-// failure.
+// failure its selection leads with (SelectFailure), or that several stand and
+// none leads, or that the log contradicts itself about one. One that cites only
+// a simulated failure or one of the shutdown restates it as such, and one that
+// cites nothing yields nothing.
 //
 // The finding states the exception type, location, operation and condition
 // the application reported, and never what it means for the resource it
@@ -217,20 +230,38 @@ func DiagnoseApplicationFailure(c Case) (Result, bool, error) {
 	var findings []Finding
 	var actions []Recommendation
 	for _, read := range reads {
-		r, ok := rankFailures(byRead[read])
-		if !ok {
+		sel := c.selection(read, byRead[read])
+		cited := sel.observations(byRead[read])
+		if len(cited) == 0 {
 			continue
 		}
-		primary := r.primary
+		primary := cited[0]
 		f := Finding{ID: "F" + itoa(len(findings)+1), Code: FindingApplicationFailure, Basis: BasisDirect,
-			Strength: primary.Strength, Target: primary.Target, Support: ids(primary),
-			Summary: failureSummary(r), Limits: []Gap{gap(GapCauseUnverified)}}
-		if others := append(append([]Observation(nil), r.others...), r.earlier...); len(others) > 0 {
-			f.Limits = append(f.Limits, gap(GapMultipleFailures, others...))
+			Strength: primary.Strength, Target: primary.Target, Support: ids(primary), Limits: []Gap{gap(GapCauseUnverified)}}
+		check := Recommendation{Kind: ActionNextCheck, Code: ActionReviewReportedFailure, Target: primary.Target,
+			Findings: []string{f.ID}, Support: ids(primary)}
+		switch {
+		case sel.Result == SelectionAmbiguous:
+			f.Code, f.Support, f.Strength = FindingFailuresUnseparated, ids(cited...), weakest(cited...)
+			f.Limits = append(f.Limits, gap(GapMultipleFailures, cited...))
+			f.Summary, check.Summary = unseparatedSummary(sel, cited), unseparatedCheck(cited)
+			check.Support = f.Support
+		case sel.Reason == ReasonContradicted:
+			f.Code, f.Support = FindingFailureConflicting, ids(cited...)
+			f.Limits = append(f.Limits, gap(GapConflict, cited...))
+			f.Summary, check.Summary = conflictSummary(cited), conflictCheck(primary)
+			check.Support = f.Support
+		default:
+			if len(cited) > 1 {
+				f.Limits = append(f.Limits, gap(GapMultipleFailures, cited[1:]...))
+			}
+			cleanup := sel.Cleanup
+			if primary.Detail.Failure.Phase == PhaseShutdown {
+				cleanup = 0 // it is one of them
+			}
+			f.Summary, check.Summary = failureSummary(ranking{primary, cited[1:], cleanup}), failureCheck(primary)
+			explainEnvironment(&f, &check, primary, c.Evidence)
 		}
-		check := Recommendation{Kind: ActionNextCheck, Code: ActionReviewReportedFailure,
-			Target: primary.Target, Findings: []string{f.ID}, Support: ids(primary), Summary: failureCheck(primary)}
-		explainEnvironment(&f, &check, primary, c.Evidence)
 		findings, actions = append(findings, f), append(actions, check)
 	}
 	if len(findings) == 0 {
@@ -239,78 +270,12 @@ func DiagnoseApplicationFailure(c Case) (Result, bool, error) {
 	return c.conclude(outcomeOf(findings, actions, nil), findings, actions, nil)
 }
 
-// failureRank orders candidates; lower ranks first. The order of the
-// fields is the documented ranking.
-func failureRank(o Observation) [7]int {
-	f := o.Detail.Failure
-	flag := func(b bool) int {
-		if b {
-			return 1
-		}
-		return 0
-	}
-	return [7]int{flag(f.Disposition == DispositionSimulated), flag(f.Phase == PhaseShutdown), flag(f.Continued && !f.Uncaught),
-		flag(f.Phase != PhaseStartup), flag(!f.Uncaught), flag(f.Warning), flag(f.Vague)}
-}
-
-// ranking is the result of ranking one read's failures: the first-ranked
-// failure, the other candidates of the same rank, earlier candidates of a
-// lower rank (together at most maxOtherFailures), and how many reports made
-// while the application was stopping were not chosen.
+// ranking is what one finding says of a read: the failure that leads, others
+// that stood, and how many reported while the application stopped.
 type ranking struct {
 	primary Observation
 	others  []Observation
-	earlier []Observation
 	cleanup int
-}
-
-// rankFailures ranks the failures of one read, in report order.
-func rankFailures(obs []Observation) (ranking, bool) {
-	var candidates []Observation
-	for _, o := range obs {
-		f := o.Detail.Failure
-		switch {
-		case f.Disposition == DispositionRecovered || f.Disposition == DispositionHandled:
-			continue // the log says it did not stay a failure
-		case f.Warning && f.Phase != PhaseStartup && !f.Repeated:
-			continue // a handled warning is context, not a failure to rank
-		}
-		candidates = append(candidates, o)
-	}
-	if len(candidates) == 0 {
-		return ranking{}, false
-	}
-	best := 0
-	for i, o := range candidates {
-		if rankLess(failureRank(o), failureRank(candidates[best])) {
-			best = i // a strictly better rank; ties keep the earlier report
-		}
-	}
-	r := ranking{primary: candidates[best]}
-	rank := failureRank(r.primary)
-	for i, o := range candidates {
-		f := o.Detail.Failure
-		named := len(r.others)+len(r.earlier) < maxOtherFailures
-		switch {
-		case i == best:
-		case failureRank(o) == rank && named:
-			r.others = append(r.others, o)
-		case f.Phase == PhaseShutdown && r.primary.Detail.Failure.Phase != PhaseShutdown:
-			r.cleanup++
-		case i < best && f.Disposition != DispositionSimulated && named:
-			r.earlier = append(r.earlier, o)
-		}
-	}
-	return r, true
-}
-
-func rankLess(a, b [7]int) bool {
-	for i := range a {
-		if a[i] != b[i] {
-			return a[i] < b[i]
-		}
-	}
-	return false
 }
 
 // failureSummary states a failure from its structured values only. The
@@ -334,6 +299,9 @@ func failureSummary(r ranking) string {
 	if d.Host != "" || f.Entity != "" {
 		more = append(more, "The resource it names is "+d.Host+f.Entity+".")
 	}
+	if f.Blocked {
+		more = append(more, "The report shows work waiting for it.")
+	}
 	if d.Reason != "" {
 		more = append(more, "Its error code is "+d.Reason+".")
 	}
@@ -346,11 +314,11 @@ func failureSummary(r ranking) string {
 	if f.Repeated {
 		more = append(more, "No later line read reports it working; failures outside the lines read are not counted.")
 	}
+	if text := recoverySentence(f); text != "" {
+		more = append(more, text)
+	}
 	if len(r.others) > 0 {
 		more = append(more, "It also reported "+failureNames(r.others)+"; the log does not show whether one caused another.")
-	}
-	if len(r.earlier) > 0 {
-		more = append(more, "Earlier, it also reported "+failureNames(r.earlier)+"; the log does not show whether that is related.")
 	}
 	if r.cleanup > 0 {
 		verb := " are"

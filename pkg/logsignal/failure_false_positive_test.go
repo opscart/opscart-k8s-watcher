@@ -24,8 +24,8 @@ func TestFailureFalsePositives(t *testing.T) {
 			`{"level":"info","msg":"exception mapping loaded","exception.type":"com.example.api.ConflictException"}`,
 			"level=info msg=\"circuit breaker configured\" ignore_exceptions=com.example.TransientFailure"}},
 		{"a successful retry after a failure", []string{
-			"2026-12-21 10:00:00.000 ERROR [main] c.e.Catalog : Failed to fetch catalog snapshot: request timed out; retrying",
-			"2026-12-21 10:00:02.000  INFO [main] c.e.Catalog : Catalog snapshot fetch succeeded on attempt 2"}},
+			"2026-12-21 10:00:00.000 ERROR [main] c.e.Catalog : Failed to fetch snapshot 7 from catalog.shop.svc:8080: request timed out; retrying",
+			"2026-12-21 10:00:02.000  INFO [main] c.e.Catalog : fetch of snapshot 7 from catalog.shop.svc:8080 succeeded on attempt 2"}},
 		{"registered error handlers", []string{
 			"2026-12-21 10:00:00.000  INFO [main] o.e.web.Errors : Registering error handler GlobalExceptionHandler for com.example.ValidationError",
 			"2026-12-21 10:00:00.000  INFO [main] o.e.web.Errors : ErrorController mapped to /error",

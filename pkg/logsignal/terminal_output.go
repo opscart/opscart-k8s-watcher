@@ -251,6 +251,17 @@ func lastWork(works []workRecord) int {
 	return -1
 }
 
+// workedBetween reports ordinary work between the lines first and end.
+func workedBetween(works []workRecord, first, end int) bool {
+	at, _ := slices.BinarySearchFunc(works, first, func(w workRecord, line int) int { return w.line - line })
+	for ; at < len(works) && works[at].line < end; at++ {
+		if works[at].done || !statesClosing(works[at].header) {
+			return true
+		}
+	}
+	return false
+}
+
 // goesOnAfter reports a statement right after a report that the application
 // carries on without what failed.
 func goesOnAfter(lines []logLine, last int) bool {
@@ -274,7 +285,8 @@ func withClosing(ctx context.Context, lines []logLine, out []failure, ending End
 	for _, f := range out {
 		if f.disposition == investigation.DispositionNone || f.disposition == investigation.DispositionSimulated {
 			if !f.warning && f.phase != investigation.PhaseShutdown {
-				unexplained = unexplained && f.continued && !f.uncaught
+				// A success that may concern it leaves open whether it stood.
+				unexplained = unexplained && (f.continued || !f.open) && !f.uncaught
 				from = max(from, f.end)
 			}
 		}
@@ -301,6 +313,5 @@ func withClosing(ctx context.Context, lines []logLine, out []failure, ending End
 		f.code = messageCode(f.message())
 	}
 	f.readVariable()
-	f.words = contentWords(f.selected)
 	return append(out, f), nil
 }

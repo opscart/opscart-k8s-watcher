@@ -32,6 +32,7 @@
   <h3 class="inv-intel-headline" id="inv-intel-headline">{{.Headline}}{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}</h3>
   {{with .Summary}}<p class="inv-intel-summary">{{.}}</p>{{end}}
   {{with .Reported}}{{template "inv-intel-reported" .}}{{end}}
+  {{if .Competing}}<ul class="inv-intel-list" id="inv-intel-competing">{{range .Competing}}{{template "inv-intel-finding" .}}{{end}}</ul>{{end}}
   {{with .Output}}<div class="inv-intel-reason inv-intel-output" data-state="{{.State}}">
 <p class="inv-intel-reason-label">Last application output — not interpreted</p>
 {{with .Text}}<blockquote class="inv-intel-reported">{{.}}</blockquote>{{end}}
@@ -69,7 +70,7 @@
 
   {{template "inv-intel-analyze" .Analysis}}
 
-  {{if or .Detail .Supporting .OtherReports .Relations .OtherChecks .OtherVerify .Limits .Refs .LogStats}}
+  {{if or .Detail .Selection .Supporting .OtherReports .Relations .OtherChecks .OtherVerify .Limits .Refs .LogStats}}
   <details class="inv-intel-evidence" id="inv-intel-evidence">
     <summary>View supporting evidence</summary>
     <div class="inv-intel-evidence-body">
@@ -81,6 +82,10 @@
       {{if .OtherReports}}
       <h4>Other failures in this log</h4>
       <ul class="inv-intel-list">{{range .OtherReports}}{{template "inv-intel-finding" .}}{{end}}</ul>
+      {{end}}
+      {{if .Selection}}
+      <h4>How the log's failures were weighed</h4>
+      <ul class="inv-intel-limits" id="inv-intel-selection">{{range .Selection}}<li>{{.}}</li>{{end}}</ul>
       {{end}}
       {{range .Relations}}
       <div class="inv-intel-relation" data-relationship="{{.Kind}}">

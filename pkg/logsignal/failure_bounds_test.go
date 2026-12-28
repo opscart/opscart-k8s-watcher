@@ -42,7 +42,7 @@ func TestFailureBounds(t *testing.T) {
 		{"256 KiB of mixed traffic and failures", fill(readLimit, func(i int) []string {
 			return append(runtimeTraffic(20), poolFailure...)
 		}), func(t *testing.T, r Reading, fs []investigation.Observation) {
-			if len(fs) != 1 || fs[0].Detail.Count < 50 || fs[0].Detail.Failure.Phase != "" {
+			if len(fs) != 1 || fs[0].Detail.Count < 50 || fs[0].Detail.Failure.Phase != investigation.PhaseRunning {
 				t.Errorf("%+v", fs)
 			}
 		}},

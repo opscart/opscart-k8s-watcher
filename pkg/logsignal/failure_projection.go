@@ -2,6 +2,7 @@ package logsignal
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
@@ -12,12 +13,40 @@ import (
 
 const strongestShown = 3 // failures shown for their weight before any other
 
-// project chooses at most limit failures, in line order: the ones of most
+// choose picks at most MaxFailures candidates, in line order: the cited ones,
+// then as project does. A warning kept beside an error that explains the run is
+// presented only when it is cited.
+func (e *Examination) choose(cited []int) []int {
+	kept := e.x.kept
+	limit := MaxFailures
+	var out []int
+	for _, i := range cited {
+		if i >= len(kept) {
+			out, limit = append(out, i), limit-1
+		}
+	}
+	out = append(out, project(kept, cited, limit)...)
+	slices.SortStableFunc(out, func(a, b int) int { return e.candidate(a).first - e.candidate(b).first })
+	return out
+}
+
+func (e *Examination) candidate(i int) failure {
+	if i < len(e.x.kept) {
+		return e.x.kept[i]
+	}
+	return e.x.withheld[i-len(e.x.kept)]
+}
+
+// project chooses at most limit failures: the cited ones, the ones of most
 // weight, the last one that a success also speaks about, the first and the
 // last, then one of each kind, then by weight again.
-func project(all []failure, limit int) []failure {
+func project(all []failure, cited []int, limit int) []int {
+	order := make([]int, len(all))
+	for i := range order {
+		order[i] = i
+	}
 	if len(all) <= limit {
-		return all
+		return order
 	}
 	classes := make([]failureKind, len(all))
 	size := map[failureKind]int{}
@@ -30,10 +59,6 @@ func project(all []failure, limit int) []failure {
 		known := classes[i].cond != investigation.ConditionNone
 		return f.weight()<<4 | flag(!f.continued)<<3 | flag(known && f.count >= repeatedShape)<<2 | flag(known)<<1 | flag(!f.vague)
 	}
-	order := make([]int, len(all))
-	for i := range order {
-		order[i] = i
-	}
 	// Of equal weight, a rarer kind of failure and then an earlier report.
 	slices.SortStableFunc(order, func(a, b int) int {
 		return cmp.Or(cmp.Compare(weight(b), weight(a)), cmp.Compare(size[classes[a]], size[classes[b]]))
@@ -42,6 +67,11 @@ func project(all []failure, limit int) []failure {
 	take := func(i int) {
 		if len(chosen) < limit {
 			chosen[i] = true
+		}
+	}
+	for _, i := range cited {
+		if i < len(all) {
+			take(i)
 		}
 	}
 	for _, i := range order[:min(strongestShown, limit)] {
@@ -68,13 +98,7 @@ func project(all []failure, limit int) []failure {
 	for _, i := range order {
 		take(i)
 	}
-	out := make([]failure, 0, limit)
-	for i, f := range all {
-		if chosen[i] {
-			out = append(out, f)
-		}
-	}
-	return out
+	return slices.Sorted(maps.Keys(chosen))
 }
 
 // requestKind is what makes failed requests the same: everything their
@@ -91,12 +115,12 @@ func requestKindOf(o investigation.Observation) requestKind {
 	return requestKind{o.Status, d.Operation, d.Dependency, d.Method, d.Path, d.Outbound, d.Expiry}
 }
 
-// Bound keeps at most keep observations, in their order. The first leading
-// ones stay before any other. Then come failures that stood, probe requests
+// Bound keeps at most keep observations, in their order. The cited ones, by ID,
+// stay before any other. Then come failures that stood, probe requests
 // and the latest request each request rule reads, the latest of each kind of
 // request, and the newest of what is left: a request that repeats never
 // displaces a failure or another request.
-func Bound(obs []investigation.Observation, leading, keep int) []investigation.Observation {
+func Bound(obs []investigation.Observation, cited []string, keep int) []investigation.Observation {
 	if len(obs) <= keep {
 		return obs
 	}
@@ -112,7 +136,7 @@ func Bound(obs []investigation.Observation, leading, keep int) []investigation.O
 		order[len(obs)-1-i], tier[i] = i, 3
 		failure := o.Detail.Failure
 		switch {
-		case i < leading:
+		case slices.Contains(cited, o.ID):
 			tier[i] = 0
 		case o.Code == investigation.CodeApplicationFailure:
 			if failure.Disposition == investigation.DispositionNone && failure.Phase != investigation.PhaseShutdown {
@@ -135,7 +159,7 @@ func Bound(obs []investigation.Observation, leading, keep int) []investigation.O
 	}
 	slices.SortStableFunc(order, func(a, b int) int {
 		if tier[a] == 0 && tier[b] == 0 {
-			return a - b // the first of the leading ones
+			return a - b // the first of the cited ones
 		}
 		return tier[a] - tier[b]
 	})

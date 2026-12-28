@@ -22,6 +22,9 @@ type Case struct {
 	CapturedAt time.Time
 	AssessedAt time.Time
 	Evidence   []Observation
+	// Selections are the failures already selected in log reads, from more than
+	// Evidence holds (SelectFailure). A read without one is selected from Evidence.
+	Selections []FailureSelection
 }
 
 // shell is the Result a Case would produce before any rule adds to it.
@@ -35,8 +38,16 @@ func (c Case) validate() error {
 	if err := r.validHeader(); err != nil {
 		return err
 	}
-	_, err := r.indexEvidence()
-	return err
+	evidence, err := r.indexEvidence()
+	if err != nil {
+		return err
+	}
+	for _, s := range c.Selections {
+		if !s.valid(evidence) {
+			return invalid("failure selection")
+		}
+	}
+	return nil
 }
 
 // first returns the earliest observation that matches.

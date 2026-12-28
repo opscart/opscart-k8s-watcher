@@ -150,6 +150,10 @@ func (ix intelIndex) heading(f investigation.Finding) string {
 			return failureTitle(o.Detail)
 		}
 		return "Application reported a failure"
+	case investigation.FindingFailuresUnseparated:
+		return "Several failures reported; none is shown to lead"
+	case investigation.FindingFailureConflicting:
+		return "Conflicting reports of one request"
 	case investigation.FindingUnschedulable:
 		// The scheduler's report is not a lookup: the title says whose
 		// statement it is.

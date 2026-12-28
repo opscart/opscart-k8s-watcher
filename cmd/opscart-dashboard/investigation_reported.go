@@ -24,12 +24,18 @@ type diagReported struct {
 // reportedReason is the reason of the application failure f restates.
 func reportedReason(r investigation.Result, f investigation.Finding) *diagReported {
 	o, ok := newIntelIndex(r).cited(f, investigation.CodeApplicationFailure)
-	if !ok || f.Code != investigation.FindingApplicationFailure || o.Detail.Failure.Reported.State == investigation.ReasonUnknown {
+	if !ok || !reportsOne(f) || o.Detail.Failure.Reported.State == investigation.ReasonUnknown {
 		return nil
 	}
 	x := o.Detail.Failure.Reported
 	return &diagReported{State: string(x.State), Text: x.Text, Context: x.Context, Truncated: x.Truncated, Redacted: x.Redacted,
 		Interpreted: interpreted(o.Detail, f.Certainty)}
+}
+
+// reportsOne tells a finding that restates one failure from one that several
+// share; those each keep their own reason.
+func reportsOne(f investigation.Finding) bool {
+	return f.Code == investigation.FindingApplicationFailure || f.Code == investigation.FindingFailureConflicting
 }
 
 // interpreted reports that OpsCart says more about a failure than its report:
@@ -103,7 +109,10 @@ func newIntelOutput(l diagLogStatus) *intelReported {
 }
 
 func (ix intelIndex) reported(f investigation.Finding) *intelReported {
-	if f.Code != investigation.FindingApplicationFailure {
+	if f.Code == investigation.FindingFailuresUnseparated {
+		return nil
+	}
+	if !reportsOne(f) {
 		return ix.kubernetesMessage(f)
 	}
 	o, ok := ix.cited(f, investigation.CodeApplicationFailure)

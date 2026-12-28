@@ -3,6 +3,7 @@ package logsignal
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -193,18 +194,18 @@ func TestInstancesAreCountedApart(t *testing.T) {
 	}
 }
 
-// Repeated warnings stay available when an error has been recognized, and
-// are still not presented beside it.
+// Repeated warnings compete with an error beside them, and are presented when
+// the selection cites them.
 func TestRepeatedWarningsAreKeptBesideAnError(t *testing.T) {
 	const pool = "WARN [exec-%d] HikariPool-1 - Connection is not available, request timed out after 30000ms (total=10, active=10, idle=0, waiting=2%d)"
 	lines := append(times(9, pool), "ERROR [exec-1] c.e.Orders : request failed: com.example.jdbc.CannotGetConnectionException: Failed to obtain Connection")
 	got := observe(read("app", investigation.RecencyCurrent), lines...)
-	if len(got.Observations) != 1 || got.Observations[0].Detail.Exception == "" {
+	if len(got.Observations) != 2 || !got.Observations[0].Detail.Failure.Blocked || got.Observations[1].Detail.Exception == "" {
 		t.Fatalf("presented %+v", got.Observations)
 	}
 	i := slices.IndexFunc(got.Evidence.Groups, func(g FailureGroup) bool { return g.Withheld })
 	if i < 0 || got.Evidence.Groups[i].Count != 9 || !got.Evidence.Groups[i].Warning || got.Evidence.Groups[i].Condition != investigation.ConditionUnavailable ||
-		got.Evidence.Omissions.Warnings != 1 {
+		got.Evidence.Groups[i].Observation != got.Observations[0].ID || got.Evidence.Omissions.Warnings != 0 {
 		t.Fatalf("evidence %+v", got.Evidence)
 	}
 }
@@ -265,7 +266,7 @@ func TestRequestKindsAreBounded(t *testing.T) {
 func TestBound(t *testing.T) {
 	obs := make([]investigation.Observation, 10)
 	for i := range obs {
-		obs[i].Status = i
+		obs[i].Status, obs[i].ID = i, strconv.Itoa(i)
 	}
 	kept := func(obs []investigation.Observation) (out []int) {
 		for _, o := range obs {
@@ -274,11 +275,12 @@ func TestBound(t *testing.T) {
 		return out
 	}
 	for _, tc := range []struct {
-		leading, keep int
-		want          []int
-	}{{0, 10, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}}, {0, 3, []int{7, 8, 9}}, {2, 5, []int{0, 1, 7, 8, 9}}, {4, 2, []int{0, 1}}, {0, 0, nil}} {
-		if got := kept(Bound(obs, tc.leading, tc.keep)); !slices.Equal(got, tc.want) {
-			t.Errorf("leading %d keep %d: %v, want %v", tc.leading, tc.keep, got, tc.want)
+		cited []string
+		keep  int
+		want  []int
+	}{{nil, 10, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}}, {nil, 3, []int{7, 8, 9}}, {[]string{"0", "1"}, 5, []int{0, 1, 7, 8, 9}}, {[]string{"0", "1", "2", "3"}, 2, []int{0, 1}}, {nil, 0, nil}} {
+		if got := kept(Bound(obs, tc.cited, tc.keep)); !slices.Equal(got, tc.want) {
+			t.Errorf("cited %v keep %d: %v, want %v", tc.cited, tc.keep, got, tc.want)
 		}
 	}
 	// A failure and the latest token rejection outlast newer requests; one
@@ -290,7 +292,7 @@ func TestBound(t *testing.T) {
 	for i := 4; i < 10; i++ {
 		obs[i] = investigation.Observation{Code: investigation.CodeRequestFailed, Status: 503}
 	}
-	if got := kept(Bound(obs, 0, 3)); !slices.Equal(got, []int{1, 401, 503}) {
+	if got := kept(Bound(obs, nil, 3)); !slices.Equal(got, []int{1, 401, 503}) {
 		t.Errorf("kept %v", got)
 	}
 }

@@ -2,6 +2,7 @@ package logsignal
 
 import (
 	"hash/maphash"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -102,7 +103,15 @@ func (n *Identities) failureIdentity(f failure, host string) identity {
 	if peer == "" {
 		peer = f.peer
 	}
-	texts := append([]string{f.selected, f.stated, f.wrapper}, f.context...)
+	var kept [12]string // a report repeats its message as its context
+	texts := kept[:0]
+	for _, list := range [][]string{{f.selected, f.stated, f.wrapper}, f.context} {
+		for _, t := range list {
+			if t != "" && !slices.Contains(texts, t) {
+				texts = append(texts, t)
+			}
+		}
+	}
 	for _, t := range texts {
 		if peer != "" {
 			break
@@ -111,6 +120,11 @@ func (n *Identities) failureIdentity(f failure, host string) identity {
 	}
 	if peer == "" {
 		peer = host
+	}
+	for i := 0; i < len(texts) && port == 0; i++ {
+		if h, p := address(texts[i]); strings.EqualFold(h, peer) {
+			port = p // the peer was named apart from its port
+		}
 	}
 	verb, _, _ := strings.Cut(f.operation, "_")
 	return n.about(peer, port, operationClass(verb, f.operation), texts)
@@ -125,6 +139,36 @@ func (n *Identities) about(peer string, port uint16, operation string, texts []s
 }
 
 const connects = "connect"
+
+// workOf is what the application was doing, as a hash that tells two
+// operations of one kind apart: creating a shipment and creating an invoice.
+// It is unknown when the report names no object, and when the operation only
+// obtains something for other work, as opening a connection does: that may be
+// part of any other operation.
+func (n *Identities) workOf(f failure) uint64 {
+	verb, object, _ := strings.Cut(f.attempted(), "_")
+	if object == "" || operationClass(verb, f.operation) == connects || acquiring[verb] || strings.HasSuffix(object, "connection") {
+		return uint64(Unknown)
+	}
+	return n.hash(verb + "_" + object)
+}
+
+// attempted is the operation of a report, or in the same form the verb and
+// object of one that is not among the known verbs. A word that begins a name
+// or a value, such as tenant-7, is not part of it.
+func (f failure) attempted() string {
+	if f.operation != "" {
+		return f.operation // before the search, which runs for each report
+	}
+	for _, text := range [...]string{f.selected, f.wrapper} {
+		if m := attemptPhrase.FindStringSubmatch(text); m != nil && !stopWords[strings.ToLower(m[2])] {
+			return strings.ToLower(m[1] + "_" + m[2])
+		}
+	}
+	return ""
+}
+
+var attemptPhrase = regexp.MustCompile(`(?i)\b(?:failed to|unable to|could ?not|couldn't|cannot|can't)\s+([a-z]{2,24})\s+(?:(?:the|a|an)\s+)?([a-z]{2,24})(?:[\s:,;.]|$)`)
 
 // operationClass is the verb by which an attempt and its later success are
 // the same operation.
@@ -231,7 +275,7 @@ func (n *Identities) scope(texts []string) uint64 {
 	}
 	names := func(noun string) bool {
 		w := strings.ToLower(noun)
-		return len(w) >= 2 && !readings[w] && !notNoun[w] && levelNames[w] == severityUnknown && strings.Trim(w, "abcdefghijklmnopqrstuvwxyz_-.") == ""
+		return len(w) >= 2 && !readings[w] && !notNoun[w] && !stopWords[w] && levelNames[w] == severityUnknown && strings.Trim(w, "abcdefghijklmnopqrstuvwxyz_-.") == ""
 	}
 	for _, text := range texts {
 		previous := ""
@@ -290,9 +334,14 @@ func amount(w string) bool {
 }
 
 // workerOf is the thread or worker a record names in brackets before its
-// message, unknown when it names none.
+// message, or the runtime as the one an exception ended. It is unknown when
+// the record names none.
 func (n *Identities) workerOf(header string) uint64 {
 	header = header[:min(len(header), 160)]
+	if _, rest, ended := strings.Cut(header, `Exception in thread "`); ended {
+		name, _, _ := strings.Cut(rest, `"`)
+		return n.hash(name)
+	}
 	for {
 		open := strings.IndexByte(header, '[')
 		if open < 0 {

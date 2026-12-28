@@ -92,6 +92,11 @@ type diagLogStatus struct {
 	// InitBlocking: the analyzed container is the init container the
 	// application waits for.
 	InitBlocking bool `json:"init_blocking,omitempty"`
+	// How the analysis chose among the failures the log reports, each one
+	// presented, and what is left out. Nil when no content was examined.
+	Selection *diagSelection `json:"selection,omitempty"`
+	Failures  []diagFailure  `json:"failures,omitempty"`
+	Omissions *diagOmissions `json:"omissions,omitempty"`
 }
 
 // diagDecision is the engine's prioritized reading (investigation.Decision):
@@ -211,6 +216,7 @@ func (srv *server) localView(cluster string, pod *corev1.Pod, id ownership.Ident
 		}
 	}
 	v.Logs.Coverage = d.Coverage
+	v.Logs.Selection, v.Logs.Failures, v.Logs.Omissions = newDiagSelection(d)
 	if blocking, _ := blockingInitContainer(pod); blocking != nil {
 		v.Logs.InitBlocking = blocking.Name == v.Logs.Container
 	}

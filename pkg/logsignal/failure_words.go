@@ -37,9 +37,13 @@ var (
 		"and": true, "or": true, "is": true, "was": true}
 	camelWord = regexp.MustCompile(`^[A-Z]?[a-z0-9]+[A-Z][A-Za-z0-9]*$|^[A-Z][a-z0-9]*[A-Z][A-Za-z0-9]*$`)
 
-	// startupStatement is a failure report that says itself that the
-	// application failed to start. Initializing a component is not one: a
-	// running application also initializes connection pools and clients.
+	// applicationStart is a report that the application itself did not start.
+	// That a named server or service did not, or that something failed during
+	// startup, does not say it.
+	applicationStart = regexp.MustCompile(`\b(?:application run failed|application (?:failed to start|start(?:-?up)? failed)|context initialization failed|error starting (?:the )?(?:[\w.$-]*(?:application|context)|(?:web ?)?server|service|host)\b|(?:failed|unable) to (?:start|boot|launch) (?:the )?(?:[\w.$-]*(?:application|context|app)|(?:web ?)?server|service|host)\b)`)
+	// startupStatement is a failure report that places itself in startup.
+	// Initializing a component is not one: a running application also
+	// initializes connection pools and clients.
 	startupStatement = regexp.MustCompile(`\b(?:application run failed|application failed to start|(?:error|failure) (?:during|on|at) (?:application )?start-?up|(?:start-?up|application start) failed|failed during start-?up|context initialization failed|error starting (?:the )?[\w.$-]*(?:application|context|server|service|host)\b|(?:failed|unable) to (?:start|boot|launch) (?:the )?[\w.$-]*(?:application|context|server|service|host|app)\b)`)
 	// startingText is a record of the application itself starting.
 	startingText = regexp.MustCompile(`\bstarting\s+(?:up\b|(?:the\s+)?[\w.$-]*(?:application|service|server|app|worker|daemon|host)\b)|\bwith pid \d+|\bwaiting for application startup\b|\bapplication starting\b|\bbooting (?:worker|application|server)\b`)
@@ -47,6 +51,9 @@ var (
 	// lifecycle categories.
 	startupDone  = regexp.MustCompile(`\b(?:listening on (?:port\b|:?\d|http)|startup complete|application started|server started|application startup complete|started [\w.$-]+ in \d+(?:\.\d+)? ?(?:s|ms|seconds)\b)`)
 	shutdownText = regexp.MustCompile(`\b(?:in destruction|being destroyed|shutting down|during shutdown|while (?:closing|stopping)|has been closed|already closed)\b`)
+	// shutdownThread is the thread a runtime runs shutdown hooks on, as a
+	// record names it: "[ApplicationShutdownHook]".
+	shutdownThread = regexp.MustCompile(`\[[\w-]*[Ss]hutdown-?[Hh]ook[\w-]*\]`)
 	// shutdownMarker is a non-failure record that announces stopping.
 	shutdownMarker = regexp.MustCompile(`\b(?:stopping|shutting down|graceful shutdown|shutdown (?:initiated|requested|hook)|closing (?:application|context|server)|destroying|received (?:signal|sigterm)|(?:worker|process|server|application|service|master)(?: \S+)? exiting)\b`)
 
@@ -54,7 +61,7 @@ var (
 	recoveryText = regexp.MustCompile(`\b(?:recovered|reconnected|re-?established|restored|succeeded|connected|resumed|retry successful|back online)\b`)
 	// handledText is a failure report that says it was expected or ignored.
 	handledText = regexp.MustCompile(`\b(?:ignor(?:ed|ing)|expected (?:exception|error|failure)|safe to ignore|can be (?:safely )?ignored|handled gracefully|(?:exception|error) (?:was )?handled|handled (?:exception|error)|continuing without)\b`)
-	// genericWords never relate a recovery to a failure.
+	// genericWords do not tell one report from another.
 	genericWords = map[string]bool{"failed": true, "failure": true, "error": true, "errors": true, "exception": true,
 		"unable": true, "could": true, "cannot": true, "retry": true, "retrying": true, "attempt": true, "after": true,
 		"will": true, "with": true, "from": true, "into": true, "that": true, "this": true, "while": true, "successfully": true,
@@ -393,8 +400,8 @@ func shape(s string) (digits, letters, switches, humps int) {
 	return digits, letters, switches, humps
 }
 
-// contentWords are the distinctive lower-case words of a text, by which a
-// later record is related to a failure.
+// contentWords are the distinctive lower-case words of a text, by which one
+// report is told from another.
 func contentWords(text string) map[string]bool {
 	out := map[string]bool{}
 	for w := range strings.FieldsFuncSeq(strings.ToLower(text), func(r rune) bool { return r < 'a' || r > 'z' }) {

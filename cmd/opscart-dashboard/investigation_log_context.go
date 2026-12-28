@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -34,6 +35,7 @@ func logContext(ev kubernetesEvidence, read localLogRead, target investigation.T
 	if c == nil {
 		return r
 	}
+	r.Startup = startupState(ev, read, c)
 	for _, p := range []struct {
 		kind  string
 		probe *corev1.Probe
@@ -48,6 +50,53 @@ func logContext(ev kubernetesEvidence, read localLogRead, target investigation.T
 		}
 	}
 	return r
+}
+
+// startupState is whether Kubernetes shows that the run read completed
+// startup. For the current run it is status.started, which a startup probe
+// decides, or status.ready, which a startup or readiness probe decides;
+// without the probe either is true from the start and says nothing. An ended
+// run did not complete it when the kubelet stopped it for its startup probe or
+// still saw that probe fail as it ended.
+// The status of a later run is never read for it.
+func startupState(ev kubernetesEvidence, read localLogRead, c *corev1.Container) logsignal.StartupState {
+	_, status, found := focusedLogTarget(ev.pod, read.container)
+	if !found || status == nil || read.containerID == "" {
+		return logsignal.StartupUnknown
+	}
+	if status.State.Running != nil && status.ContainerID == read.containerID {
+		switch {
+		case status.Ready && (c.ReadinessProbe != nil || c.StartupProbe != nil), c.StartupProbe != nil && status.Started != nil && *status.Started:
+			return logsignal.StartupComplete
+		case c.StartupProbe != nil && status.Started != nil:
+			return logsignal.StartupIncomplete
+		}
+		return logsignal.StartupUnknown
+	}
+	for _, ended := range []*corev1.ContainerStateTerminated{status.State.Terminated, status.LastTerminationState.Terminated} {
+		if ended != nil && ended.ContainerID == read.containerID &&
+			(killedInRun(ev, read.container, ended, investigation.ProbeStartup) || endedStarting(ev, c, ended)) {
+			return logsignal.StartupIncomplete
+		}
+	}
+	return logsignal.StartupUnknown
+}
+
+// endedStarting reports a kubelet event that c's startup probe failed in the
+// last probe period before the run ended. The kubelet stops probing startup
+// once the probe succeeds, so a failure that late means it had not.
+func endedStarting(ev kubernetesEvidence, c *corev1.Container, ended *corev1.ContainerStateTerminated) bool {
+	if c.StartupProbe == nil {
+		return false
+	}
+	const skew = 5 * time.Second
+	between := time.Duration(max(c.StartupProbe.PeriodSeconds, 1)+max(c.StartupProbe.TimeoutSeconds, 1)) * time.Second
+	return slices.ContainsFunc(ev.events, func(e corev1.Event) bool {
+		at, known := eventOccurrence(&e)
+		return known && e.Reason == "Unhealthy" && kubeletReported(&e) && aboutPod(&e, ev.pod) && eventContainerName(&e, ev.pod) == c.Name &&
+			strings.HasPrefix(strings.ToLower(e.Message), "startup probe") && !at.Before(ended.StartedAt.Time) &&
+			!at.Before(ended.FinishedAt.Add(-between-skew)) && !at.After(ended.FinishedAt.Add(skew))
+	})
 }
 
 // probePort is the number of a probe's port, empty when its name is not one of c's.

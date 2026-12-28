@@ -31,12 +31,14 @@ type intelligencePanel struct {
 	Outcome      string // the engine outcome or outcomeConfirmed, for styling
 	OutcomeLabel string
 	Coverage     string
-	Analyzed     string   // the analyzed execution, named as the log viewer names it
-	LogStats     string   // what the analysis examined and recognized
-	LogNotice    string   // a requested read that yielded nothing to interpret
-	LogNoticeBad bool     // the read failed rather than yielded nothing
-	LogCoverage  []string // what the analysis read of the run's available log
-	LogPartial   bool     // LogCoverage states a limitation, so it is shown first
+	Analyzed     string         // the analyzed execution, named as the log viewer names it
+	LogStats     string         // what the analysis examined and recognized
+	LogNotice    string         // a requested read that yielded nothing to interpret
+	LogNoticeBad bool           // the read failed rather than yielded nothing
+	LogCoverage  []string       // what the analysis read of the run's available log
+	LogPartial   bool           // LogCoverage states a limitation, so it is shown first
+	Competing    []intelFinding // failures of which none is shown to lead
+	Selection    []string       // how the leading failure was chosen among the reported ones
 	Headline     string
 	Summary      string         // one or two sentences about the primary finding
 	Detail       string         // the engine's full statement, when Summary condenses it
@@ -121,6 +123,7 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 	p.Coverage, p.Analyzed, p.LogStats = coverageOf(v)
 	p.LogNotice, p.LogNoticeBad = logNotice(v.Logs, logFindings(v))
 	p.LogCoverage, p.LogPartial = logCoverageNotes(v)
+	p.Selection = selectionNotes(v)
 	switch {
 	case !v.Available:
 		p.Headline = "Local analysis could not use the collected evidence"
@@ -164,6 +167,9 @@ func (p *intelligencePanel) present(v *localDiagnosisView) {
 		p.Detail = primary.Summary
 	}
 	p.Reported, p.OtherReports = ix.reported(primary), ix.otherReports(primary)
+	if primary.Code == investigation.FindingFailuresUnseparated {
+		p.Competing, p.OtherReports = p.OtherReports, nil
+	}
 	shown := []investigation.Finding{primary}
 	for _, f := range findings[1:] {
 		if statements[f.ID] {
@@ -311,6 +317,9 @@ func logNotice(l diagLogStatus, findings int) (string, bool) {
 			return "", false
 		case l.Recognized == 0:
 			return "Logs were examined, but OpsCart recognized no failure it can interpret. That is not evidence of a healthy application.", false
+		}
+		if s := l.Selection; s != nil && len(asideNotes(*s)) > 0 {
+			return strings.Join(asideNotes(*s), " ") + " No failure in the log is presented as a finding. That is not evidence of a healthy application.", false
 		}
 		return "OpsCart recognized " + countNoun(l.Recognized, "signal", "signals") + " in the log, but none supports a finding it can interpret. That is not evidence of a healthy application.", false
 	case investigation.ReadEmpty:

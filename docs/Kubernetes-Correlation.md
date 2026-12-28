@@ -87,5 +87,4 @@ New negative cases keep the old caution: threshold 3 without Killing, exit 1, OO
 ## Known limits
 
 - `localhost` is redacted in panel text.
-- Harness case 17 still leads with the metrics error: its four lines hold no request between the two failures.
 - A liveness probe with a threshold above 1 whose Killing event has expired stays "not established".

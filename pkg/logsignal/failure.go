@@ -61,6 +61,8 @@ type failure struct {
 	peer      string
 	stands    investigation.Condition // what its wording says, when no condition word does
 	continued bool                    // the application did ordinary work after its latest report
+	// accompanied: it did ordinary work between the first and the latest
+	accompanied bool
 
 	// variable is the environment variable the report says is missing, and
 	// lookup how it shows that (environment_key.go).
@@ -69,6 +71,7 @@ type failure struct {
 
 	pattern   uint64 // of its group (failure_group.go), zero when read outside them
 	terminal  bool   // its record says that it ended the application, or kept it from starting
+	blocked   bool   // it shows work waiting for a resource it could not get (failure_blocked.go)
 	contested bool   // a success concerns the same peer or instance
 	recounted bool   // earlier reports of it were dropped, so count is a part
 	judged    bool   // cond and subject hold its condition
@@ -82,23 +85,23 @@ type failure struct {
 	count       int
 	phase       investigation.FailurePhase
 	disposition investigation.FailureDisposition
-	words       map[string]bool // content words of its messages, to relate a recovery
-}
 
-// recovery is a report that is not a failure and states success, kept
-// for relating it to an earlier failure.
-type recovery struct {
-	first int
-	words map[string]bool
+	// What became of it after its latest report (failure_recovery.go).
+	recovery     investigation.RecoveryState
+	open         bool // no later success read could concern it
+	near         bool // one names what it concerns in part, and leaves the rest open
+	contradicted bool
 }
 
 // extractFailures reads the failures in lines, in order of their first
 // report.
 //
-// The phase is startup only on positive evidence: the report says the
-// application failed to start, or the log shows the application starting
-// and not yet started. A read that begins after startup shows neither, so a
-// runtime "failed to initialize" is not called a startup failure.
+// The phase needs positive evidence. It is startup when the report says the
+// application failed to start and Kubernetes does not show this run started,
+// or when the log shows the application starting, no work before the report,
+// and Kubernetes says that this run had not completed startup. That no work
+// was seen shows nothing by itself. It is running after completed startup or
+// served work, and otherwise unknown.
 //
 // When the run ended in failure and no report explains it, its last output
 // may (terminal_output.go); output is that text when nothing was read as
@@ -108,9 +111,9 @@ type recovery struct {
 // is not interrupted. When it is done, what was read is incomplete and the
 // caller discards it.
 func extractFailures(ctx context.Context, lines []logLine, read Read) (x extraction) {
-	starting, started, stopping := false, false, false
+	starting, running, stopping := false, false, false
 	x.groups = newFailureGroups(read.Identities, newSuccesses())
-	var recoveries []recovery
+	x.run, x.cut = read.Identities.execution(read.Target), lastCut(lines)
 	var works []workRecord // before the application stops
 	probes := &x.probes
 	for _, r := range segment(ctx, lines) {
@@ -128,24 +131,25 @@ func extractFailures(ctx context.Context, lines []logLine, read Read) (x extract
 		if !ok {
 			header, worked := strings.ToLower(strings.TrimSpace(r.lines[0])), false
 			done := len(lifecycle([]byte(header))) > 0 && !gracefulShutdown.MatchString(header) || startupDone.MatchString(header)
-			started = started || done
+			running = running || done
 			starting = starting || !done && startingText.MatchString(header)
-			stopping = stopping || shutdownMarker.MatchString(header) || gracefulShutdown.MatchString(header)
+			stopping = stopping || shutdownMarker.MatchString(header) || gracefulShutdown.MatchString(header) || shutdownThread.MatchString(r.lines[0])
 			if request, ok := readRequest(r.lines[0]); ok && request.status > 0 {
 				if !stopping && read.served(request) {
+					running = true
 					works = append(works, workRecord{line: r.first, header: header, done: true})
 				}
 			} else if !stopping && (done || workText.MatchString(header)) {
 				works = append(works, workRecord{line: r.first, header: header, done: done})
 				worked = !done
+				running = running || worked && productText.MatchString(header) && !statesClosing(header)
 			}
 			recovered := recoveryText.MatchString(header)
-			if recovered && !attempt.MatchString(header) && !stopping {
-				recoveries = append(recoveries, recovery{first: r.first, words: contentWords(header)})
-			}
 			if !stopping && statesSuccess(header, recovered, worked) {
 				if id, ok := read.Identities.successIdentity(r.lines[0], recovered); ok {
-					x.groups.succeeded(id, r.first)
+					x.groups.succeeded(id, read.Identities.workerOf(r.lines[0]), r.first)
+				} else if recovered {
+					x.groups.successes.addUnnamed(id.operation, r.lines[0], r.first)
 				}
 			}
 			continue
@@ -159,7 +163,13 @@ func extractFailures(ctx context.Context, lines []logLine, read Read) (x extract
 		switch {
 		case stopping || containsAny(text, "destr", "shut", "while ", "closed") && shutdownText.MatchString(text):
 			f.phase = investigation.PhaseShutdown
-		case !started && (starting || containsAny(text, "start", "boot", "launch", "initializ", "run failed") && startupStatement.MatchString(text)):
+		case read.Startup != StartupComplete && (saysStartup(text) || slices.ContainsFunc(r.lines[1:min(len(r.lines), maxStatementLines)], func(l string) bool {
+			return saysStartup(strings.ToLower(l))
+		})):
+			f.phase = investigation.PhaseStartup
+		case running:
+			f.phase = investigation.PhaseRunning
+		case starting && read.Startup == StartupIncomplete:
 			f.phase = investigation.PhaseStartup
 		}
 		switch {
@@ -178,14 +188,15 @@ func extractFailures(ctx context.Context, lines []logLine, read Read) (x extract
 		if f.dated {
 			f.last = f.at
 		}
-		f.words = contentWords(text)
+		f.blocked = f.waits(text)
 		f.terminal = f.uncaught || endsProgram(r.lines[0], text)
 		x.groups.add(f, r.lines[0])
 	}
-	out := x.groups.failures()
-	worked := lastWork(works)
+	x.kept = x.groups.failures()
+	x.settle(nil, false)
+	out, worked := x.kept, lastWork(works)
+	x.worked = worked >= 0
 	for i := range out {
-		out[i].recover(recoveries)
 		out[i].continued = worked >= out[i].end
 	}
 	closed := len(out)
@@ -195,20 +206,48 @@ func extractFailures(ctx context.Context, lines []logLine, read Read) (x extract
 	}
 	out, repeated := withOperations(ctx, lines, out, read.Ending)
 	x.outside = append(x.outside, repeated.presented...)
-	x.withheld, x.unexamined = repeated.withheld, repeated.unexamined
+	x.kept, x.withheld, x.unexamined = out, repeated.withheld, repeated.unexamined
+	for _, list := range [][]failure{x.kept, x.withheld} {
+		for i := range list {
+			list[i].accompanied = workedBetween(works, list[i].first, list[i].end)
+		}
+	}
+	x.settle(nil, false)
 	if !unexplained(out) || slices.ContainsFunc(out, func(f failure) bool { return f.repeated && f.disposition == investigation.DispositionNone }) {
 		x.output = nil
 	}
 	x.found = len(x.groups.seen) + len(x.outside)
-	x.kept, x.failures = out, project(out, MaxFailures)
 	return x
 }
 
-// extraction is what one read reports about failures. failures are the ones
-// presented, found counts the distinct ones, and the rest is evidence that
-// stays in memory (evidence.go).
+// maxStatementLines is how far into a report a banner such as "APPLICATION
+// FAILED TO START" is looked for.
+const maxStatementLines = 8
+
+func saysStartup(text string) bool {
+	return containsAny(text, "start", "boot", "launch", "initializ", "run failed") && startupStatement.MatchString(text)
+}
+
+// lastCut is the last line that could not be read, -1 without one.
+func lastCut(lines []logLine) int {
+	for i, l := range slices.Backward(lines) {
+		if l.cut {
+			return i
+		}
+	}
+	return -1
+}
+
+// productText is a record of work the application exists to do, unlike one
+// that says it loaded, initialized or completed something while starting.
+var productText = regexp.MustCompile(`\b(?:served|processed|handled|committed|published|accepted|delivered)\b`)
+
+// extraction is what one read reports about failures: found counts the
+// distinct ones. All of it stays in memory; what is presented is chosen from
+// it afterwards (Examination).
 type extraction struct {
-	failures   []failure
+	run        uint64    // the execution, as Identities hashes it
+	cut        int       // last line that could not be read, -1 without one
 	kept       []failure // every one that could be presented
 	found      int
 	probes     probeRecords
@@ -217,13 +256,15 @@ type extraction struct {
 	outside    []failure // presentable failures read outside the groups
 	withheld   []failure // repeated operations that an error takes precedence over
 	unexamined int       // records in which a repeated operation was not looked for
+	worked     bool      // the read holds a record of ordinary work
+	outlived   bool      // the run went on after it: it worked, or ended much later (Relate)
 }
 
 // endsProgram reports a record that says it ended the application or kept
 // it from starting. text is the report in lower case.
 func endsProgram(header, text string) bool {
 	return containsAny(text, "fatal", "panic", "emerg", "abort") && fatalRecord.MatchString(strings.TrimSpace(header)) ||
-		containsAny(text, "start", "boot", "launch", "initializ", "run failed") && startupStatement.MatchString(text)
+		containsAny(text, "start", "boot", "launch", "initializ", "run failed") && applicationStart.MatchString(text)
 }
 
 // readReport reads one report by the first structure that applies. A
@@ -253,26 +294,6 @@ func readReport(lines []string) (failure, bool) {
 	f.guarded = own && f.exception == ""
 	f.warning = sev == severityWarning
 	return f, true
-}
-
-// recover marks a failure recovered when a later record, after its latest
-// report, states success about something its messages name. A shutdown
-// failure is not recovered: the application is stopping.
-func (f *failure) recover(recoveries []recovery) {
-	if f.disposition != investigation.DispositionNone || f.phase == investigation.PhaseShutdown {
-		return
-	}
-	for _, r := range recoveries {
-		if r.first < f.end {
-			continue
-		}
-		for w := range r.words {
-			if f.words[w] {
-				f.disposition = investigation.DispositionRecovered
-				return
-			}
-		}
-	}
 }
 
 // textFailure reads a report that is not a structured record.
@@ -496,6 +517,9 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 	if f.peer != "" {
 		host, entity = f.peer, ""
 	}
+	if f.blocked && subject == "" && (cond == investigation.ConditionUnavailable || cond == investigation.ConditionExhausted) {
+		subject = f.awaited()
+	}
 	reason := s.reportedReason(f.message(), f.wrapper, f.exception, f.standing())
 	f.releaseFields(&host, &entity)
 	named := namedResource(reason.Text)
@@ -526,7 +550,8 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 			Phase: f.phase, Condition: cond, Subject: subject, Entity: entity, Uncaught: f.uncaught,
 			Warning: f.warning, Partial: f.partial, Disposition: f.disposition, Vague: f.vague,
 			Unlabelled: f.unlabelled, Continued: f.continued, Inner: f.inner,
-			Unmarked: f.unmarked, Repeated: f.repeated, LastAt: f.last,
+			Unmarked: f.unmarked, Repeated: f.repeated && f.open, LastAt: f.last,
+			Terminal: f.terminal, Blocked: f.blocked, Contradicted: f.contradicted, Recovery: f.recovery, Open: f.open,
 			Named: named, Lookup: f.lookup, FailureText: investigation.FailureText{Reported: reason, Statement: stated}}}
 }
 

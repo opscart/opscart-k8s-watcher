@@ -20,8 +20,8 @@ import (
 // the request, a scheduler that cannot place the pod, a successful exit
 // under restartPolicy Always), then the generic symptoms: exit
 // codes, signals, backoff, probe errors and restarts. Reported failures
-// that are simulated, logged while stopping, or about a container with no
-// failure of its own never outrank a symptom.
+// that are simulated, logged while stopping, contradicted, or about a
+// container with no failure of its own never outrank a symptom.
 //
 // Specificity orders; it never relates. Ranking an application failure
 // first states nothing about what caused the Kubernetes state, and no
@@ -96,6 +96,8 @@ func (r priority) specificity(f Finding) specificity {
 	if o := r.log(f); o != nil {
 		ff := o.Detail.Failure
 		switch {
+		case f.Code == FindingFailureConflicting:
+			return specAside // a limit of the evidence
 		case f.Strength == StrengthSimulated || ff.Disposition == DispositionSimulated, ff.Phase == PhaseShutdown:
 			return specAside
 		case len(r.failing) > 0 && !r.failing[containerKey(o.Target)]:

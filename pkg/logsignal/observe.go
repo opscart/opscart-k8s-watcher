@@ -31,10 +31,22 @@ type Read struct {
 	Probes      []Probe
 	PodIP       string
 	MetricsPath string
+	// Startup is whether Kubernetes shows that this run completed startup.
+	Startup StartupState
 	// Identities relates the segments of one investigation; nil relates
 	// nothing outside this read.
 	Identities *Identities
 }
+
+// StartupState is what Kubernetes reports of the startup of the very run a read
+// covers. The readiness of a later run says nothing of an earlier one.
+type StartupState string
+
+const (
+	StartupUnknown    StartupState = ""
+	StartupIncomplete StartupState = "incomplete" // its startup probe had not succeeded
+	StartupComplete   StartupState = "complete"   // it is ready, or its startup probe succeeded
+)
 
 // Reading is what Observe recognized in one read. Counts carry no content.
 type Reading struct {
@@ -76,16 +88,31 @@ func Observe(data []byte, r Read) Reading {
 // ObserveContext is Observe until ctx is done. It then returns the context's
 // error and nothing of what was read: a part of a read supports no
 // conclusion. ctx is checked before every record and every report.
+//
+// It treats data as the whole log of a run. A caller that read one in
+// segments uses Examine, Relate and Present itself.
 func ObserveContext(ctx context.Context, data []byte, r Read) (Reading, error) {
-	var out Reading
-	var lines []logLine
+	e, err := Examine(ctx, data, r)
+	if err != nil {
+		return Reading{}, err
+	}
+	Relate([]*Examination{e}, !r.Truncated)
+	s := investigation.SelectFailure(e.Candidates(0), r.Ending == EndingHealthy)
+	out, _, err := e.Present(ctx, s.Cited)
+	return out, err
+}
+
+// Examine reads the failures and failed requests in data.
+func Examine(ctx context.Context, data []byte, r Read) (*Examination, error) {
 	if r.Identities == nil {
 		r.Identities = NewIdentities()
 	}
-	requests := newRequestGroups()
+	e := &Examination{read: r, requests: newRequestGroups()}
+	out := &e.reading
+	var lines []logLine
 	for len(data) > 0 {
 		if err := ctx.Err(); err != nil {
-			return Reading{}, err
+			return nil, err
 		}
 		line, rest, complete := bytes.Cut(data, []byte("\n"))
 		data = rest
@@ -119,68 +146,78 @@ func ObserveContext(ctx context.Context, data []byte, r Read) (Reading, error) {
 		} else {
 			out.Undated++
 		}
-		requests.add(loggedFailure{o, len(lines) - 1})
+		e.requests.add(loggedFailure{o, len(lines) - 1})
 	}
-	x := extractFailures(ctx, lines, r)
+	e.x = extractFailures(ctx, lines, r)
 	if err := ctx.Err(); err != nil {
-		return Reading{}, err
+		return nil, err
 	}
-	for _, l := range lines {
+	e.records = make([]RecordRef, len(lines))
+	for i, l := range lines {
+		e.records[i] = refTo(lines, i)
 		if l.unclear && !l.read {
 			out.Omitted++ // neither a request nor part of a failure
 		}
 	}
-	unread := out.Omitted
+	e.unread = out.Omitted
+	return e, nil
+}
+
+// Present states what the read reports as observations: at most MaxFailures
+// failures, the cited candidates among them, and the failed requests. ids are
+// the observations of the cited ones, in their order.
+func (e *Examination) Present(ctx context.Context, cited []int) (out Reading, ids []string, err error) {
+	out = e.reading
+	out.Observations = nil
+	r, x := e.read, &e.x
+	shown := e.choose(cited)
 	sanitizer := NewSanitizer()
-	if requests.records == 0 {
+	if e.requests.records == 0 {
 		out.Output = sanitizer.excerpt(x.output)
 	}
 	probed := x.probes.observations(r)
-	if len(probed) > 0 && len(x.failures) == 0 && r.Ending != EndingFailed {
+	if len(probed) > 0 && len(shown) == 0 && r.Ending != EndingFailed {
 		out.Output = investigation.ReportedReason{} // the probe explains the run, not its last words
 	}
 	out.Recognized += x.found + len(probed)
 	// Merge both kinds in line order.
-	shown := map[int]string{}
-	ids := map[uint64]string{}
-	candidates := requests.candidates()
-	for i, f := range x.failures {
+	named := map[int]string{}
+	requests := e.requests.candidates()
+	for n, i := range shown {
 		if err := ctx.Err(); err != nil {
-			return Reading{}, err
+			return Reading{}, nil, err
 		}
-		o := failureObservation(f, r, i+1, sanitizer)
-		if f.pattern != 0 {
-			ids[f.pattern] = o.ID
+		f := e.candidate(i)
+		o := failureObservation(f, r, n+1, sanitizer)
+		named[i] = o.ID
+		if i >= len(x.kept) {
+			out.Recognized++
 		}
-		shown[f.first] = o.ID
 		if o.EvidenceAt.IsZero() {
 			out.Undated++
 		}
-		for len(candidates) > 0 && candidates[0].line < f.first {
-			out.Observations = append(out.Observations, candidates[0].o)
-			candidates = candidates[1:]
+		for len(requests) > 0 && requests[0].line < f.first {
+			out.Observations = append(out.Observations, requests[0].o)
+			requests = requests[1:]
 		}
 		out.Observations = append(out.Observations, o)
 	}
-	for _, req := range candidates {
+	for _, req := range requests {
 		out.Observations = append(out.Observations, req.o)
+	}
+	for _, i := range cited {
+		ids = append(ids, named[i])
 	}
 	// Probe requests span the read, so they come last, where a caller that
 	// keeps the newest observations keeps them.
-	out.Observations = Bound(append(out.Observations, probed...), 0, MaxObservations)
-	out.Evidence = x.evidence(r, lines, func(f failure) string {
-		if f.pattern != 0 {
-			return ids[f.pattern]
-		}
-		return shown[f.first]
-	})
-	out.Evidence.addRequests(requests, out.Observations, lines)
-	out.Evidence.Omissions.Unread = unread
+	out.Observations = Bound(append(out.Observations, probed...), ids, MaxObservations)
+	out.Evidence = e.evidence(named)
+	out.Evidence.addRequests(e.requests, out.Observations, e.records)
 	out.Omitted += out.Evidence.Omissions.Failures + out.Evidence.Omissions.Requests
 	if err := ctx.Err(); err != nil {
-		return Reading{}, err
+		return Reading{}, nil, err
 	}
-	return out, nil
+	return out, ids, nil
 }
 
 // recognize reads one record without its kubelet timestamp.

@@ -1,11 +1,14 @@
 package logsignal
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Successes the application states about a peer or a named instance. A later
 // one may recover a failure and any one may contradict it, so they are kept
 // apart from the failures: dropping a group never loses them. Whether one
-// recovers or contradicts a failure is not decided here.
+// recovers or contradicts a failure is decided in failure_recovery.go.
 
 const (
 	maxSuccesses = 4096
@@ -24,18 +27,72 @@ type successes struct {
 	index   map[identity]int
 	about   map[uint64]struct{} // the peers and instances of entries
 	dropped int                 // records beyond the bounds
+	// workers are who reported a connection that names no instance, by entry:
+	// only there does it matter whose attempt succeeded (failure_recovery.go).
+	workers map[int][]workerLine
+	// unnamed are records that something recovered without naming a peer or an
+	// instance, by what they do say.
+	unnamed map[string]unnamedSuccess
+}
+
+// unnamedSuccess is the last such record. words are what it calls the thing
+// that recovered, "broker" in "broker reconnected", and none in "connection
+// re-established". They name no identity and recover nothing.
+type unnamedSuccess struct {
+	operation uint64
+	words     []string
+	last      int
+}
+
+const maxUnnamed = 64
+
+func (s *successes) addUnnamed(operation uint64, raw string, line int) {
+	body, _ := recordWordsOf(raw)
+	words := nameWords(body)
+	key := strings.Join(words, " ")
+	if _, ok := s.unnamed[key]; !ok && len(s.unnamed) >= maxUnnamed {
+		key, words = "", nil // it still leaves recovery open
+	}
+	s.unnamed[key] = unnamedSuccess{operation, words, line}
+}
+
+// nameWords are the words of a text that may name a thing, without those that
+// say that it recovered or how.
+func nameWords(text string) []string {
+	var out []string
+	for part := range strings.FieldsFuncSeq(text, func(r rune) bool { return !isASCIILetter(r) }) {
+		for _, w := range camelWords(part) {
+			if len(w) >= 3 && !genericWords[w] && !stopWords[w] && !recoveryWords[w] && !slices.Contains(out, w) {
+				out = append(out, w)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+var recoveryWords = map[string]bool{"connection": true, "connections": true, "connect": true, "attempts": true, "retries": true, "successful": true,
+	"success": true, "back": true, "online": true, "now": true, "the": true, "has": true, "been": true, "was": true, "are": true, "info": true}
+
+// workerLine is the last line on which a worker reported something.
+type workerLine struct {
+	worker uint64
+	last   int
 }
 
 func newSuccesses() *successes {
-	return &successes{index: map[identity]int{}, about: map[uint64]struct{}{}}
+	return &successes{workers: map[int][]workerLine{}, index: map[identity]int{}, about: map[uint64]struct{}{}, unnamed: map[string]unnamedSuccess{}}
 }
 
 // add counts a success; related says that a failure concerns the same peer
 // or instance.
-func (s *successes) add(id identity, line int, related bool) {
+func (s *successes) add(id identity, worker uint64, line int, related bool) {
 	if i, ok := s.index[id]; ok {
 		s.entries[i].last = line
 		s.entries[i].count++
+		if id.scope == uint64(NotApplicable) {
+			s.by(i, worker, line)
+		}
 		return
 	}
 	if len(s.entries) >= maxSuccesses || !related && len(s.entries) >= unrelatedSuccesses {
@@ -43,12 +100,28 @@ func (s *successes) add(id identity, line int, related bool) {
 		return
 	}
 	s.index[id] = len(s.entries)
+	if id.scope == uint64(NotApplicable) {
+		s.by(len(s.entries), worker, line)
+	}
 	s.entries = append(s.entries, success{id, line, line, 1})
 	for _, part := range []uint64{id.dependency, id.scope} {
 		if part > uint64(NotApplicable) {
 			s.about[part] = struct{}{}
 		}
 	}
+}
+
+// by notes who reported entry i. Of more than maxWorkers the latest are kept.
+func (s *successes) by(i int, worker uint64, line int) {
+	list := s.workers[i]
+	at := slices.IndexFunc(list, func(w workerLine) bool { return w.worker == worker })
+	if at < 0 && len(list) == maxWorkers {
+		at = 0
+	}
+	if at >= 0 {
+		list = slices.Delete(list, at, at+1)
+	}
+	s.workers[i] = append(list, workerLine{worker, line})
 }
 
 // concern reports a success about the peer or the instance of id.
@@ -72,6 +145,9 @@ var successVerbs = func() map[string]string {
 		"got": "get", "built": "build", "ran": "run", "reconnected": connects, "reconnect": connects, "connection": connects,
 		"established": "establish", "re-established": "establish", "reestablished": "establish"}
 	for _, v := range failureVerbs {
+		if v == "restore" || v == "resume" {
+			continue // "restored" says that something works again, not what
+		}
 		out[v], out[strings.TrimSuffix(v, "e")+"ing"], out[strings.TrimSuffix(v, "e")+"ed"] = v, v, v
 		if strings.HasSuffix(v, "y") {
 			out[strings.TrimSuffix(v, "y")+"ied"] = v
@@ -94,7 +170,8 @@ func statesSuccess(lower string, recovered, worked bool) bool {
 }
 
 // successIdentity is what the success concerns. ok is false when it names
-// neither a peer nor an instance, since it can then be related to nothing.
+// neither a peer nor an instance: it can then recover nothing, and only leave
+// open whether something did.
 func (n *Identities) successIdentity(raw string, recovered bool) (id identity, ok bool) {
 	body := raw
 	if i := strings.LastIndexByte(raw[:min(len(raw), 160)], ']'); i >= 0 {

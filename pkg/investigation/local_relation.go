@@ -11,6 +11,9 @@ func (l *localDiagnosis) relate() {
 	for _, ai := range l.apps {
 		app := l.findings[ai].Finding
 		lo, ok := l.logObservation(app)
+		if app.Code == FindingFailuresUnseparated || app.Code == FindingFailureConflicting {
+			continue // relating one of them to the run would single it out
+		}
 		if !ok || app.Basis != BasisDirect && app.Code != FindingApplicationFailure {
 			continue // an inferred finding explains the direct one it cites
 		}

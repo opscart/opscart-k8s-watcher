@@ -386,11 +386,15 @@ func (l *localDiagnosis) coverLogChecks() {
 			if cv := l.containerOf(read.Target); cv != nil {
 				noun = cv.lowerNoun()
 			}
+			found := " and recognized no failure it can interpret"
+			if read.Recognized > 0 {
+				found = " and found no failure in it that is shown to matter now"
+			}
 			a.Summary = "OpsCart examined the " + runPhrase(o) + " log of " + noun +
-				" and recognized no failure it can interpret" + unexplainedCheck(l.endOf(read.Target), noun)
+				found + unexplainedCheck(l.endOf(read.Target), noun)
 			if read.Truncated || read.Omitted > 0 {
 				a.Summary = "OpsCart examined part of the " + runPhrase(o) + " log of " + noun +
-					" and recognized no failure it can interpret; read the full log for the error the application reported," +
+					found + "; read the full log for the error the application reported," +
 					" since the application-level cause remains unresolved."
 			}
 		}

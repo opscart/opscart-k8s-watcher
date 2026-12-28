@@ -236,7 +236,9 @@ func TestFailureSpringStartup(t *testing.T) {
 	for i, l := range variants() {
 		t.Run(fmt.Sprintf("layout %d one-line %v", i, l.oneLine), func(t *testing.T) {
 			lines := springStartup(serviceBusRoot, l)
-			got := observe(read("app", investigation.RecencyPrevious), lines...)
+			starting := read("app", investigation.RecencyPrevious)
+			starting.Startup = StartupIncomplete
+			got := observe(starting, lines...)
 			if got.Lines != 200 {
 				t.Fatalf("lines %d", got.Lines)
 			}
@@ -282,6 +284,8 @@ func TestFailureSpringStartup(t *testing.T) {
 // Unknown exceptions are read exactly like familiar ones: standalone,
 // chained, and substituted for the root of the Spring fixture.
 func TestFailureUnseenExceptions(t *testing.T) {
+	starting := read("app", investigation.RecencyPrevious)
+	starting.Startup = StartupIncomplete
 	for _, u := range unseenRoots {
 		t.Run(u.root.typ, func(t *testing.T) {
 			standalone := failures(t, "ERROR "+u.root.typ+": "+u.root.msg)
@@ -302,7 +306,7 @@ func TestFailureUnseenExceptions(t *testing.T) {
 				}
 			}
 			for i, l := range variants() {
-				obs := observe(read("app", investigation.RecencyPrevious), springStartup(u.root, l)...).Observations
+				obs := observe(starting, springStartup(u.root, l)...).Observations
 				if len(obs) == 0 {
 					t.Fatalf("layout %d: no failure", i)
 				}
@@ -377,19 +381,19 @@ func TestFailurePrioritization(t *testing.T) {
 		t.Fatalf("finding %+v", r.Findings[0])
 	}
 
-	// Two independent runtime failures of the same rank: the earlier is
-	// presented, the other is named, and the uncertainty is a limit.
+	// Two independent runtime failures that nothing separates: neither leads,
+	// both are named, and the uncertainty is a limit.
 	obs = failures(t, "INFO Started DemoApplication in 3.2 seconds (process running for 3.9)",
 		"ERROR com.example.billing.InvoiceRenderException: template invalid",
 		"\tat com.example.billing.Renderer.render(Renderer.java:12)",
 		"ERROR com.example.audit.AuditSinkException: sink rejected the batch",
 		"\tat com.example.audit.Sink.flush(Sink.java:40)")
-	if len(obs) != 2 || obs[0].Detail.Failure.Phase != investigation.PhaseUnknown {
+	if len(obs) != 2 || obs[0].Detail.Failure.Phase != investigation.PhaseRunning {
 		t.Fatalf("failures %+v", obs)
 	}
 	r = diagnose(t, obs)
 	f := r.Findings[0]
-	if f.Support[0] != obs[0].ID || !strings.Contains(f.Summary, "AuditSinkException") ||
+	if f.Code != investigation.FindingFailuresUnseparated || len(f.Support) != 2 || !strings.Contains(f.Summary, "InvoiceRenderException; AuditSinkException") ||
 		!hasGap(f.Limits, investigation.GapMultipleFailures) {
 		t.Fatalf("finding %+v", f)
 	}

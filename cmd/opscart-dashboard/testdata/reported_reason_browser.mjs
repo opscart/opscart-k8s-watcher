@@ -35,7 +35,9 @@ const cases = {
   'structured-lab': s => s.reason === 'corridor NORTH-3 is in blackout until dawn' && s.context === 'Logged with dispatch refused' && /E4417/.test(s.text),
   'withheld-lab': s => !s.reason && WITHHELD.test(s.note) && !ABSENT.test(s.text) && !/does not say why|S3cret/.test(s.text) && /authorized access/.test(s.next),
   'silent-lab': s => !s.reason && ABSENT.test(s.note) && !WITHHELD.test(s.text) && /Pipeline\.java line 40/.test(s.next),
-  'competing-lab': s => s.reason === 'cannot open gate: tide table is out of date' && !/chamber 2/.test(s.view) && /chamber 2 is occupied/.test(s.more),
+  // Nothing separates the two failures: both are in view and neither leads.
+  'competing-lab': s => s.headline === 'Several failures reported; none is shown to lead' && !s.reason && /tide table is out of date/.test(s.view) &&
+    /chamber 2 is occupied/.test(s.view),
   'sidecar-lab': s => s.reason === 'schedule W52 has overlapping crews on vessel 9' && /container app/.test(s.run) && !/peer list/.test(s.text),
 };
 

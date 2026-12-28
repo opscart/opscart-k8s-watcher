@@ -71,6 +71,12 @@ func failureCheck(o Observation) string {
 	case (f.Condition == ConditionNotFound || f.Condition == ConditionMissing) && named != "":
 		s = "Compare the " + or(thing, "resource") + " the application names, " + named +
 			", and its parent scope with the resources deployed in the intended environment and the configuration the application uses."
+	case f.Blocked && named == "":
+		// What is waited for is shared out inside the process, so whether a
+		// dependency answers does not settle it.
+		_, awaited := operationWords(d.Operation)
+		s = "Find out what holds each " + or(thing, or(words(awaited), "resource")) +
+			" while other work waits for one: compare the size of its pool or limit with the work in progress, then check how long that work keeps it."
 	case f.Condition == ConditionNotFound && sharedLibrary(f.Named):
 		s = "Check whether the container image includes " + f.Named + " for its architecture, in a directory its loader searches, and which package was expected to install it."
 	case (f.Condition == ConditionNotFound || f.Condition == ConditionMissing) && f.Named != "":

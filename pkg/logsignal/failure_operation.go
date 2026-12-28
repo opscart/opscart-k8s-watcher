@@ -13,11 +13,11 @@ import (
 // each failed connection as a warning, or a program that prints what it
 // could not do. One warning is routine, and so is any record repeated by a
 // timer. What makes a failure of them is what they say: the same operation
-// against the same peer keeps failing, and no later record reports it
-// working. Work the application does on something else is not recovery.
+// against the same peer keeps failing, and no later record could report it
+// working (failure_recovery.go).
 //
-// They are always read. When an error explains the run they are kept as
-// evidence and not presented (withOperations).
+// They are always read, and compete with the errors beside them. When an error
+// explains the run they are presented only if the selection cites them.
 
 const (
 	maxOperations     = 64   // distinct failed operations one read counts
@@ -48,13 +48,6 @@ var (
 	clockTime    = regexp.MustCompile(`\b\d{2}:\d{2}:\d{2}(?:[.,]\d+)?`)
 	// valueWord is a word that holds a digit: a count, a time or an id.
 	valueWord = regexp.MustCompile(`[\w-]*\d[\w-]*`)
-	// sharedWord are words about connections in general, which relate nothing.
-	sharedWord = map[string]bool{"connection": true, "connections": true, "connect": true, "connecting": true, "request": true,
-		"requests": true, "server": true, "client": true, "node": true, "host": true, "port": true, "broker": true, "service": true,
-		"endpoint": true, "upstream": true, "available": true, "unavailable": true, "reachable": true, "unreachable": true,
-		"refused": true, "timed": true, "timeout": true, "dial": true, "lookup": true, "call": true, "established": true,
-		"bootstrap": true, "local": true, "cluster": true, "default": true, "warn": true, "warning": true, "info": true, "level": true,
-		"message": true, "status": true, "exceeded": true, "deadline": true, "reach": true, "resolve": true, "http": true, "https": true}
 )
 
 // operationFailure is one failed operation being counted.
@@ -62,10 +55,8 @@ type operationFailure struct {
 	key     string // its wording without values, and its peer
 	body    string
 	peer    string
-	words   map[string]bool
 	at      []int // line indexes, in order
 	warning bool  // logged as a warning, not without a level
-	healed  bool  // a later record says that it works again
 }
 
 // operationReader counts failed operations in line order. seen remembers what
@@ -73,8 +64,8 @@ type operationFailure struct {
 // thousands of times is read once.
 type operationReader struct {
 	found []*operationFailure
-	open  map[string]*operationFailure // not healed, by key
-	seen  map[string]string            // key, empty for a line that states no such failure
+	byKey map[string]*operationFailure
+	seen  map[string]string // key, empty for a line that states no such failure
 	// beyond counts the records not examined, or not counted, for the bounds.
 	beyond int
 }
@@ -88,7 +79,7 @@ func operationFailures(ctx context.Context, lines []logLine, ending Ending, clai
 		return nil, 0 // the run finished its work
 	}
 	running := ending == EndingUnready || ending == EndingHealthy
-	r := operationReader{open: map[string]*operationFailure{}, seen: map[string]string{}}
+	r := operationReader{byKey: map[string]*operationFailure{}, seen: map[string]string{}}
 	for i, l := range lines {
 		if ctx.Err() != nil {
 			return nil, 0
@@ -101,15 +92,12 @@ func operationFailures(ctx context.Context, lines []logLine, ending Ending, clai
 			(shutdownMarker.MatchString(lower) || gracefulShutdown.MatchString(lower)) {
 			break // what fails while the application stops is not why it stopped
 		}
-		if len(r.open) > 0 && containsAny(lower, "connected", "established", "recovered", "restored", "succeeded", "resumed", "successful", "online", " is ") {
-			r.relieve(l.text)
-		}
 		if containsAny(lower, "fail", "unable", "could not", "couldn't", "couldnot", "cannot", "can't", "refused", "unavailable", "timed out", "unreachable", "lost") {
 			r.count(i, l.text)
 		}
 	}
 	for _, o := range r.found {
-		once := !o.healed && !o.warning && (ending == EndingUnready || ending == EndingStopped) &&
+		once := !o.warning && (ending == EndingUnready || ending == EndingStopped) &&
 			statedFirst.MatchString(o.body) && !retrying.MatchString(o.body) && messageCondition(o.body) != investigation.ConditionNone
 		if len(o.at) >= repeatedShape || once {
 			out = append(out, o.failure(lines, claim))
@@ -124,7 +112,7 @@ func (r *operationReader) count(i int, raw string) {
 		text = raw[:at[0]] + raw[at[1]:]
 	}
 	key, known := r.seen[text]
-	if o := r.open[key]; known && (key == "" || o != nil) {
+	if o := r.byKey[key]; known && (key == "" || o != nil) {
 		if o != nil {
 			o.at = append(o.at, i)
 		}
@@ -139,10 +127,10 @@ func (r *operationReader) count(i int, raw string) {
 		r.seen[text] = ""
 		return
 	}
-	o := &operationFailure{body: body, peer: peerOf(body), at: []int{i}, words: map[string]bool{}, warning: level == severityWarning}
+	o := &operationFailure{body: body, peer: peerOf(body), at: []int{i}, warning: level == severityWarning}
 	o.key = valueWord.ReplaceAllString(body, "#") + "|" + o.peer + "|" + peerAddress.FindString(body)
 	r.seen[text] = o.key
-	if same := r.open[o.key]; same != nil {
+	if same := r.byKey[o.key]; same != nil {
 		same.at = append(same.at, i)
 		return
 	}
@@ -150,37 +138,8 @@ func (r *operationReader) count(i int, raw string) {
 		r.beyond++
 		return
 	}
-	for w := range contentWords(body) {
-		if !sharedWord[w] {
-			o.words[w] = true
-		}
-	}
-	r.open[o.key] = o
+	r.byKey[o.key] = o
 	r.found = append(r.found, o)
-}
-
-// relieve closes the open failures that a record reports working again: the
-// record names their peer or, when either names none, something else they are
-// about.
-func (r *operationReader) relieve(raw string) {
-	body, _ := recordWordsOf(raw)
-	lower := strings.ToLower(body)
-	if !recoveryText.MatchString(lower) && !working.MatchString(lower) || attempt.MatchString(body) || messageCondition(body) != investigation.ConditionNone {
-		return
-	}
-	peer, words := peerOf(body), contentWords(body)
-	for key, o := range r.open {
-		related := peer != "" && samePeer(peer, o.peer)
-		if peer == "" || o.peer == "" {
-			for w := range words {
-				related = related || o.words[w]
-			}
-		}
-		if related {
-			o.healed = true
-			delete(r.open, key)
-		}
-	}
 }
 
 // recordWordsOf is a record's message, without the client settings before
@@ -222,12 +181,6 @@ func peerOf(body string) string {
 	return host
 }
 
-func samePeer(a, b string) bool {
-	a, _, _ = strings.Cut(a, ":")
-	b, _, _ = strings.Cut(b, ":")
-	return a == b
-}
-
 func (o *operationFailure) failure(lines []logLine, claim bool) failure {
 	f, _ := recordFailure(maskMessage(statementOf(o.body)), true)
 	if f.stands == investigation.ConditionNone && messageCondition(f.selected) == investigation.ConditionNone {
@@ -244,10 +197,7 @@ func (o *operationFailure) failure(lines []logLine, claim bool) failure {
 	}
 	f.connecting(o.body)
 	f.code = messageCode(f.selected)
-	f.words = o.words
-	if o.healed {
-		f.disposition = investigation.DispositionRecovered
-	}
+	f.blocked = f.waits(strings.ToLower(o.body))
 	for _, i := range o.at {
 		lines[i].read = lines[i].read || claim
 	}
@@ -301,19 +251,21 @@ type repeatedOperations struct {
 // withOperations adds the failed operations to the failures read, in line
 // order, when none of those explains the run. A warning that repeats with
 // its exception counts as one. When an error does, they are returned as
-// withheld: how they rank against it is not decided here, but an error does
-// not make them disappear.
+// withheld: the selection ranks them, and an error does not make them
+// disappear.
 func withOperations(ctx context.Context, lines []logLine, out []failure, ending Ending) ([]failure, repeatedOperations) {
 	explained := !unexplained(out)
 	found, unexamined := operationFailures(ctx, lines, ending, !explained)
-	if explained {
-		return out, repeatedOperations{withheld: found, unexamined: unexamined}
-	}
 	for i := range out {
 		if f := &out[i]; f.warning && f.count >= repeatedShape && f.disposition == investigation.DispositionNone &&
 			failedOperation(strings.Join(append([]string{f.wrapper, f.selected}, f.context...), " ")) {
 			f.repeated = true
 		}
+	}
+	if explained {
+		// One stated once is not evidence beside an error.
+		found = slices.DeleteFunc(found, func(f failure) bool { return !f.repeated })
+		return out, repeatedOperations{withheld: found, unexamined: unexamined}
 	}
 	out = append(out, found...)
 	slices.SortStableFunc(out, func(a, b failure) int { return a.first - b.first })

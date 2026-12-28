@@ -114,23 +114,28 @@ func TestPrioritizeKubernetesBlockers(t *testing.T) {
 
 // Reported failures that are simulated, logged while stopping, from an
 // earlier run or from a container without a failure of its own never
-// outrank the Kubernetes symptom; they stay visible.
+// outrank the Kubernetes symptom; they stay visible, unless a ready container
+// reported them once.
 func TestPrioritizeAsideFailures(t *testing.T) {
 	f := pods()[1]
 	simulated := typeError()
 	simulated.Failure.Disposition = DispositionSimulated
 	stopping := typeError()
 	stopping.Failure.Phase = PhaseShutdown
+	repeated := typeError() // in a ready container, one report shows nothing lasting
+	repeated.Count = 3
 	cases := map[string]struct {
 		read  LogRead
 		extra []Observation
 		d     Detail
+		found bool
 	}{
-		"simulated":       {f.logRead("log1", "app", RecencyPrevious, "cid-app-910", 9), nil, simulated},
-		"while stopping":  {f.logRead("log1", "app", RecencyPrevious, "cid-app-910", 9), nil, stopping},
-		"earlier run":     {f.logRead("log1", "app", RecencyPrevious, "cid-app-800", 9), nil, typeError()},
-		"other container": {f.logRead("log1", "sidecar", RecencyCurrent, "cid-sidecar-now", 9), []Observation{f.running("sidecar", true, -300, 0)}, typeError()},
-		"run unconfirmed": {f.logRead("log1", "app", RecencyPrevious, "", 9), nil, typeError()},
+		"simulated":       {f.logRead("log1", "app", RecencyPrevious, "cid-app-910", 9), nil, simulated, true},
+		"while stopping":  {f.logRead("log1", "app", RecencyPrevious, "cid-app-910", 9), nil, stopping, true},
+		"earlier run":     {f.logRead("log1", "app", RecencyPrevious, "cid-app-800", 9), nil, typeError(), true},
+		"other container": {f.logRead("log1", "sidecar", RecencyCurrent, "cid-sidecar-now", 9), []Observation{f.running("sidecar", true, -300, 0)}, repeated, true},
+		"reported once":   {f.logRead("log1", "sidecar", RecencyCurrent, "cid-sidecar-now", 9), []Observation{f.running("sidecar", true, -300, 0)}, typeError(), false},
+		"run unconfirmed": {f.logRead("log1", "app", RecencyPrevious, "", 9), nil, typeError(), true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -139,8 +144,8 @@ func TestPrioritizeAsideFailures(t *testing.T) {
 			if got := l.Result.Findings[0].Code; got != FindingExitNonZero {
 				t.Fatalf("primary %s: %v", got, findingCodes(l.Result))
 			}
-			if !hasFinding(l.Result, FindingApplicationFailure) {
-				t.Fatal("the reported failure was dropped")
+			if hasFinding(l.Result, FindingApplicationFailure) != tc.found {
+				t.Fatalf("the reported failure is a finding: %v", !tc.found)
 			}
 			if slices.ContainsFunc(l.Result.Recommendations, func(a Recommendation) bool { return a.Code == ActionConfirmRecovered }) {
 				t.Error("a recovery check for a failure that is not primary")

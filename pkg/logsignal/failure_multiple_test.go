@@ -25,18 +25,18 @@ func TestFailureMultipleReports(t *testing.T) {
 		count   int      // failure observations
 	}{
 		{name: "an error followed by recovery", none: true, count: 1, lines: []string{
-			"2026-12-21 10:00:00.000 ERROR [main] c.e.Inventory : Failed to connect to inventory database: connection refused; retrying in 5s",
-			"2026-12-21 10:00:05.000  INFO [main] c.e.Inventory : Connected to inventory database after 2 attempts"}},
+			"2026-12-21 10:00:00.000 ERROR [main] c.e.Inventory : Failed to connect to inventory-db.shop.svc:5432: connection refused; retrying in 5s",
+			"2026-12-21 10:00:05.000  INFO [main] c.e.Inventory : Connected to inventory-db.shop.svc:5432 after 2 attempts"}},
 		{name: "a recovered error, then an unrelated fatal one", primary: "com.example.pricing.PricingTableMissingException", count: 2,
 			say: []string{"while loading PricingTable: com.example.pricing.PricingTableMissingException"}, not: []string{"inventory", "Earlier"}, lines: []string{
-				"2026-12-21 10:00:00.000 ERROR [main] c.e.Inventory : Failed to connect to inventory database: connection refused",
-				"2026-12-21 10:00:05.000  INFO [main] c.e.Inventory : Connected to inventory database",
+				"2026-12-21 10:00:00.000 ERROR [main] c.e.Inventory : Failed to connect to inventory-db.shop.svc:5432: connection refused",
+				"2026-12-21 10:00:05.000  INFO [main] c.e.Inventory : Connected to inventory-db.shop.svc:5432",
 				"2026-12-21 10:09:00.000 FATAL [main] c.e.Pricing : Failed to load PricingTable",
 				"com.example.pricing.PricingTableMissingException: pricing table is missing",
 				"\tat com.example.pricing.Tables.load(Tables.java:31)"}},
 		{name: "a handled error, then a later unrelated uncaught one", primary: "java.io.IOException", several: true, count: 2,
-			say: []string{"an unhandled exception", "IOException", "Earlier, it also reported BatchFormatInvalidException",
-				"does not show whether that is related"}, lines: []string{
+			say: []string{"an unhandled exception", "IOException", "It also reported BatchFormatInvalidException",
+				"does not show whether one caused another"}, lines: []string{
 				"2026-12-21 10:00:00.000 ERROR [batch-1] c.e.Batch : Failed to process OrderBatch",
 				"com.example.batch.BatchFormatInvalidException: invalid record on line 3",
 				"\tat com.example.batch.Reader.parse(Reader.java:77)",
@@ -46,7 +46,7 @@ func TestFailureMultipleReports(t *testing.T) {
 				"Caused by: java.io.IOException: No space left on device",
 				"\tat java.base/java.io.FileOutputStream.writeBytes(Native Method)"}},
 		{name: "a startup failure followed by shutdown exceptions", primary: "com.example.feeds.FeedEndpointNotFoundException", count: 2,
-			say: []string{"startup failure", "1 later failure reported while the application was stopping is not treated as the initiating failure"},
+			say: []string{"1 later failure reported while the application was stopping is not treated as the initiating failure"},
 			not: []string{"CacheClosedException"}, lines: []string{
 				"2026-12-21 10:00:00.000  INFO [main] c.e.FeedApplication : Starting FeedApplication v1 using Java 21 with PID 7",
 				"2026-12-21 10:00:02.000 ERROR [main] c.e.Feeds : Failed to create FeedReader",
@@ -66,7 +66,7 @@ func TestFailureMultipleReports(t *testing.T) {
 				"com.example.pricing.PricingTableMissingException: pricing table is missing",
 				"\tat com.example.pricing.Tables.load(Tables.java:31)"}},
 		{name: "two equally plausible independent exceptions", primary: "com.example.tax.TaxRulesInvalidException", several: true, count: 2,
-			say: []string{"It also reported ShippingZoneUnavailableException", "does not show whether one caused another"}, lines: []string{
+			say: []string{"reported 2 failures that stood", "TaxRulesInvalidException; ShippingZoneUnavailableException"}, lines: []string{
 				"2026-12-21 10:00:00.000 ERROR [worker-1] c.e.Tax : Failed to load TaxRules",
 				"com.example.tax.TaxRulesInvalidException: rule 12 is invalid",
 				"\tat com.example.tax.Rules.load(Rules.java:8)",
@@ -81,8 +81,7 @@ func TestFailureMultipleReports(t *testing.T) {
 				"\tat com.example.ledger.Locks.acquire(Locks.java:9)",
 				"\t... 16 more"}},
 		{name: "interleaved reports from two threads", primary: "com.example.sync.TenantManifestNotFoundException", several: true, count: 2,
-			say: []string{"TenantManifestNotFoundException at Sync.java line 10", "reported 2 times",
-				"It also reported ExportQuotaExceededException"}, lines: []string{
+			say: []string{"reported 2 failures that stood", "TenantManifestNotFoundException, 2 times; ExportQuotaExceededException, 2 times"}, lines: []string{
 				"2026-12-21 10:00:00.000 ERROR [pool-1-thread-1] c.e.Sync : Sync of tenant alpha failed",
 				"com.example.sync.TenantManifestNotFoundException: manifest not found",
 				"\tat com.example.sync.Sync.fetch(Sync.java:10)",
@@ -96,14 +95,14 @@ func TestFailureMultipleReports(t *testing.T) {
 				"com.example.export.ExportQuotaExceededException: export quota exceeded",
 				"\tat com.example.export.Export.run(Export.java:20)"}},
 		{name: "interleaved lines from two printed stack traces", several: true, count: 2,
-			say: []string{"does not show whether one caused another"}, lines: []string{
+			say: []string{"nothing in the evidence shows which matters most"}, lines: []string{
 				`Exception in thread "sync" com.example.sync.TenantManifestNotFoundException: manifest not found`,
 				`Exception in thread "export" com.example.export.ExportQuotaExceededException: export quota exceeded`,
 				"\tat com.example.sync.Sync.fetch(Sync.java:10)",
 				"\tat com.example.export.Export.run(Export.java:20)"}},
 		{name: "a JSON error record, then an uncaught traceback", primary: "app.errors.LoginRejectedError", several: true, count: 2,
 			say: []string{"an unhandled exception: app.errors.LoginRejectedError at client.py line 7",
-				"Earlier, it also reported a failure to call PaymentApi"}, lines: []string{
+				"It also reported a failure to call PaymentApi"}, lines: []string{
 				`{"level":"error","msg":"Failed to call PaymentApi","error":"gateway unavailable"}`,
 				"Traceback (most recent call last):",
 				`  File "/srv/app/client.py", line 7, in connect`,

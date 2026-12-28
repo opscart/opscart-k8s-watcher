@@ -53,10 +53,11 @@ One 10 s deadline covers the investigation's requests; log reads stop 2 s before
 
 ## Diagnosis across a gap
 
-Each segment is classified on its own, so no exception, recovery or repeat count crosses a gap.
+Each segment is classified on its own, so no exception or repeat count crosses a gap. A success after a gap still follows every failure before it, so it may show a recovery (see Selection and recovery).
 
-- The newest segment that reports a real failure leads. Failures before it stay in memory (`combinedDiagnosis.Earlier`) for D2, and the panel counts them as not related.
-- An earlier failure leads only when nothing after it reports one. The panel then says it is not shown to have lasted or to have ended the run.
+- The newest segment with a failure that stands comes first. Failures before it stay in memory (`combinedDiagnosis.Earlier`), and the panel counts them as not related.
+- An earlier failure competes with it only when no ordinary work was read after it and the run did not end long after it, or when the container's specification agrees with it. The usual signals then decide, or the result is ambiguous.
+- When an earlier failure leads, the panel says it is not shown to have lasted or to have ended the run.
 - `LogRead.EndUnseen` stops the engine from linking such a failure to the run's exit. It is the only change in `pkg/`.
 
 ## Evidence and what is presented
@@ -65,10 +66,67 @@ Each segment is classified on its own, so no exception, recovery or repeat count
 
 - **Pattern**: what a reader calls one failure (exception, operation, peer, port, condition, code). **Group**: a pattern about one named instance, with its own first and last report, count and workers. At most 512 of each per segment.
 - When a segment has more, the least valuable group is dropped: never one of the newest 64, and after others when it stood, ended something, is of a rare kind, or a success concerns its peer or instance. Dropped reports are counted.
-- Successes about a peer or instance are indexed apart, so dropping a failure does not lose them. Whether one is a recovery is not decided here.
+- Successes about a peer or instance are indexed apart, so dropping a failure does not lose them.
 - At most 8 failures (`MaxFailures`) and 32 observations (`MaxObservations`) are presented. What is left out stays in `Reading.Evidence` and `Omissions`.
 
 Two reports are the same failure only when their known parts agree. An error code alone never joins two, and an unknown part is `Unknown`, never a match. `Evidence` lives in memory with the diagnosis. It holds counts, lines, times and tokens that mean nothing outside one investigation, and no log text.
+
+## Selection and recovery
+
+`Examine` (each segment) → `Relate` (recovery) → `SelectFailure` (every kept failure of the read) → `Present` (at most 8). The selection runs before the presentation limit.
+
+**Recovery** (`failure_recovery.go`). A success clears a failure only when both state the same run, dependency, port, operation and instance, and it follows the failure's last report. A success of another execution is set aside before anything else is compared. A part that is unknown never matches, not even another unknown one; a part that does not apply matches only itself.
+
+Workers matter in one case. "Published order 7" clears order 7 whoever says it. A connection opened by another worker or thread shows that the endpoint accepts connections, so it clears a refused or timed-out attempt. It does not clear:
+
+- a rejected, expired, invalid or missing credential
+- a thread that the failure ended
+- a worker that failed again after others had connected
+
+The state is then `recovery_unknown`. A success that names no worker is not held to this, because asynchronous code often logs from another place. When only some instances of a failure recover, the panel shows one that did not.
+
+| State | Requires |
+|---|---|
+| `recovered` | An explicit matching success later, also beyond a gap |
+| `unresolved` | Complete identity, everything after the last report read, no success that could concern it |
+| `recovery_unknown` | Anything else. It is no evidence of current impact: the panel never says the failure continues |
+
+**Selection** (`failure_selection.go`). A failure can lead when it stood, was not handled, simulated or part of a shutdown, and nothing contradicts it. A later success affects this as follows:
+
+| Later success | Container ready, no failing liveness probe | Otherwise |
+|---|---|---|
+| Names nothing ("Connection re-established") | Cannot lead | Can lead, as `recovery_unknown` |
+| Names it in part (the host without the port, "broker reconnected") | Cannot lead | Cannot lead, unless it ended the application |
+
+In a ready container a failure must also have been reported three times. When several can lead, these signals narrow them in order:
+
+1. `terminal`: its record is fatal or unhandled, or says that the application did not start, and it says what or why. No ordinary work follows it
+2. `last_output`: it is the last output of a run that failed, and no error record explains the failure
+3. `specific`: it names an operation, condition or exception
+4. `explained`: it says why it failed. A terminal record that says neither what nor why counts only after this
+5. `standing`: no later success names it, even in part
+6. `corroborated`: the container's specification agrees with it
+7. `blocked_work`: its report shows the application's own work waiting
+8. `persistent`: with a stated condition, it was still reported after the last report of every other, and no ordinary work was read between its reports
+
+Two reports count as one failure when one wraps or repeats the other. They do not when they name different dependencies, ports, instances, operations or incompatible conditions, even with the same exception or error code. Refused, timed out and unavailable are compatible: one outage can show all three. An exception belongs to another report's chain when the chain has its type and its message; a type alone joins only a report that has no message. A report that says too little to be told from either of two does not join them, so the order of the records does not decide which failure is shown.
+
+No product, dependency or exception is known by name, and the number of reports never decides by itself. The outcome is `selected`, `ambiguous` (two or more left), `insufficient` or `quiet`. It is separate from certainty, recovery, phase and Kubernetes impact.
+
+**Phase.** It says when a failure was reported, never that it ended anything: a startup failure is `terminal` only when its record says so. `startup` needs a report that says so, or a log that shows the application starting together with Kubernetes evidence that the same run had not completed startup. Otherwise the phase is `running`, `shutdown` or unknown.
+
+| Kubernetes evidence | Execution it applies to | Used for |
+|---|---|---|
+| `containerStatuses[].started`, with a startup probe | Running container whose `containerID` is the one read | Startup complete or not |
+| `containerStatuses[].ready`, with a startup or readiness probe | Same | Startup complete |
+| Event `Killing` from the kubelet for the startup probe | Ended run with the `containerID` read, event between its `startedAt` and `finishedAt` (5 s skew) | Startup not completed |
+| Event `Unhealthy`, "Startup probe…", from the kubelet | Same, within one probe period and timeout of `finishedAt` | Startup not completed |
+| `CodeRunningReady` without `CodeLivenessFailed` | The run read, by container ID. A liveness event names no run, so one last seen before this run started is not counted | Healthy: routine failures stay quiet |
+| Container `env` and `envFrom` | The specification | `corroborated`: a variable reported missing has no source |
+
+The status of the current run is never applied to an earlier one.
+
+**Response.** `logs.selection`, `logs.failures` and `logs.omissions` hold codes, counts and evidence IDs only.
 
 ## Coverage
 
@@ -107,19 +165,19 @@ With the bound, latency is that of the analyses accepted. The process used 76 to
 - Byte limits are enforced by the kubelet. The reader truncates a longer answer but does not stop it.
 - Live rotation was not verified. A lab workload that logged continuously was analyzed, but no rotation was confirmed during those reads.
 
-## Regression cases for D2
+- A failure whose report or success names no port has an incomplete identity: its recovery is unknown.
+- Several instances of one failure with the same condition, such as two partitions that time out, are one failure with a count.
+- A terminal record that says neither what failed nor why, such as "FATAL Aborting", does not lead over a failure that does.
+- Whether a connection pool as a whole works again is not concluded from one connection: a pool failure usually names no endpoint, so its recovery is unknown.
+- A worker that reports its own end in a sentence, without the runtime's "Exception in thread", is not recognized as ended.
+- One uncaught failure in a ready container is not surfaced as a finding; the response counts it.
+- Past 512 kinds of failure in a segment, the least valuable are dropped before the selection. Their reports are counted.
 
-Not finished. The harness is the DI-06A replay corpus.
+## Open cases
 
-| Case | Behavior today | Expected of D2 |
+| Case | Behavior today | Planned |
 |---|---|---|
-| N04, simulated failure in a healthy workload | Leads the diagnosis, labeled as simulated (false alarm; quiet before D1) | Quiet, or ranked below any real evidence |
-| L02, 5,000-line pool exhaustion | Wrong focus: leads with a JDBC startup failure, not the exhausted pool | The pool exhaustion leads |
-| Startup attribution | Once a log shows the application starting, every failure counts as a startup failure until a "Started" line is read, however late (L02, L06, L11, L12) | Startup wording needs positive evidence, not absence alone |
-| Eight failures per segment (`logsignal.MaxFailures`) | Chosen by weight, kind and position from up to 512 kept groups; losses are counted (`Omissions`) | The selection uses the kept evidence |
-| 32 observations per segment, 64 with Kubernetes evidence | A failure, a probe request and the latest of each kind of request outlast repeated requests | Omissions reach the panel |
-| Records above 16 KiB (`logsignal.MaxLine`) | Counted, not interpreted | A failure in such a record is found or its loss is stated |
-| Recovery beyond an unobserved gap | An earlier failure may lead, "not shown to have lasted" | Explicit state: recovery unknown |
-| Pattern-matching cost | Nearly all analysis time (Cost, Concurrency) | Not worse; measured before any optimization |
+| Records above 16 KiB (`logsignal.MaxLine`) | Counted, not interpreted; recovery after one is unknown | D2.3, D2.5 |
+| Pattern-matching cost | Nearly all analysis time (Cost, Concurrency) | D2.3 |
 
-**Required 50,000-line case** (freeze, D2). Failure at line 500, recovery at line 15,000 in the unread gap: expect *recovery unknown*. Then with a visible recovery: *recovered*. Then with a later tail failure and no recovery: *unresolved*. `TestDiagnosticReplayUnseenRecovery` covers the first form and D1's wording only; the states and the other two forms are D2.
+The approved scenarios, including the 50,000-line case with its three recovery outcomes, are in `investigation_selection_test.go`.

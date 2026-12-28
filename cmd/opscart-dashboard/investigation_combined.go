@@ -84,7 +84,7 @@ func diagnoseCombined(ctx context.Context, subject investigation.Target, ev kube
 			d.Evidence, d.Omissions = reading.evidence, reading.omissions
 			if read.coverage != nil {
 				cov := *read.coverage
-				cov.Unranked = unrankedFailures(reading.earlier)
+				cov.Unranked = unrankedFailures(reading.selection, reading.earlier)
 				cov.EarlierLeads = reading.endUnseen && !cov.NewestUnverified
 				d.Coverage = &cov
 			}
@@ -93,7 +93,7 @@ func diagnoseCombined(ctx context.Context, subject investigation.Target, ev kube
 			if keep := max(room, 0); len(obs) > keep {
 				reading.Omitted += len(obs) - keep
 				d.Omissions.Combined += len(obs) - keep
-				obs = logsignal.Bound(obs, reading.leading, keep)
+				obs = logsignal.Bound(obs, reading.pinned, keep)
 			}
 			room -= len(obs)
 			r.Lines, r.Recognized, r.Omitted, r.Output = reading.Lines, reading.Recognized, reading.Omitted, reading.Output
@@ -101,6 +101,7 @@ func diagnoseCombined(ctx context.Context, subject investigation.Target, ev kube
 				r.Outcome = investigation.ReadEmpty
 			}
 			c.Evidence = append(c.Evidence, obs...)
+			c.Selections = append(c.Selections, reading.selection)
 		}
 		d.Reads = append(d.Reads, r)
 	}
@@ -136,19 +137,19 @@ func runEnding(ev kubernetesEvidence, read localLogRead) logsignal.Ending {
 		return logsignal.EndingUnready
 	case ended.ExitCode == 0:
 		return logsignal.EndingClean
-	case ended.Reason == "OOMKilled" || ended.Signal > 0 || ended.ExitCode == 137 || ended.ExitCode == 143 || killedInRun(ev, read.container, ended):
+	case ended.Reason == "OOMKilled" || ended.Signal > 0 || ended.ExitCode == 137 || ended.ExitCode == 143 || killedInRun(ev, read.container, ended, investigation.ProbeLiveness, investigation.ProbeStartup):
 		return logsignal.EndingStopped
 	}
 	return logsignal.EndingFailed
 }
 
-// killedInRun reports a kubelet Killing event for the container's failed
-// probe between the run's start and its end.
-func killedInRun(ev kubernetesEvidence, container string, ended *corev1.ContainerStateTerminated) bool {
+// killedInRun reports a kubelet Killing event for a failed probe of one of
+// kinds, of the container, between the run's start and its end.
+func killedInRun(ev kubernetesEvidence, container string, ended *corev1.ContainerStateTerminated, kinds ...string) bool {
 	const skew = 5 * time.Second
 	return slices.ContainsFunc(ev.events, func(e corev1.Event) bool {
 		at, known := eventOccurrence(&e)
-		return known && e.Reason == "Killing" && kubeletReported(&e) && aboutPod(&e, ev.pod) && probeKillKind(e.Message) != "" &&
+		return known && e.Reason == "Killing" && kubeletReported(&e) && aboutPod(&e, ev.pod) && slices.Contains(kinds, probeKillKind(e.Message)) &&
 			eventContainerName(&e, ev.pod) == container && !at.Before(ended.StartedAt.Time) && !at.After(ended.FinishedAt.Add(skew))
 	})
 }

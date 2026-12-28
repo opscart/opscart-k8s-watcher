@@ -100,12 +100,14 @@ func TestReportedReasonsOfCompetingFailures(t *testing.T) {
 		"ERROR cannot open gate: tide table is out of date", "INFO retrying", "ERROR cannot close lock: chamber 2 is occupied")
 	text := panelText(body)
 	view, more, _ := strings.Cut(text, "View supporting evidence")
-	if !strings.Contains(view, "tide table is out of date") || strings.Contains(view, "chamber 2 is occupied") ||
-		!strings.Contains(more, "Other failures in this log") || !strings.Contains(more, "chamber 2 is occupied") {
+	// Nothing separates the two, so both are in view and neither is the
+	// finding's own reason.
+	if !strings.Contains(view, "tide table is out of date") || !strings.Contains(view, "chamber 2 is occupied") ||
+		strings.Contains(more, "Other failures in this log") {
 		t.Errorf("reasons are not told apart:\n%s", text)
 	}
-	if v.Primary.Reported.Text != "cannot open gate: tide table is out of date" {
-		t.Errorf("%+v", v.Primary.Reported)
+	if v.Primary.Reported != nil || v.Logs.Selection.Result != "ambiguous" || len(v.Logs.Selection.Cited) != 2 {
+		t.Errorf("%+v %+v", v.Primary.Reported, v.Logs.Selection)
 	}
 }
 

@@ -58,6 +58,9 @@ func (l *localDiagnosis) verifyRecovery(p int, impact []int) {
 		return
 	}
 	clauses := []string{recoveredClause(*o)}
+	if f.Code == FindingFailuresUnseparated {
+		clauses[0] = "none of the reported failures recurs"
+	}
 	restarts := false
 	for _, i := range impact {
 		k := l.findings[i]
