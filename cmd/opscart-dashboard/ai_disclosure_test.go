@@ -163,6 +163,104 @@ func TestExternalRepeatedIdentifiers(t *testing.T) {
 	}
 }
 
+const cloudPathFailure = "ERROR /subscriptions/green_plan/resourceGroups/east_team/providers/test\nERROR retry failed for green_plan and east_team"
+
+func TestExternalCloudPathIdentifiers(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		ids        []string
+	}{
+		{"subscription and resource group", cloudPathFailure, []string{"green_plan", "east_team"}},
+		{"tenant and application", "ERROR retry failed for NORTH_TEAM and CACHE_APP\nERROR /TenAnts/North_Team/ApPlications/Cache_App/", []string{"north_team", "cache_app"}},
+		{"trailing slash", "ERROR /SUBSCRIPTIONS/Green_Plan/ /resourceGroups/East_Team/\nERROR retry failed for GREEN_PLAN and EAST_TEAM", []string{"green_plan", "east_team"}},
+		{"quoted segment", "ERROR /applications/'Cache_App'\nERROR retry failed for cache_app", []string{"cache_app"}},
+		{"URL path", "ERROR https://api.example.test/subscriptions/green_plan/resourceGroups/east_team/providers/test\nERROR green_plan and east_team\nERROR GREEN_PLAN and EAST_TEAM", []string{"green_plan", "east_team"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := externalPolicy{scope: "episode", protected: map[string]string{}}
+			body := tc.text + "\nERROR failed to open /var/log/worker/data"
+			p.protectIdentifiers(body)
+			got := p.excerpt(body)
+			for _, id := range tc.ids {
+				if strings.Contains(strings.ToLower(got), id) || strings.Count(got, p.alias("ID", id)) != 2 {
+					t.Errorf("inconsistent alias for %s in %q", id, got)
+				}
+			}
+			if strings.Contains(got, "/providers/test") {
+				t.Error("previously withheld provider suffix disclosed")
+			}
+			if !strings.Contains(got, "/var/log/worker/data") {
+				t.Error("unrelated path changed")
+			}
+		})
+	}
+}
+
+func TestExternalCloudPathRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name, text  string
+		ids         []string
+		occurrences int
+	}{
+		// The existing local sanitizer already removes both standalone names
+		// in this example. Diagnostic words in the other cases survive it.
+		{"reported example", cloudPathFailure, []string{"green_plan", "east_team"}, 1},
+		{"subscription and resource group", "ERROR /subscriptions/worker_pool/resourceGroups/data_team/providers/test\nERROR retry failed for worker_pool and data_team", []string{"worker_pool", "data_team"}, 2},
+		{"tenant and application", "ERROR /Tenants/Cache_Node/Applications/Order_Service/\nERROR retry failed for cache_node and order_service", []string{"cache_node", "order_service"}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := stampedLog(tc.text)
+			sink := &ai01Provider{script: []func([]int) (int, string){ai01Decision("Check the configured destination.")}}
+			srv, sel := ai01Server(t, sink)
+			srv.analysisTimeout = localAnalysisTimeout
+			h := traceLabHarness{srv: srv}
+			srv.podLogReader = kubeletLogReader(map[string][]byte{traceLatestRun: []byte(log)}, func(bool) { h.reads++ })
+			local := func() string {
+				t.Helper()
+				view := h.analyze(store.IssueCrashLoop, "current", traceLatestRun, "")
+				if view.Code != 200 {
+					t.Fatalf("local analysis %d", view.Code)
+				}
+				return view.Body.String()
+			}
+			srv.logTransmission = aianalysis.LogTransmissionOff
+			before := local()
+			contextText := failureContextExcerpt([]byte(log)).Text
+			srv.logTransmission = aianalysis.LogTransmissionExcerpts
+			form := url.Values{"issue": {sel}, "container": {"trace"}, "run": {"current"}}
+			rec := aiFormPost(t, srv.handleEvidencePreview, evidencePreviewEndpoint("opscart"), form, "http://example.com")
+			var preview evidencePreviewResponse
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &preview) != nil || preview.SnapshotID == "" || len(sink.bodies) != 0 {
+				t.Fatalf("preview failed %d", rec.Code)
+			}
+			approval := url.Values{"issue": {sel}, "snapshot": {preview.SnapshotID}}
+			sent := aiFormPost(t, srv.handleWarRoomAIAnalysis, warRoomAIEndpoint("opscart"), approval, "http://example.com")
+			if sent.Code != 200 || len(sink.bodies) != 1 || sink.bodies[0] != preview.Disclosure.Body {
+				t.Fatalf("preview and request differed, HTTP %d", sent.Code)
+			}
+			snapshot, ok := srv.evidenceSnapshots().get(preview.SnapshotID, "opscart", sel)
+			if !ok {
+				t.Fatal("missing approved snapshot")
+			}
+			policy := srv.investigationPolicy(warRoomAICapture{Selection: warRoomAISelection{Selector: sel}, Request: snapshot.baseRequest})
+			for _, id := range tc.ids {
+				if strings.Count(strings.ToLower(contextText), id) != tc.occurrences {
+					t.Errorf("local evidence lost %s", id)
+				}
+				if strings.Count(sink.bodies[0], policy.alias("ID", id)) != tc.occurrences {
+					t.Errorf("inconsistent provider alias for %s", id)
+				}
+				if strings.Contains(strings.ToLower(sink.bodies[0]), id) || strings.Contains(strings.ToLower(rec.Body.String()), id) {
+					t.Errorf("disclosed %s", id)
+				}
+			}
+			if local() != before || failureContextExcerpt([]byte(log)).Text != contextText {
+				t.Error("local evidence changed")
+			}
+		})
+	}
+}
+
 func TestExternalRepeatedIdentifiersAtApproval(t *testing.T) {
 	h := newEvidenceHarness(t, stampedLog("org.example.PaymentGatewayException: Unable to create SessionFactory for tenant=acme on broker:5432 retry acme via broker"))
 	p := h.preview(t)

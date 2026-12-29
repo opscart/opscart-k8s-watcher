@@ -9,6 +9,8 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
+const cloudPathLabel = `(?:subscriptions|tenants|applications|resourcegroups)/`
+
 // Excerpts have already passed failure selection, credential removal and
 // logsignal's outbound vocabulary. Protect network and application identities
 // here, across all selected lines, including structured records and frames.
@@ -16,7 +18,8 @@ var (
 	diagnosticSuffix = regexp.MustCompile(` \[status_code=[0-9]{1,5} error=[A-Z][A-Z0-9_]{1,79}\]$`)
 	personalData     = regexp.MustCompile(`(?i)\b(?:full[_ -]?name|first[_ -]?name|last[_ -]?name|ssn|social security|phone|address|dob|date of birth|passport|card[_ -]?number|owner|user|customer|username|email)\b["']?\s*(?:[=:]|is\s)|[^\s@]+@[^\s@]+`)
 	machineID        = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,}|[0-9]{10,}`)
-	labeledID        = regexp.MustCompile(`(?i)\b((?:(?:azure_|aws_)?(?:client|app(?:lication)?|tenant|directory|subscription|account|principal|user|customer|object|service[_ -]?principal)(?:[_ -]?id)?|cluster|secret[_ -]?(?:name|ref)|host(?:name)?|server|email|phone|username|owner|full[_ -]?name)["']?\s*(?:[=:]\s*|\bis\s+)|(?:client|app(?:lication)?|tenant|subscription|account|principal)[_ -]?id\s+|(?:tenant|subscription|cluster|secret)\s+|(?:subscriptions|tenants|applications|resourcegroups)/)["']?([\pL\pN\pM_@.+%:/-]+)`)
+	labeledID        = regexp.MustCompile(`(?i)\b((?:(?:azure_|aws_)?(?:client|app(?:lication)?|tenant|directory|subscription|account|principal|user|customer|object|service[_ -]?principal)(?:[_ -]?id)?|cluster|secret[_ -]?(?:name|ref)|host(?:name)?|server|email|phone|username|owner|full[_ -]?name)["']?\s*(?:[=:]\s*|\bis\s+)|(?:client|app(?:lication)?|tenant|subscription|account|principal)[_ -]?id\s+|(?:tenant|subscription|cluster|secret)\s+|` + cloudPathLabel + `)["']?([\pL\pN\pM_@.+%:/-]+)`)
+	cloudPathID      = regexp.MustCompile(`(?i)\b(` + cloudPathLabel + `)["']?([\pL\pN\pM_@.+%:-]+)`)
 	networkURL       = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s"'<>()]+|[?#][^\s"'<>]*=[^\s"'<>]*`)
 	// Include IPv4-mapped IPv6, bracketed IPv6 and addresses with zones.
 	networkToken   = regexp.MustCompile(`[0-9a-fA-F:.]*:[0-9a-fA-F:.]*:[0-9a-fA-F:.]+(?:%[\w.-]+)?|[\pL\pN_+-]+(?:[.。．][\pL\pN_+-]+)*`)
@@ -30,8 +33,14 @@ var (
 // Learn identifiers before rendering any line, including references preceding
 // their label. A log identifier need not be a valid Kubernetes name.
 func (p externalPolicy) protectIdentifiers(body string) {
+	// Collect each cloud identifier independently, even inside a URL or
+	// another labeled value that will be withheld as a whole.
+	for _, m := range cloudPathID.FindAllStringSubmatch(body, -1) {
+		value, kind, _ := p.labeledValue(m[1], m[2])
+		p.protect(value, kind)
+	}
 	for _, m := range labeledID.FindAllStringSubmatch(body, -1) {
-		if m[0] == "secret expired" {
+		if m[0] == "secret expired" || strings.HasSuffix(m[1], "/") {
 			continue
 		}
 		value, kind, _ := p.labeledValue(m[1], m[2])
@@ -167,6 +176,16 @@ func (p externalPolicy) excerpt(body string) string {
 				return m
 			}
 			parts := labeledID.FindStringSubmatch(m)
+			if strings.HasSuffix(parts[1], "/") {
+				// Keep the full match to avoid exposing previously masked
+				// provider-specific path suffixes. Emit only recognized pairs.
+				var pairs []string
+				for _, segment := range cloudPathID.FindAllStringSubmatch(m, -1) {
+					value, kind, _ := p.labeledValue(segment[1], segment[2])
+					pairs = append(pairs, segment[1]+p.alias(kind, value))
+				}
+				return strings.Join(pairs, "/")
+			}
 			value, kind, suffix := p.labeledValue(parts[1], parts[2])
 			return parts[1] + p.alias(kind, value) + suffix
 		})
