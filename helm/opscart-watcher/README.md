@@ -298,6 +298,7 @@ Run `bash scripts/check-helm.sh` from the repository root to test rendering.
 | `logs.transmission` | `"off"` | Maximum AI log sharing: `"off"`, `"signals"`, or `"excerpts"` |
 | `ai.enabled` | `false` | Enable manual AI analysis |
 | `ai.incidentEvidence` | `false` | Enable incident-specific evidence; excerpts also require explicit `logs.transmission="excerpts"` |
+| `ai.disclosureMode` | `strict` | How identifiers in excerpts are masked: `strict` replaces each whole; `balanced` also shows the first two octets of private IPv4 addresses and up to three characters of operational logins |
 | `rbac.create` | `true` | Create host ClusterRole and binding |
 | `tolerations` | `[]` | Pod scheduling tolerations |
 | `podLabels` | `{}` | Extra pod labels. Chart selectors and required identity labels take precedence |

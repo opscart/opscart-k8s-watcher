@@ -29,11 +29,12 @@ this result** keeps that same provider copy so the citations remain accurate.
 | Environment variable | Helm value | Default | Effect |
 |---|---|---|---|
 | `OPSCART_LOGS_ENABLED` | `logs.enabled` | `true` | Whether the dashboard may read container logs for the log viewer, local analysis or AI evidence. An invalid value disables log reads. |
-| `OPSCART_AI_ENABLED` | `ai.enabled` | `false` | Whether AI Analysis is available. While it is off, the two settings below have no effect. |
+| `OPSCART_AI_ENABLED` | `ai.enabled` | `false` | Whether AI Analysis is available. While it is off, the settings below have no effect. |
 | `OPSCART_AI_LOG_TRANSMISSION` | `logs.transmission` | `off` | The most log-derived data a request may carry: `off`, `signals` or `excerpts`. |
+| `OPSCART_AI_DISCLOSURE_MODE` | `ai.disclosureMode` | `strict` | How identifiers in an excerpt are masked: `strict` or `balanced`. See [Disclosure modes](#disclosure-modes). |
 | `OPSCART_AI_INCIDENT_EVIDENCE` | `ai.incidentEvidence` | `false` | Whether a request may include live pod state, configuration, events and volume claim lookups. Required for excerpts. |
 
-The defaults are the same for a standalone dashboard, the Helm chart and `deploy/dashboard.yaml`. With AI enabled, an invalid value for either AI setting stops startup. Restart the dashboard after a change.
+The defaults are the same for a standalone dashboard, the Helm chart and `deploy/dashboard.yaml`. With AI enabled, an invalid value for any AI setting stops startup. Restart the dashboard after a change.
 
 ### How the settings combine
 
@@ -128,6 +129,26 @@ The dashboard applies the same disclosure contract to public and private provide
 | Diagnostic text | Only a selected, masked excerpt after review. Error codes such as SQLSTATE `28P01` and `ORA-01017`, HTTP status codes, ports, timeouts and pool statistics are kept. Recognized personal details can cause a whole line to be withheld. Types of published libraries keep their package. Other exceptions keep only their class, since a package can name an organization. |
 | Repeated credentials | A credential value that the log read labels, for example in `password=`, `PGPASSWORD=`, Redis `AUTH`, a URL or an authorization header, is masked throughout the excerpt, including paths and sentences. An unlabelled secret made of ordinary words is not recognized; review the excerpt. |
 | Structured observations | Supported evidence types, fixed summaries and recognized fields only. Unknown reason codes receive aliases. Unknown evidence formats block generation. |
+
+### Disclosure modes
+
+The mode applies to every provider, public or private, and only an administrator
+can change it. OpsCart never switches from `strict` to `balanced` by itself.
+
+| Identifier in an excerpt | `strict` (default) | `balanced` |
+|---|---|---|
+| Private IPv4 address (RFC 1918) | `[IP_…]:6379` | `10.108.x.x [IP-1]:6379` |
+| Any other IPv4 or IPv6 address | `[IP_…]` | `[IP-2]` |
+| Operational login that a database or service refused, such as `devuser` or `app` | `[USER_…]` | `dev*** [USER-1]`, `a** [USER-2]` |
+| Any other login, including one that could be a person or a customer | `[USER_…]` | `[USER-3]` |
+| Host, tenant, subscription and other identifiers | Alias | Same alias |
+| Credentials | Masked | Masked |
+
+`balanced` reveals limited operational information. Someone who knows your
+network or naming could work out which system is meant. A login counts as
+operational only when it consists entirely of known role, stage and function
+words. The local Evidence page and the CLI show complete identifiers in both
+modes. Changing the mode invalidates pending previews and cached results.
 
 Aliases are consistent for a given identity and category within the selected issue
 episode during the dashboard process lifetime. Reopening the issue or restarting

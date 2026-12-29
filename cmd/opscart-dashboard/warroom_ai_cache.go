@@ -35,12 +35,14 @@ const (
 	// limits are finding 600, action 400 and verify 400 bytes.
 	// v16 binds results to the external disclosure policy and provider route.
 	// v17: excerpts keep fixed diagnostic forms, routes, file names and
-	// verified Service names, and replace every login they recognize.
+	// verified Service names, replace every login they recognize, and mask
+	// identifiers by the configured disclosure mode.
 	warRoomAIContractVersion = "warroom-ai-v17"
 )
 
 type warRoomAIRuntime struct {
 	aliasKey     [32]byte
+	masks        *identifierMasks
 	providerName string
 	model        string
 	cache        *warRoomAICache
@@ -49,7 +51,7 @@ type warRoomAIRuntime struct {
 func newWarRoomAIRuntime(providerName, model string) *warRoomAIRuntime {
 	var key [32]byte
 	rand.Read(key[:])
-	return &warRoomAIRuntime{aliasKey: key,
+	return &warRoomAIRuntime{aliasKey: key, masks: newIdentifierMasks(),
 		providerName: providerName,
 		model:        model,
 		cache:        newWarRoomAICache(warRoomAICacheCapacity, warRoomAICacheTTL, time.Now),

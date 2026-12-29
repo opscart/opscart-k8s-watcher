@@ -146,6 +146,7 @@ never start an AI provider request, and the local diagnosis is not added to one.
 | Setting | Default | Controls |
 |---------|---------|----------|
 | `OPSCART_LOGS_ENABLED` (`logs.enabled`) | `true` | Whether the dashboard may read container logs at all |
+| `OPSCART_AI_DISCLOSURE_MODE` (`ai.disclosureMode`) | `strict` | How identifiers in AI log excerpts are masked: `strict` or `balanced` |
 | `OPSCART_AI_LOG_TRANSMISSION` (`logs.transmission`) | `off` | The most log-derived data an AI request may carry: `off`, `signals` or `excerpts` |
 | `OPSCART_AI_INCIDENT_EVIDENCE` (`ai.incidentEvidence`) | `false` | Whether an AI request may include live incident evidence. Excerpts also require this. |
 

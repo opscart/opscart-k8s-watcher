@@ -95,6 +95,7 @@ type server struct {
 	backgroundWG            sync.WaitGroup
 	incidentEvidenceEnabled bool
 	logTransmission         aianalysis.LogTransmission
+	disclosureMode          aianalysis.DisclosureMode
 	logsEnabled             bool
 	kubeClientFor           kubeClientFactory
 	kubeConfigFor           kubeConfigResolver // the config source of kubeClientFor

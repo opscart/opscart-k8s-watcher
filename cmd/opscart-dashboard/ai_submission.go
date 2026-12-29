@@ -17,10 +17,11 @@ type aiPolicy struct {
 	destination    [32]byte
 	logs, incident bool
 	mode           aianalysis.LogTransmission
+	disclosure     aianalysis.DisclosureMode
 }
 
 func (srv *server) disclosurePolicy() aiPolicy {
-	p := aiPolicy{version: srv.aiRuntime.key(), logs: srv.logsEnabled, incident: srv.incidentEvidenceEnabled, mode: srv.logTransmission}
+	p := aiPolicy{version: srv.aiRuntime.key(), logs: srv.logsEnabled, incident: srv.incidentEvidenceEnabled, mode: srv.logTransmission, disclosure: srv.disclosureMode}
 	if provider, ok := srv.aiProvider.(interface{ DestinationKey() [32]byte }); ok {
 		p.destination = provider.DestinationKey()
 	}

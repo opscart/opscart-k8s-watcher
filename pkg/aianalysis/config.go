@@ -26,6 +26,7 @@ type Config struct {
 	AllowLoopbackHTTP bool // Local development only. Never applies to Azure Foundry.
 	IncidentEvidence  bool
 	LogTransmission   LogTransmission
+	DisclosureMode    DisclosureMode
 	Enabled           bool
 	Provider          string
 	AuthMode          string
@@ -55,6 +56,10 @@ func LoadConfigFromEnv() (Config, error) {
 	}
 	var err error
 	config.LogTransmission, err = ParseLogTransmission(os.Getenv("OPSCART_AI_LOG_TRANSMISSION"))
+	if err != nil {
+		return Config{}, err
+	}
+	config.DisclosureMode, err = ParseDisclosureMode(os.Getenv("OPSCART_AI_DISCLOSURE_MODE"))
 	if err != nil {
 		return Config{}, err
 	}

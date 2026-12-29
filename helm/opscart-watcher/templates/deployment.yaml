@@ -39,6 +39,10 @@
 {{- if not (has $transmission (list "off" "signals" "excerpts")) -}}
   {{- fail "logs.transmission must be off, signals, or excerpts" -}}
 {{- end -}}
+{{- $disclosure := get $ai "disclosureMode" | default "strict" -}}
+{{- if or (not (kindIs "string" $disclosure)) (not (has $disclosure (list "strict" "balanced"))) -}}
+  {{- fail "ai.disclosureMode must be strict or balanced" -}}
+{{- end -}}
 {{- $identity := and $ai.enabled (eq $ai.authMode "workload-identity") -}}
 {{- if $ai.enabled -}}
   {{- if not (has $ai.provider (list "openai" "azure-foundry")) -}}
@@ -141,6 +145,8 @@ spec:
               value: "true"
             - name: OPSCART_AI_INCIDENT_EVIDENCE
               value: {{ .Values.ai.incidentEvidence | quote }}
+            - name: OPSCART_AI_DISCLOSURE_MODE
+              value: {{ $disclosure | quote }}
             - name: OPSCART_AI_PROVIDER
               value: {{ .Values.ai.provider | quote }}
             - name: OPSCART_AI_BASE_URL

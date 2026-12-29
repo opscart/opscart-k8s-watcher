@@ -77,6 +77,9 @@ func (srv *server) investigationPolicy(c warRoomAICapture) externalPolicy {
 		protected: make(map[string]string),
 		services:  make(map[string]bool),
 	}
+	if srv.disclosureMode == aianalysis.DisclosureBalanced {
+		p.masks = srv.aiRuntime.masks
+	}
 	for _, name := range c.Services {
 		if p.name(name) == name {
 			p.services[name] = true
@@ -92,8 +95,9 @@ type externalPolicy struct {
 	// services are the Services the same scan saw in the issue's namespace.
 	// That one exists says nothing about whether the workload uses it.
 	services map[string]bool
-	secrets  excerptSecrets  // credentials the log being read labels
-	issued   map[string]bool // aliases given out while an excerpt is read; nil otherwise
+	secrets  excerptSecrets   // credentials the log being read labels
+	issued   map[string]bool  // aliases given out while an excerpt is read; nil otherwise
+	masks    *identifierMasks // partial forms in Balanced mode; nil in Strict
 }
 
 func (p externalPolicy) alias(kind, value string) string {
@@ -102,6 +106,13 @@ func (p externalPolicy) alias(kind, value string) string {
 	alias := "[" + kind + "_" + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(mac.Sum(nil)[:10]) + "]"
 	if p.issued != nil {
 		p.issued[alias] = true
+	}
+	if p.masks != nil && (kind == "IP" || kind == "USER") {
+		partial := ""
+		if kind == "IP" {
+			partial = partialAddress(value)
+		}
+		p.masks.note(p.scope, alias, partial)
 	}
 	return alias
 }
@@ -123,7 +134,17 @@ func (p externalPolicy) host(value string) string {
 
 // user stands for a user name. login reports one that a database or service
 // itself refused.
-func (p externalPolicy) user(value string, login bool) string { return p.alias("USER", value) }
+func (p externalPolicy) user(value string, login bool) string {
+	alias := p.alias("USER", value)
+	switch {
+	case p.masks == nil || !login:
+	case p.secrets.has(value):
+		p.masks.hide(p.scope, alias) // the login is also a password
+	default:
+		p.masks.note(p.scope, alias, partialLogin(value))
+	}
+	return alias
+}
 
 func (p externalPolicy) protect(value, kind string) {
 	if value != "" {
@@ -256,7 +277,14 @@ func (p externalPolicy) item(item aianalysis.EvidenceItem, incident bool) (aiana
 		if !seen["container"] || !seen["run"] || !seen["observed_restart_count"] {
 			return item, false
 		}
-		item.Details += "\n" + p.excerpt(body)
+		body = p.excerpt(body)
+		if p.masks != nil {
+			body = p.masks.render(p.scope, body)
+		}
+		if showsAddress(body) {
+			return item, false
+		}
+		item.Details += "\n" + body
 	}
 	// EventContainer is local validation metadata. Keep comparisons aligned
 	// with any aliased container in the provider evidence.

@@ -128,21 +128,12 @@ func (p externalPolicy) named(line string) []logsignal.Span {
 	for _, at := range loginField.FindAllStringSubmatchIndex(line, -1) {
 		add(at[2], at[3], line[at[2]:at[3]])
 	}
-	for _, at := range addressText.FindAllStringIndex(line, -1) {
-		value := strings.TrimRight(line[at[0]:at[1]], ".")
-		if !strings.HasSuffix(value, "::") {
-			value = strings.TrimSuffix(value, ":")
+	for _, a := range addresses(line) {
+		from, to := a.from, a.to
+		if from > 0 && line[from-1] == '[' && strings.HasPrefix(line[to:], "]") {
+			from, to = from-1, to+1 // the alias has brackets of its own
 		}
-		end := at[0] + len(value)
-		addr, err := netip.ParseAddr(value)
-		if err != nil || value == "::" || partOfWord(line[:at[0]], line[end:]) {
-			continue
-		}
-		from := at[0]
-		if from > 0 && line[from-1] == '[' && strings.HasPrefix(line[end:], "]") {
-			from, end = from-1, end+1 // the alias has brackets of its own
-		}
-		add(from, end, p.alias("IP", addr.String()))
+		add(from, to, p.alias("IP", a.addr.String()))
 	}
 	for _, at := range machineID.FindAllStringIndex(line, -1) {
 		if !partOfWord(line[:at[0]], line[at[1]:]) {
@@ -151,6 +142,30 @@ func (p externalPolicy) named(line string) []logsignal.Span {
 	}
 	return out
 }
+
+type lineAddress struct {
+	from, to int
+	addr     netip.Addr
+}
+
+func addresses(line string) []lineAddress {
+	var out []lineAddress
+	for _, at := range addressText.FindAllStringIndex(line, -1) {
+		value := strings.TrimRight(line[at[0]:at[1]], ".")
+		if !strings.HasSuffix(value, "::") {
+			value = strings.TrimSuffix(value, ":")
+		}
+		end := at[0] + len(value)
+		if addr, err := netip.ParseAddr(value); err == nil && value != "::" && !partOfWord(line[:at[0]], line[end:]) {
+			out = append(out, lineAddress{at[0], end, addr})
+		}
+	}
+	return out
+}
+
+// showsAddress is the last check of an excerpt: whatever produced it, no
+// complete address is sent.
+func showsAddress(body string) bool { return len(addresses(body)) > 0 }
 
 // partOfWord reports text between before and after that is a piece of a
 // longer word, as a version or a C++ name has them.
