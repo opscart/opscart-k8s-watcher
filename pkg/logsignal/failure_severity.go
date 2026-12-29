@@ -22,7 +22,11 @@ func reportSeverity(header string) severity {
 		}
 		return severityInformational
 	}
-	if sev := structuredSeverity([]byte(strings.ToLower(slashDate.ReplaceAllString(header, "")))); sev != severityUnknown {
+	undated := header
+	if at := slashDate.FindStringIndex(header); at != nil {
+		undated = header[at[1]:]
+	}
+	if sev := structuredSeverity([]byte(strings.ToLower(undated))); sev != severityUnknown {
 		return sev
 	}
 	return leadSeverity(header)

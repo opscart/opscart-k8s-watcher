@@ -1,15 +1,18 @@
 package main
 
 import (
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
 // logCoverage is what the reads of one analysis covered of the log that
 // Kubernetes retains for the run. It holds counts, times and codes, never
-// content. Complete is about the available log only: neither it nor a time
-// gap says whether older records were rotated away or never written.
+// content. Complete says that every available record was read: neither it nor
+// a time gap says whether older records were rotated away or never written.
 type logCoverage struct {
 	Requests int              `json:"requests"`
 	Bytes    int64            `json:"bytes"`
@@ -35,6 +38,10 @@ type logCoverage struct {
 	// leading failure itself comes from before one.
 	Unranked     int  `json:"unranked_earlier_failures,omitempty"`
 	EarlierLeads bool `json:"earlier_failure_leads,omitempty"`
+	// Oversized counts available records that were skipped because they are
+	// longer than logsignal.MaxRecord, and Examined is then how many were read.
+	Oversized int `json:"oversized_records,omitempty"`
+	Examined  int `json:"examined_records,omitempty"`
 }
 
 const (
@@ -97,6 +104,7 @@ func (c logCoverage) notes() []string {
 	case c.Gap == gapUncertain:
 		add(true, "Beginning and recent tail analyzed. How they join could not be established, so records between them may be missing or counted twice.")
 	}
+	add(c.Oversized > 0, c.oversizedNote())
 	add(c.NewestCut, "Recent records may be missing because the byte limit was reached.")
 	add(c.NewestUnverified && c.Tail == tailRead && !c.TailCut, "The last record has no line ending, so it may be incomplete.")
 	add(c.NewestUnverified && c.NewestRead && !c.NewestCut, "The last record has no line ending, so it may be incomplete.")
@@ -105,6 +113,29 @@ func (c logCoverage) notes() []string {
 	add(c.Unranked > 0, countNoun(c.Unranked, "failure", "failures")+" reported before the unexamined records "+
 		map[bool]string{true: "is", false: "are"}[c.Unranked == 1]+" not related to the recent one.")
 	return out
+}
+
+// skip records the oversized records among the ones read. The log is then not
+// completely analyzed, however much of it was captured.
+func (c *logCoverage) skip(oversized, examined int) {
+	if oversized > 0 {
+		c.Oversized, c.Examined, c.Complete = oversized, examined, false
+	}
+}
+
+func (c logCoverage) oversizedNote() string {
+	limit := strconv.Itoa(logsignal.MaxRecord>>10) + " KiB"
+	note := "One log record exceeded " + limit + " and was skipped."
+	if c.Oversized > 1 {
+		note = groupDigits(c.Oversized) + " log records exceeded " + limit + " and were skipped."
+	}
+	if c.Gap == gapUncertain {
+		note += " The count may include the same record twice."
+	}
+	if c.Examined == 0 {
+		return note + " No other record was available to analyze, so the log says nothing about the application's health."
+	}
+	return note + " Other available records were analyzed."
 }
 
 func spanText(seconds int64) string {

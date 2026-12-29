@@ -26,27 +26,32 @@ type traceback struct {
 	bare bool // typ lost its package, which was not safe to show
 	// environ: its innermost frame is the runtime reading the environment
 	environ bool
+	// handling: it was raised while the one before it was being handled,
+	// which does not make that one its cause.
+	handling bool
 }
 
-// parsePython reads the chained tracebacks of a report. The first is the
-// one the later ones were raised while handling or from, so it is the
-// initiating exception; the last is the one finally raised.
+// parsePython reads the chained tracebacks of a report in the order they
+// were raised; the last ended the work.
 func parsePython(lines []string) ([]traceback, bool) {
 	var out []traceback
 	var cur *traceback
-	open := false // cur's message may continue
+	open := false     // cur's message may continue
+	handling := false // the next traceback was raised while handling cur
 	for _, raw := range lines {
 		t := strings.TrimSpace(raw)
 		switch {
 		case strings.HasPrefix(t, "Traceback (most recent call last):"):
-			out, open = append(out, traceback{}), false
+			out, open, handling = append(out, traceback{handling: handling}), false, false
 			cur = &out[len(out)-1]
 		case cur == nil:
+		case strings.HasPrefix(t, "During handling of the above exception"):
+			handling = true
 		case pythonFrame.MatchString(t):
 			m := pythonFrame.FindStringSubmatch(t)
 			cur.file, cur.line = sourceFile(m[1], m[2])
 			cur.environ = environFrame.MatchString(t)
-		case cur.typ == "" && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t):
+		case cur.typ == "" && t != "" && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t):
 			typ, msg, _ := strings.Cut(t, ":")
 			cur.typ, cur.msg, open = safeType(typ), bound(msg), true
 			if cur.typ == "" {
@@ -57,25 +62,35 @@ func parsePython(lines []string) ([]traceback, bool) {
 		}
 	}
 	var done []traceback
+	handling = false
 	for _, tb := range out {
-		if tb.typ != "" {
-			done = append(done, tb)
+		tb.handling = tb.handling || handling // one without an exception links those around it
+		if handling = tb.handling; tb.typ != "" {
+			done, handling = append(done, tb), false
 		}
 	}
 	return done, len(done) > 0
 }
 
-// explaining is the traceback whose exception says why the program failed:
-// the initiating one, or the first after it with a message when that one has
-// none. Its type, location and message are always taken together, so no
+// explaining is the traceback whose exception says why the program failed,
+// and from is the first of its causes: the final exception, or the first of
+// those that Python names as its direct cause. One that was only being handled
+// is no cause. When the first cause has no message, the next with one explains
+// the failure. Type, location and message are always taken together, so no
 // exception is shown with the reason of another.
-func explaining(tbs []traceback) int {
-	for i, tb := range tbs {
-		if explains(tb.msg, tb.typ) {
-			return i
+func explaining(tbs []traceback) (at, from int) {
+	for i := len(tbs) - 1; i > 0; i-- {
+		if tbs[i].handling {
+			from = i
+			break
 		}
 	}
-	return 0
+	for i, tb := range tbs[from:] {
+		if explains(tb.msg, tb.typ) {
+			return from + i, from
+		}
+	}
+	return from, from
 }
 
 func pythonFailure(lines []string) (failure, bool) {
@@ -83,7 +98,7 @@ func pythonFailure(lines []string) (failure, bool) {
 	if !ok {
 		return failure{}, false
 	}
-	at := explaining(tbs)
+	at, from := explaining(tbs)
 	first, last := tbs[at], tbs[len(tbs)-1]
 	f := failure{format: investigation.FormatPython, kind: investigation.KindException,
 		exception: first.typ, file: first.file, line: first.line, chain: len(tbs), selected: first.msg}
@@ -103,10 +118,10 @@ func pythonFailure(lines []string) (failure, bool) {
 	} else if header := strings.TrimSpace(lines[0]); appPrefix.MatchString(header) {
 		f.wrapper = recordBody(header)
 	}
-	for _, tb := range tbs {
+	for _, tb := range tbs[from:] {
 		f.context = append(f.context, tb.msg)
 	}
-	for _, tb := range tbs {
+	for _, tb := range tbs[from:] {
 		if f.operation = operation(tb.msg); f.operation != "" {
 			break // the nearest statement at or above the initiating exception
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -427,6 +428,13 @@ func TestLogCoverageNotes(t *testing.T) {
 		}), "Beginning, part of the recent tail and the newest lines analyzed. Intermediate records were not examined. Recent records may be missing because the byte limit was reached."},
 		{"uncertain", with(func(c *logCoverage) { c.Tail, c.Gap = tailRead, gapUncertain }),
 			"Beginning and recent tail analyzed. How they join could not be established, so records between them may be missing or counted twice."},
+		{"one oversized record", with(func(c *logCoverage) { c.Complete = true; c.skip(1, 40) }),
+			"One log record exceeded 64 KiB and was skipped. Other available records were analyzed."},
+		{"oversized records, uncertain join", with(func(c *logCoverage) { c.Tail, c.Gap = tailRead, gapUncertain; c.skip(1200, 40) }),
+			"Beginning and recent tail analyzed. How they join could not be established, so records between them may be missing or counted twice. " +
+				"1,200 log records exceeded 64 KiB and were skipped. The count may include the same record twice. Other available records were analyzed."},
+		{"nothing but an oversized record", with(func(c *logCoverage) { c.Complete = true; c.skip(1, 0) }),
+			"One log record exceeded 64 KiB and was skipped. No other record was available to analyze, so the log says nothing about the application's health."},
 		{"changed", logCoverage{Identity: identityChanged, Requests: 1}, "The selected run changed during collection. Its logs were discarded."},
 		{"failed read", logCoverage{Requests: 1}, ""},
 	}
@@ -434,5 +442,52 @@ func TestLogCoverageNotes(t *testing.T) {
 		if got := strings.Join(tc.c.notes(), " "); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A skipped record is neither an incomplete capture nor an unavailable log,
+// and the page says which it is.
+func TestOversizedRecordCoverage(t *testing.T) {
+	const failed = "ERROR Failed to open ledger /data/ledger.db: permission denied"
+	const skipped, captured = "One log record exceeded 64 KiB and was skipped.", "Complete available log captured."
+	for _, c := range []struct {
+		name      string
+		size      int // of the dump, and whether other records exist
+		others    bool
+		want, not []string
+		found     bool
+	}{
+		{"at the limit", logsignal.MaxRecord, true, []string{captured}, []string{"skipped"}, true},
+		{"above the limit", logsignal.MaxRecord + 1, true, []string{skipped + " Other available records were analyzed."}, []string{captured, "No other record"}, true},
+		{"nothing else", logsignal.MaxRecord + 1, false, []string{skipped + " No other record was available to analyze"}, []string{captured, "Other available records were analyzed"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := &kubeletLog{at: time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Second)}
+			l.add("INFO dump " + strings.Repeat("x", c.size-len("INFO dump ")))
+			if c.others {
+				l.fill(20, 100)
+				l.add(failed)
+			}
+			h, pod := gapHarness(t, l)
+			form := analysisForm(pod, "Pod/trace-1", "trace", "previous", "containerd://trace-1-11")
+			page := html.UnescapeString(h.post("lab", form, func(r *http.Request) { r.Header.Set("Accept", "text/html") }).Body.String())
+			for _, s := range c.want {
+				if !strings.Contains(page, s) {
+					t.Errorf("the page lacks %q", s)
+				}
+			}
+			for _, s := range c.not {
+				if strings.Contains(page, s) {
+					t.Errorf("the page says %q", s)
+				}
+			}
+			if strings.Contains(page, "ermission denied") != c.found {
+				t.Errorf("the failure of the other records: found %v, want %v", !c.found, c.found)
+			}
+			answer := h.post("lab", form, nil).Body.String()
+			if over := c.size > logsignal.MaxRecord; strings.Contains(answer, `"oversized_records":1`) != over || strings.Contains(answer, `"complete_available_log":true`) == over {
+				t.Errorf("coverage in the answer: %.900s", answer)
+			}
+		})
 	}
 }

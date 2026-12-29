@@ -337,9 +337,10 @@ func enclosingEnd(before, rest string) int {
 }
 
 var (
-	addressHead = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
+	addressHead  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
+	addressStart = regexp.MustCompile(`^` + addressHead.String())
 	// cutAddress is an address that ends in its user information.
-	cutAddress = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"'<>]+:(?:[^\s"'<>@/\d][^\s"'<>@/]*)?$`)
+	cutAddress = withWords(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"'<>]+:(?:[^\s"'<>@/\d][^\s"'<>@/]*)?$`, "://")
 	portOrPath = regexp.MustCompile(`^\d{1,5}(?:$|[^\w@!#$%^&*+=~-])`)
 )
 

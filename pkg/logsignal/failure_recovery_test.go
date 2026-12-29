@@ -124,7 +124,7 @@ func TestRecoveryAcrossSegments(t *testing.T) {
 // A record that could not be read may hold the recovery.
 func TestUnreadRecordLeavesRecoveryUnknown(t *testing.T) {
 	const fails = "ERROR Failed to connect to redis-0.cache.svc:6379: connection refused"
-	long := "INFO " + strings.Repeat("x", MaxLine)
+	long := "INFO " + strings.Repeat("x", MaxRecord)
 	if got := examineAll(t, true, []string{long, fails}); got[0].Recovery != unresolved {
 		t.Errorf("before it: %+v", got)
 	}

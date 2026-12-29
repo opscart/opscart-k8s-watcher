@@ -22,8 +22,8 @@ var (
 	// environWords call something a variable of the process environment. A
 	// name after "environment" may be a deployment stage ("in environment
 	// prod"), so there the words must end the phrase or precede the variable.
-	environWords = regexp.MustCompile(`(?i)\benv(?:ironment)?[ _-]?var(?:iable)?s?\b|` +
-		`\b(?:(?:from|in) (?:the |your |its )?env(?:ironment)?|env)(?:\s*[.,;:)]|\s*$|\s+['"]?(?-i:[A-Z][A-Z0-9]*_[A-Z0-9_]+))`)
+	environWords = withWords(`(?i)\benv(?:ironment)?[ _-]?var(?:iable)?s?\b|`+
+		`\b(?:(?:from|in) (?:the |your |its )?env(?:ironment)?|env)(?:\s*[.,;:)]|\s*$|\s+['"]?(?-i:[A-Z][A-Z0-9]*_[A-Z0-9_]+))`, "env")
 	// variableName is an upper-case name of several words, or a quoted one.
 	variableName = regexp.MustCompile("\\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\\b|['\"`][A-Z][A-Z0-9_]+['\"`]")
 	notDefined   = regexp.MustCompile(`(?i)\b(?:missing|unset|undefined|required|not (?:set|defined|found|provided|configured|present|specified)|must be (?:set|defined|provided|specified)|is(?:n't| not) set)\b`)

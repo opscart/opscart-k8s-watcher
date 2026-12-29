@@ -28,7 +28,7 @@ var failureVerbs = []string{"initialize", "start", "load", "create", "open", "co
 	"submit", "assign", "post", "reserve", "complete", "calculate", "transfer", "establish"}
 
 var (
-	failedVerb = regexp.MustCompile(`(?i)\b(?:failed|unable|could ?not|couldn't|cannot|can't|error)\s+(?:to\s+)?([a-z]+)\b`)
+	failedVerb = withWords(`(?i)\b(?:failed|unable|could ?not|couldn't|cannot|can't|error)\s+(?:to\s+)?([a-z]+)\b`, "failed", "unable", "could", "cannot", "can't", "error")
 	// operationTail is what follows the verb: words up to punctuation, a
 	// quote or a preposition.
 	operationTail = regexp.MustCompile(`^(?:\s+(?:the|a|an)\b)?((?:\s+[A-Za-z][A-Za-z0-9]{0,47}){0,4})`)
@@ -46,19 +46,19 @@ var (
 	// initializes connection pools and clients.
 	startupStatement = regexp.MustCompile(`\b(?:application run failed|application failed to start|(?:error|failure) (?:during|on|at) (?:application )?start-?up|(?:start-?up|application start) failed|failed during start-?up|context initialization failed|error starting (?:the )?[\w.$-]*(?:application|context|server|service|host)\b|(?:failed|unable) to (?:start|boot|launch) (?:the )?[\w.$-]*(?:application|context|server|service|host|app)\b)`)
 	// startingText is a record of the application itself starting.
-	startingText = regexp.MustCompile(`\bstarting\s+(?:up\b|(?:the\s+)?[\w.$-]*(?:application|service|server|app|worker|daemon|host)\b)|\bwith pid \d+|\bwaiting for application startup\b|\bapplication starting\b|\bbooting (?:worker|application|server)\b`)
+	startingText = withWords(`\bstarting\s+(?:up\b|(?:the\s+)?[\w.$-]*(?:application|service|server|app|worker|daemon|host)\b)|\bwith pid \d+|\bwaiting for application startup\b|\bapplication starting\b|\bbooting (?:worker|application|server)\b`, "starting", "with pid ", "waiting for application", "booting ")
 	// startupDone is a record that startup completed, in addition to the
 	// lifecycle categories.
-	startupDone  = regexp.MustCompile(`\b(?:listening on (?:port\b|:?\d|http)|startup complete|application started|server started|application startup complete|started [\w.$-]+ in \d+(?:\.\d+)? ?(?:s|ms|seconds)\b)`)
+	startupDone  = withWords(`\b(?:listening on (?:port\b|:?\d|http)|startup complete|application started|server started|application startup complete|started [\w.$-]+ in \d+(?:\.\d+)? ?(?:s|ms|seconds)\b)`, "listening on ", "started", "startup complete")
 	shutdownText = regexp.MustCompile(`\b(?:in destruction|being destroyed|shutting down|during shutdown|while (?:closing|stopping)|has been closed|already closed)\b`)
 	// shutdownThread is the thread a runtime runs shutdown hooks on, as a
 	// record names it: "[ApplicationShutdownHook]".
-	shutdownThread = regexp.MustCompile(`\[[\w-]*[Ss]hutdown-?[Hh]ook[\w-]*\]`)
+	shutdownThread = withWords(`\[[\w-]*[Ss]hutdown-?[Hh]ook[\w-]*\]`, "hutdown")
 	// shutdownMarker is a non-failure record that announces stopping.
-	shutdownMarker = regexp.MustCompile(`\b(?:stopping|shutting down|graceful shutdown|shutdown (?:initiated|requested|hook)|closing (?:application|context|server)|destroying|received (?:signal|sigterm)|(?:worker|process|server|application|service|master)(?: \S+)? exiting)\b`)
+	shutdownMarker = withWords(`\b(?:stopping|shutting down|graceful shutdown|shutdown (?:initiated|requested|hook)|closing (?:application|context|server)|destroying|received (?:signal|sigterm)|(?:worker|process|server|application|service|master)(?: \S+)? exiting)\b`, "stopping", "shutting down", "shutdown", "closing ", "destroying", "received sig", "exiting")
 
 	// recoveryText is a record that something succeeded after failing.
-	recoveryText = regexp.MustCompile(`\b(?:recovered|reconnected|re-?established|restored|succeeded|connected|resumed|retry successful|back online)\b`)
+	recoveryText = withWords(`\b(?:recovered|reconnected|re-?established|restored|succeeded|connected|resumed|retry successful|back online)\b`, "recovered", "connected", "established", "restored", "succeeded", "resumed", "retry successful", "back online")
 	// handledText is a failure report that says it was expected or ignored.
 	handledText = regexp.MustCompile(`\b(?:ignor(?:ed|ing)|expected (?:exception|error|failure)|safe to ignore|can be (?:safely )?ignored|handled gracefully|(?:exception|error) (?:was )?handled|handled (?:exception|error)|continuing without)\b`)
 	// genericWords do not tell one report from another.
@@ -68,7 +68,7 @@ var (
 		"connected": true, "reconnected": true, "succeeded": true, "recovered": true, "restored": true, "resumed": true,
 		"established": true, "again": true, "seconds": true, "caused": true}
 
-	quoted = regexp.MustCompile(`'[^']*'|"[^"]*"|` + "`[^`]*`")
+	quoted = withWords(`'[^']*'|"[^"]*"|`+"`[^`]*`", "'", `"`, "`")
 	uriRef = regexp.MustCompile(`\b([a-z][a-z0-9+.-]{1,15})://([^\s'"<>()\[\]]+)`)
 
 	hostName  = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*(?::\d{1,5})?$`)

@@ -15,9 +15,15 @@ import (
 // record, so unrelated reports are never joined. Nothing here reads what a
 // message says.
 
-// maxReportLines bounds the lines one report keeps for parsing; the rest of
-// a longer report is consumed and marks it partial.
-const maxReportLines = 400
+// maxReportLines bounds the lines one report keeps for parsing. A longer
+// report is partial: of what follows only the lines that say which exception
+// it ends with are kept, at most maxEndLines of them. Python prints the
+// exception last, and every runtime prints causes after the frames above them.
+const (
+	maxReportLines = 400
+	maxEndLines    = 200
+	aroundHead     = 6 // lines kept before and after such a line: its nearest frames
+)
 
 const (
 	maxBannerLines = 24 // of a record whose message follows on plain lines
@@ -38,6 +44,8 @@ type logLine struct {
 type report struct {
 	first, last int      // line indexes, inclusive
 	lines       []string // examined text, indentation kept
+	recent      []string // the latest lines past maxReportLines that are not kept
+	following   int      // lines still kept after an exception past maxReportLines
 	partial     bool
 
 	// segmentation state
@@ -247,6 +255,28 @@ func (r *report) detail(i int, t string) {
 	r.details = append(r.details, t)
 }
 
+// keep stores a line. head says that it starts, ends or links an exception.
+func (r *report) keep(raw string, head bool) {
+	switch {
+	case len(r.lines) < maxReportLines:
+		r.lines = append(r.lines, raw)
+		return
+	case len(r.lines) >= maxReportLines+maxEndLines:
+	case head:
+		r.lines = append(append(r.lines, r.recent...), raw)
+		r.recent, r.following = r.recent[:0], aroundHead
+	case r.following > 0:
+		r.lines = append(r.lines, raw)
+		r.following--
+	default:
+		if len(r.recent) == aroundHead {
+			r.recent = append(r.recent[:0], r.recent[1:]...)
+		}
+		r.recent = append(r.recent, raw)
+	}
+	r.partial = true
+}
+
 func (r *report) add(i int, raw, t string) {
 	r.last = i
 	exception := throwableHead.MatchString(t) || r.python && raw[0] != ' ' && raw[0] != '\t' && pythonExcept.MatchString(t)
@@ -258,11 +288,7 @@ func (r *report) add(i int, raw, t string) {
 	}
 	r.tail = max(r.tail-1, 0)
 	r.message = throwableHead.MatchString(t) || chainMarker.MatchString(t) || r.message && !frameStart.MatchString(t)
-	if len(r.lines) < maxReportLines {
-		r.lines = append(r.lines, raw)
-	} else {
-		r.partial = true
-	}
+	r.keep(raw, exception || chainMarker.MatchString(t) || pythonMarker.MatchString(t) || strings.HasPrefix(t, "Traceback (most recent call last):"))
 	switch {
 	case strings.HasPrefix(t, "Traceback (most recent call last):"):
 		r.python, r.pythonChain, r.expectThrowable = true, false, false

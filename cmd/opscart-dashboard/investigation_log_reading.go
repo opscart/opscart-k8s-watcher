@@ -115,6 +115,8 @@ func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidenc
 		out.omissions.Unread += parts[i].dropped
 		observed[i] = reading.Observations
 		out.Lines += reading.Lines
+		out.Examined += reading.Examined
+		out.Oversized += reading.Oversized
 		out.Recognized += reading.Recognized
 		out.Omitted += reading.Omitted + parts[i].dropped
 		out.Undated += reading.Undated

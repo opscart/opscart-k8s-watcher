@@ -9,6 +9,7 @@ import (
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/diageval"
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
@@ -100,6 +101,74 @@ func TestCredentialWordsReachNoOutput(t *testing.T) {
 	}
 	if want := len(messages) * len(layouts); excerpts != want {
 		t.Errorf("%d of %d logs produced an excerpt; the others showed nothing", excerpts, want)
+	}
+	assertNoPlanted(t, "page", h.page(t, store.IssueCrashLoop), plantedWords)
+	assertNoPlanted(t, "server log", h.logged.String(), plantedWords)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if data, err := os.ReadFile(h.dbPath + suffix); err == nil {
+			assertNoPlanted(t, "database"+suffix, string(data), plantedWords)
+		} else if suffix == "" {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A credential is withheld wherever it stands in a long record: before,
+// across and after the lengths at which the AI evidence and the local
+// analysis stop reading.
+func TestCredentialsInLongRecords(t *testing.T) {
+	const secret = "password=marmot-tapioca-quarrel"
+	h := newTraceLabHarness(t, traceTerminated, map[string]string{"opscart": "opscart"})
+	pad := func(n int) string { return strings.Repeat("harmless padding ", n/17+1)[:max(n, 0)] }
+	record := func(fields map[string]any) string {
+		data, _ := json.Marshal(fields)
+		return string(data)
+	}
+	forms := map[string]func(before, after string) []string{
+		"text": func(b, a string) []string { return []string{"ERROR cannot open ledger " + b + " " + secret + " " + a} },
+		"message": func(b, a string) []string {
+			return []string{record(map[string]any{"level": "error", "msg": "cannot open ledger " + b + " " + secret + " " + a})}
+		},
+		"escaped value": func(b, a string) []string {
+			return []string{record(map[string]any{"level": "error", "msg": "cannot open ledger", "error": b + ` partner refused {"password":"marmot \"tapioca\" quarrel"} ` + a})}
+		},
+		"trace": func(b, a string) []string {
+			frames := strings.Repeat("\tat com.example.Vault.open(Vault.java:41)\n", 1+len(b)/42)
+			return []string{record(map[string]any{"level": "error", "msg": "cannot open ledger", "stack": "com.example.LedgerException: ledger is closed\n" + frames + "Caused by: com.example.VaultException: refused " + secret + "\n" + a})}
+		},
+		"cause on one line": func(b, a string) []string {
+			return []string{record(map[string]any{"level": "error", "msg": b, "exception": "Example.LedgerException: ledger is closed ---> Example.VaultException: refused " + secret + "\n   at Example.Vault.Open() in /src/Vault.cs:line 41\n" + a})}
+		},
+		"cause as an object": func(b, a string) []string {
+			return []string{record(map[string]any{"level": "error", "msg": b, "exception": map[string]any{"Type": "Example.LedgerException", "Message": "ledger is closed",
+				"InnerException": map[string]any{"Type": "Example.VaultException", "Message": "refused " + secret, "StackTrace": "   at Example.Vault.Open() in /src/Vault.cs:line 41\n" + a}}})}
+		},
+		"adjacent lines": func(b, a string) []string {
+			return []string{"INFO vault opened with " + secret, "ERROR cannot open ledger " + b + a, "INFO vault opened with " + secret}
+		},
+	}
+	outbound := 0
+	for form, lines := range forms {
+		for _, limit := range []int{16 << 10, logsignal.MaxRecord} {
+			for place, at := range map[string]int{"before": limit - 600, "across": limit - 75, "after": limit + 200} {
+				for _, after := range []int{0, 40, 2000} {
+					name := fmt.Sprintf("%s/%d/%s/%d", form, limit, place, after)
+					log := lines(pad(at), pad(after))
+					h.srv.podLogReader = kubeletLogReader(map[string][]byte{traceLatestRun: []byte(stamped(log...))}, func(bool) { h.reads++ })
+					for _, accept := range []string{"", "text/html"} {
+						assertNoPlanted(t, name+" local answer", h.analyze(store.IssueCrashLoop, "current", traceLatestRun, accept).Body.String(), plantedWords)
+					}
+					if after == 40 {
+						sent, _ := outboundFor(t, name, log...)
+						assertNoPlanted(t, name+" preview or request", sent, plantedWords)
+						outbound++
+					}
+				}
+			}
+		}
+	}
+	if outbound != len(forms)*6 {
+		t.Errorf("%d provider requests were checked", outbound)
 	}
 	assertNoPlanted(t, "page", h.page(t, store.IssueCrashLoop), plantedWords)
 	assertNoPlanted(t, "server log", h.logged.String(), plantedWords)

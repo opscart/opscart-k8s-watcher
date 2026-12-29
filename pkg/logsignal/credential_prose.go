@@ -151,7 +151,7 @@ func maskWords(text string) string {
 		if end < 0 {
 			end = len(text)
 		}
-		if address := addressHead.FindStringIndex(text); address != nil && address[0] == 0 {
+		if addressStart.MatchString(text) {
 			// An address has its own rules for user information and queries.
 			if end = strings.IndexAny(text, " \t\"'<>"); end < 0 {
 				end = len(text)

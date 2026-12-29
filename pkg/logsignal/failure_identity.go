@@ -2,7 +2,6 @@ package logsignal
 
 import (
 	"hash/maphash"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -168,7 +167,7 @@ func (f failure) attempted() string {
 	return ""
 }
 
-var attemptPhrase = regexp.MustCompile(`(?i)\b(?:failed to|unable to|could ?not|couldn't|cannot|can't)\s+([a-z]{2,24})\s+(?:(?:the|a|an)\s+)?([a-z]{2,24})(?:[\s:,;.]|$)`)
+var attemptPhrase = withWords(`(?i)\b(?:failed to|unable to|could ?not|couldn't|cannot|can't)\s+([a-z]{2,24})\s+(?:(?:the|a|an)\s+)?([a-z]{2,24})(?:[\s:,;.]|$)`, "failed to", "unable to", "could", "cannot", "can't")
 
 // operationClass is the verb by which an attempt and its later success are
 // the same operation.

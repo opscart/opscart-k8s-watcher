@@ -240,7 +240,7 @@ func lastCut(lines []logLine) int {
 
 // productText is a record of work the application exists to do, unlike one
 // that says it loaded, initialized or completed something while starting.
-var productText = regexp.MustCompile(`\b(?:served|processed|handled|committed|published|accepted|delivered)\b`)
+var productText = withWords(`\b(?:served|processed|handled|committed|published|accepted|delivered)\b`, "served", "processed", "handled", "committed", "published", "accepted", "delivered")
 
 // extraction is what one read reports about failures: found counts the
 // distinct ones. All of it stays in memory; what is presented is chosen from
@@ -284,7 +284,7 @@ func readReport(lines []string) (failure, bool) {
 		return raisedFailure(maskReport(lines)) // an exit report names its exception whatever its level
 	}
 	lines = maskReport(lines)
-	f, ok := textFailure(lines)
+	f, ok := textFailure(inlineCauses(lines))
 	if !ok && own {
 		f, ok = rejectedValue(strings.TrimSpace(lines[0]))
 	}
