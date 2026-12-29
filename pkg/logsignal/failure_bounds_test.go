@@ -46,7 +46,7 @@ func TestFailureBounds(t *testing.T) {
 				t.Errorf("%+v", fs)
 			}
 		}},
-		{"over-long lines", []byte(stamp(0, "2026-12-21 10:00:00.000 ERROR [main] c.e.Big : Failed to load Catalog: "+strings.Repeat("LONGSECRET", 4<<10)) +
+		{"over-long lines", []byte(stamp(0, "2026-12-21 10:00:00.000 ERROR [main] c.e.Big : Failed to load Catalog: "+strings.Repeat("LONGSECRET", 7<<10)) +
 			stamp(1, strings.Repeat("x", 1<<20)) +
 			stamp(2, "2026-12-21 10:00:02.000 ERROR [main] c.e.Small : Failed to load PriceList: price list not found")),
 			func(t *testing.T, r Reading, fs []investigation.Observation) {
@@ -54,6 +54,13 @@ func TestFailureBounds(t *testing.T) {
 					t.Errorf("omitted %d failures %+v", r.Omitted, fs)
 				}
 			}},
+		{"longest records, a word for a credential in each", fill(readLimit, func(i int) []string {
+			return []string{"ERROR Failed to open ledger: password was refused " + strings.Repeat("the value of a key: is b=c, ", 2200)}
+		}), func(t *testing.T, r Reading, fs []investigation.Observation) {
+			if len(fs) != 1 || r.Oversized != 0 {
+				t.Errorf("oversized %d failures %+v", r.Oversized, fs)
+			}
+		}},
 		{"a 1000-deep exception chain", []byte(stampAll(deep)), func(t *testing.T, r Reading, fs []investigation.Observation) {
 			if len(fs) != 1 || !fs[0].Detail.Failure.Partial || fs[0].Detail.Failure.Chain > maxReportLines {
 				t.Errorf("%+v", fs)

@@ -195,7 +195,7 @@ func TestObserveEmptyAndTruncated(t *testing.T) {
 	if got := Observe([]byte(strings.TrimSuffix(complete, "\n")), r); len(got.Observations) != 2 || got.Omitted != 0 {
 		t.Fatalf("read without a final newline %+v", got)
 	}
-	long := stamp(3, failure+" pad="+strings.Repeat("x", MaxLine))
+	long := stamp(3, failure+" pad="+strings.Repeat("x", MaxRecord))
 	if got := Observe([]byte(long+stamp(4, failure)), r); len(got.Observations) != 1 || got.Omitted != 1 {
 		t.Fatalf("over-long line %+v", got)
 	}

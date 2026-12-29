@@ -86,6 +86,7 @@ func diagnoseCombined(ctx context.Context, subject investigation.Target, ev kube
 				cov := *read.coverage
 				cov.Unranked = unrankedFailures(reading.selection, reading.earlier)
 				cov.EarlierLeads = reading.endUnseen && !cov.NewestUnverified
+				cov.skip(reading.Oversized, reading.Examined)
 				d.Coverage = &cov
 			}
 			checks := environmentChecks(ev, obs)

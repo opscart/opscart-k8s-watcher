@@ -132,6 +132,10 @@ The status of the current run is never applied to an earlier one.
 
 `logCoverage` holds counts, times and codes, never log text. "Complete available log" is not complete execution history: when the first record is 5 minutes or more after the run's start, the panel gives the interval and does not call it rotation.
 
+**Record length.** Local analysis reads records of up to 64 KiB (`logsignal.MaxRecord`), measured without the kubelet timestamp and the line ending. A longer record is counted in `oversized_records` and skipped, and the panel says so; the other records are still analyzed, and a recovery after a skipped record stays unknown. Readiness and AI excerpts keep the 16 KiB limit (`logsignal.MaxLine`).
+
+**Long reports.** One failure report keeps its first 400 lines, and up to 200 later lines around exception heads and cause markers. A report that loses lines stays marked partial.
+
 ## Cost
 
 p50 / p95 of one analysis on an Apple M1 Pro, 100 samples after 5 warm-up runs. Synthetic runs read from memory; live runs use `opscart-di05a` and the production client.
@@ -143,13 +147,32 @@ p50 / p95 of one analysis on an Apple M1 Pro, 100 samples after 5 warm-up runs. 
 | Tail reached its cap, 2.4 MB | 3 | 804 / 965 ms | 1.25 / 2.08 s |
 | 5,000 error records, 2.1 MB | 2 | 1.16 / 1.45 s | not measured |
 
-Before D1, one 200-line read took 2 to 94 ms at p50 on the same synthetic logs. Nearly all the added time is the classifier's pattern matching over the larger window; it allocates 35 to 60 MB per analysis. That is the cumulative total, not memory held at one time.
+These are the D1 figures. D2.3 runs a pattern only on text that holds a word the pattern requires. Two analyses at a time in a container with 0.5 CPU and 256 MiB, 870 ms of simulated API delay per read:
+
+| Log | P1 p50 / p95 | D2.3 p50 / p95 |
+|---|---|---|
+| 5,000 error records (60 requests) | 9.39 / 10.01 s | 4.68 / 4.80 s |
+| Tail reached its cap (12 requests) | 7.80 / 8.41 s | 3.61 / 3.72 s |
+| Many hosts (12 requests) | 4.39 / 4.61 s | 3.12 / 3.30 s |
+| 64 KiB records (12 requests) | skipped | 2.99 / 3.11 s |
+| 64 KiB failure records, synthetic worst case (12 requests) | skipped | 7.90 / 8.31 s |
+
+The same container against `opscart-di05a`, real log reads and no added delay:
+
+| Log | P1 p50 / p95 | D2.3 p50 / p95 |
+|---|---|---|
+| 5,000 error records (60 requests) | 6.31 / 6.70 s | 2.50 / 2.69 s |
+| Tail reached its cap (30 requests) | 4.28 / 4.81 s | 0.89 / 1.18 s |
+| Many hosts (30 requests) | 2.30 / 2.48 s | 1.29 / 1.51 s |
+| Small log (30 requests) | 67 / 91 ms | 18 / 54 ms |
+
+Before D1, one 200-line read took 2 to 94 ms at p50 on the same synthetic logs. Nearly all the time D1 added was the classifier's pattern matching over the larger window; it allocates 35 to 60 MB per analysis. That is the cumulative total, not memory held at one time.
 
 ## Concurrency
 
 At most **two analyses run at once in the process**, all clusters together. Another request is refused at once with 429 and is not queued. Before this bound the limit was two per cluster, so the total grew with the number of clusters.
 
-Bursts of N analyses in different clusters, three-request log (2.4 MB), log reads from memory. The container had the Helm chart's default limits (500m CPU, 256 MiB). War Room page requests and scans of 1,000 pods ran alongside.
+The table was measured for D1, before the D2.3 speedup. Bursts of N analyses in different clusters, three-request log (2.4 MB), log reads from memory. The container had the Helm chart's default limits (500m CPU, 256 MiB). War Room page requests and scans of 1,000 pods ran alongside.
 
 | N | p50 / p95 before | Over 10 s | Peak RSS / heap | p50 / p95 with the bound | Over 10 s | Peak RSS / heap |
 |---|---|---|---|---|---|---|
@@ -177,7 +200,6 @@ With the bound, latency is that of the analyses accepted. The process used 76 to
 
 | Case | Behavior today | Planned |
 |---|---|---|
-| Records above 16 KiB (`logsignal.MaxLine`) | Counted, not interpreted; recovery after one is unknown | D2.3, D2.5 |
-| Pattern-matching cost | Nearly all analysis time (Cost, Concurrency) | D2.3 |
+| Records above 64 KiB (`logsignal.MaxRecord`) | Counted, not interpreted; recovery after one is unknown | D2.5 |
 
 The approved scenarios, including the 50,000-line case with its three recovery outcomes, are in `investigation_selection_test.go`.

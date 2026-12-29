@@ -31,17 +31,17 @@ var (
 
 	statedCode = []struct {
 		needs string // any of these; the pattern matches nothing without one
-		re    *regexp.Regexp
+		re    wordPattern
 	}{
-		{digits, regexp.MustCompile(`^\W*([A-Z]{1,10}-?\d{3,8})\b`)},
-		{digits, regexp.MustCompile(`: ([A-Z]{2,10}-?\d{4,8}): `)},
-		{"(", regexp.MustCompile(`\(([A-Za-z][A-Za-z0-9]{3,63})\) when calling`)},
-		{"", regexp.MustCompile(`\bapi error ([A-Z][A-Za-z0-9]{3,63}):`)},
-		{"", regexp.MustCompile(`(?i)\bsqlstate[:=]?\s*\[?([0-9A-Z]{5})\b`)},
-		{"", regexp.MustCompile(`(?i)\b(?:err(?:or)?[ _-]?(?:code|number)|reply-code)\s*[:=]?\s*'?([A-Za-z0-9_]{2,40})\b`)},
-		{digits, regexp.MustCompile(`(?i)\bcode[:=]\s*'?(\d{2,6})\b`)},
-		{"", regexp.MustCompile(`^\W*([A-Z][A-Z_]{4,40})\s*[-:]?\s+[a-z"']`)},
-		{"E", regexp.MustCompile(`\b(E[A-Z]{4,20})\b[: ]`)},
+		{digits, withWords(`^\W*([A-Z]{1,10}-?\d{3,8})\b`)},
+		{digits, withWords(`: ([A-Z]{2,10}-?\d{4,8}): `)},
+		{"(", withWords(`\(([A-Za-z][A-Za-z0-9]{3,63})\) when calling`, "when calling")},
+		{"", withWords(`\bapi error ([A-Z][A-Za-z0-9]{3,63}):`, "api error ")},
+		{"", withWords(`(?i)\bsqlstate[:=]?\s*\[?([0-9A-Z]{5})\b`, "sqlstate")},
+		{"", withWords(`(?i)\b(?:err(?:or)?[ _-]?(?:code|number)|reply-code)\s*[:=]?\s*'?([A-Za-z0-9_]{2,40})\b`, "code", "number")},
+		{digits, withWords(`(?i)\bcode[:=]\s*'?(\d{2,6})\b`, "code")},
+		{"", withWords(`^\W*([A-Z][A-Z_]{4,40})\s*[-:]?\s+[a-z"']`)},
+		{"E", withWords(`\b(E[A-Z]{4,20})\b[: ]`)},
 	}
 	errorNumber = regexp.MustCompile(`^(?:[A-Z]{1,10}-?\d{3,8}|\d{2,6})$`)
 	labelCode   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{2,63}$`)
@@ -50,7 +50,7 @@ var (
 
 	// plainHost is an address without a scheme: a host with a port, or the
 	// name after a word that introduces one.
-	plainHost = regexp.MustCompile(`(?:^|[\s"'(@=])((?:\d{1,3}\.){3}\d{1,3}|[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+):\d{2,5}\b|\b(?:ENOTFOUND|EAI_AGAIN|lookup|host|server at|target)[\s=]+["']?([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+)`)
+	plainHost = withWords(`(?:^|[\s"'(@=])((?:\d{1,3}\.){3}\d{1,3}|[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+):\d{2,5}\b|\b(?:ENOTFOUND|EAI_AGAIN|lookup|host|server at|target)[\s=]+["']?([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+)`, ":0", ":1", ":2", ":3", ":4", ":5", ":6", ":7", ":8", ":9", "ENOTFOUND", "EAI_AGAIN", "lookup", "host", "server at", "target")
 	codeFile  = regexp.MustCompile(`\.(?:go|java|kt|py|js|ts|mjs|cs|rs|rb|php|c|cc|cpp|h|sh|conf|yaml|yml|json|toml|xml|ini)$`)
 
 	// namedThing is a quoted name, a path or a setting key.
@@ -59,7 +59,7 @@ var (
 	// statedStatus is an HTTP status given as the outcome.
 	statedStatus = regexp.MustCompile(`(?i)\b(?:status|code|http|answered|returned|response)\b\D{0,12}\b[45]\d\d\b|\b[45]\d\d (?:[A-Z]|status)`)
 	// attempt is a statement of what could not be done, whatever the verb.
-	attempt = regexp.MustCompile(`(?i)\b(?:failed to|unable to|could ?not|couldn't|cannot|can't)\s+[a-z]{2,}\b`)
+	attempt = withWords(`(?i)\b(?:failed to|unable to|could ?not|couldn't|cannot|can't)\s+[a-z]{2,}\b`, "failed to", "unable to", "could", "cannot", "can't")
 	// notResource are words in a compound label that describes the failure.
 	notResource = map[string]bool{"error": true, "err": true, "exception": true, "failed": true, "failure": true, "invalid": true,
 		"not": true, "denied": true, "code": true, "unauthorized": true, "forbidden": true, "unsupported": true, "status": true}

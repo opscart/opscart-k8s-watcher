@@ -1,6 +1,7 @@
 package logsignal
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -116,8 +117,7 @@ func TestFailureFormats(t *testing.T) {
 			"Traceback (most recent call last):",
 			`  File "/srv/app/main.py", line 3, in <module>`,
 			"app.errors.StartupAborted: could not start worker"},
-			want{exception: "ConnectionRefusedError", outer: "app.errors.StartupAborted", chain: 2,
-				condition: investigation.ConditionRefused, subject: "connection", file: "db.py", line: 12}},
+			want{exception: "app.errors.StartupAborted", chain: 2, operation: "start_worker", file: "main.py", line: 3, uncaught: true}},
 		{"python first exception without a reason", []string{
 			"Traceback (most recent call last):",
 			`  File "/srv/ferry/slots.py", line 8, in take`,
@@ -472,5 +472,54 @@ func TestFailureBoundaries(t *testing.T) {
 	cut := Observe([]byte(data[:len(data)-5]), r)
 	if n := len(cut.Observations); n != 2 || !cut.Observations[1].Detail.Failure.Partial || cut.Observations[0].Detail.Failure.Partial {
 		t.Fatalf("cut read %+v", cut.Observations)
+	}
+}
+
+// Python says how two tracebacks are linked. A direct cause explains the
+// failure; an exception that was being handled does not, and the final one is
+// shown with its own reason and location.
+func TestPythonChainLinks(t *testing.T) {
+	const during, direct = "During handling of the above exception, another exception occurred:", "The above exception was the direct cause of the following exception:"
+	tb := func(file string, exception ...string) []string {
+		return append([]string{"Traceback (most recent call last):", `  File "/srv/app/` + file + `", line 7, in run`, "    run()"}, exception...)
+	}
+	key, refused := tb("settings.py", "KeyError: 'region'"), tb("db.py", "ConnectionRefusedError: [Errno 111] Connection refused")
+	pool, start := tb("pool.py", "RuntimeError: database pool exhausted"), tb("main.py", "app.StartupError: worker did not start")
+	bare, cut := tb("main.py", "app.StartupError"), tb("cut.py")
+	for _, c := range []struct {
+		name                                  string
+		parts                                 []any
+		exception, reason, file, outer, inner string
+	}{
+		{"one", []any{pool}, "RuntimeError", "database pool exhausted", "pool.py", "", ""},
+		{"handled", []any{key, during, pool}, "RuntimeError", "database pool exhausted", "pool.py", "", "KeyError"},
+		{"direct cause", []any{refused, direct, start}, "ConnectionRefusedError", "[Errno 111] Connection refused", "db.py", "app.StartupError", ""},
+		{"handled, then direct cause", []any{key, during, refused, direct, start}, "ConnectionRefusedError", "[Errno 111] Connection refused", "db.py", "app.StartupError", "KeyError"},
+		{"direct cause, then handled", []any{refused, direct, start, during, pool}, "RuntimeError", "database pool exhausted", "pool.py", "", "ConnectionRefusedError"},
+		{"handled twice", []any{key, during, refused, during, pool}, "RuntimeError", "database pool exhausted", "pool.py", "", "KeyError"},
+		{"the final one has no message", []any{refused, during, bare}, "app.StartupError", "", "main.py", "", "ConnectionRefusedError"},
+		{"a traceback between without an exception", []any{key, during, cut, direct, pool}, "RuntimeError", "database pool exhausted", "pool.py", "", "KeyError"},
+	} {
+		var lines []string
+		for _, p := range c.parts {
+			if s, ok := p.(string); ok {
+				lines = append(lines, "", s, "")
+			} else {
+				lines = append(lines, p.([]string)...)
+			}
+		}
+		record, _ := json.Marshal(map[string]string{"level": "ERROR", "message": "job failed", "exc_info": strings.Join(lines, "\n")})
+		for form, records := range map[string][]string{"lines": lines, "json": {string(record)}} {
+			got := failures(t, records...)
+			if len(got) != 1 {
+				t.Errorf("%s, %s: %d failures", c.name, form, len(got))
+				continue
+			}
+			d := got[0].Detail
+			if f := d.Failure; d.Exception != c.exception || f.Reported.Text != c.reason && c.reason != "" || d.File != c.file || f.Outer != c.outer || f.Inner != c.inner ||
+				strings.Contains(f.Reported.Text, "region") {
+				t.Errorf("%s, %s: %s %q in %s, outer %q, inner %q", c.name, form, d.Exception, f.Reported.Text, d.File, f.Outer, f.Inner)
+			}
+		}
 	}
 }

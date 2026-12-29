@@ -9,24 +9,25 @@ import (
 // These expressions only decide which fixed counter to increment. Captured
 // text is never retained or returned.
 var (
-	applicationStarted = regexp.MustCompile(`\bstarted\s+[a-z][a-z0-9.$_-]*application\s+in\s+[0-9]+(?:\.[0-9]+)?\s+seconds?\b|\bapplication\s+started\s+successfully\b`)
-	serverStarted      = regexp.MustCompile(`\b(?:server|tomcat|jetty|netty|undertow)\s+started\s+on\s+ports?\b`)
-	readyForTraffic    = regexp.MustCompile(`\bready\s+to\s+accept\s+connections\b`)
-	gracefulShutdown   = regexp.MustCompile(`\bgraceful\s+shutdown\b|\bshutting\s+down\s+gracefully\b`)
-	severityField      = regexp.MustCompile(`(?:^|[\s,{])"?(?:level|severity|log_level|loglevel)"?\s*[=:]\s*"?(error|warn|warning|info|debug|trace|fatal|critical)"?(?:[\s,}]|$)`)
+	applicationStarted = withWords(`\bstarted\s+[a-z][a-z0-9.$_-]*application\s+in\s+[0-9]+(?:\.[0-9]+)?\s+seconds?\b|\bapplication\s+started\s+successfully\b`, "started")
+	serverStarted      = withWords(`\b(?:server|tomcat|jetty|netty|undertow)\s+started\s+on\s+ports?\b`, "started")
+	readyForTraffic    = withWords(`\bready\s+to\s+accept\s+connections\b`, "accept")
+	gracefulShutdown   = withWords(`\bgraceful\s+shutdown\b|\bshutting\s+down\s+gracefully\b`, "graceful")
+	severityField      = withWords(`(?:^|[\s,{])"?(?:level|severity|log_level|loglevel)"?\s*[=:]\s*"?(error|warn|warning|info|debug|trace|fatal|critical)"?(?:[\s,}]|$)`, "level", "severity")
 	severityPrefix     = regexp.MustCompile(`^\s*(?:\d{4}-\d{2}-\d{2}(?:[t ]\S+)?\s+|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s+)?(?:\[[^]]+\]\s+)?\[?(error|warn|warning|info|debug|trace|fatal|critical)\]?(?:\s|$)`)
 )
 
 // lifecycle returns the startup and shutdown categories of one lowercased line.
-func lifecycle(line []byte) []Category {
+func lifecycle(lower []byte) []Category {
+	line := string(lower)
 	var categories []Category
-	if applicationStarted.Match(line) || readyForTraffic.Match(line) {
+	if applicationStarted.MatchString(line) || readyForTraffic.MatchString(line) {
 		categories = append(categories, ApplicationStartup)
 	}
-	if serverStarted.Match(line) {
+	if serverStarted.MatchString(line) {
 		categories = append(categories, ServerStartup)
 	}
-	if gracefulShutdown.Match(line) {
+	if gracefulShutdown.MatchString(line) {
 		categories = append(categories, GracefulShutdown)
 	}
 	return categories

@@ -104,7 +104,7 @@ type FailureDetail struct {
 	Unlabelled bool
 	Continued  bool // the application reported ordinary work after it
 	// Inner is the exception type the reported one was raised after or from,
-	// when that one carries no reason of its own.
+	// when that one carries no reason of its own or was only being handled.
 	Inner string
 	// Unmarked: its record carries no level, and the run it was read from had
 	// not failed on its own.

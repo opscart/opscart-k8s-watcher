@@ -14,6 +14,12 @@ import (
 // kept, since the diagnostic rules read the latest failure.
 const MaxObservations = 32
 
+// MaxRecord is the longest record local analysis reads: the application's
+// own bytes, without the kubelet timestamp and the line ending. A longer one
+// is skipped and counted, never read by a part. The AI evidence paths have
+// limits of their own.
+const MaxRecord = 64 << 10
+
 // Read describes one bounded log read of one container run that the caller
 // already made under its own log access rules.
 type Read struct {
@@ -51,10 +57,12 @@ const (
 // Reading is what Observe recognized in one read. Counts carry no content.
 type Reading struct {
 	Observations []investigation.Observation
-	Lines        int // lines examined
+	Lines        int // lines in the read
+	Examined     int // records whose text was read
+	Oversized    int // records longer than MaxRecord, skipped and counted in Omitted
 	Recognized   int // failures recognized, including any beyond MaxObservations
 	// Omitted counts records that might be failures but cannot be classified
-	// safely, over-long lines, a cut last line and recognized failures beyond
+	// safely, oversized records, a cut last line and recognized failures beyond
 	// MaxObservations. Coverage is partial whenever it is not zero.
 	Omitted int
 	// Output is the run's last output, sanitized and uninterpreted, when it
@@ -122,16 +130,18 @@ func Examine(ctx context.Context, data []byte, r Read) (*Examination, error) {
 			break
 		}
 		out.Lines++
-		if len(line)+1 > MaxLine {
-			out.Omitted++
-			lines = append(lines, logLine{cut: true})
-			continue
-		}
 		line = bytes.TrimSuffix(line, []byte("\r"))
 		at, msg, dated := SplitTimestamp(line)
 		if !dated {
 			msg = line
 		}
+		if len(msg) > MaxRecord {
+			out.Omitted++
+			out.Oversized++
+			lines = append(lines, logLine{cut: true})
+			continue
+		}
+		out.Examined++
 		o, v := recognize(msg)
 		lines = append(lines, logLine{text: string(msg), at: at, dated: dated, claimed: v == Signal, unclear: v == Omitted})
 		if v != Signal {

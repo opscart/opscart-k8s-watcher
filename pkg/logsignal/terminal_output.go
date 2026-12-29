@@ -47,7 +47,7 @@ var (
 	// progressText is ordinary work, which says nothing about a failure.
 	progressText = regexp.MustCompile(`(?i)\b(?:open(?:ed|ing)|load(?:ed|ing)|read(?:ing)?|queued|start(?:ed|ing|up)|boot(?:ed|ing)?|connect(?:ed|ing)|request(?:ed|ing)|check(?:ed|ing)|ready|receiv(?:ed|ing)|process(?:ed|ing)|listening|serving|served|register(?:ed|ing)|initiali[sz]\w+|posted|declaring|importing|imported|warming|accepted|version|welcome|using|fetch(?:ed|ing)|scann(?:ed|ing)|complete[d]?|succe\w+|render(?:ed|ing)|sync(?:ed|ing)|v?\d+\.\d+(?:\.\d+)? ready|answer from)\b|\bok(?:=true)?$`)
 	// carriesOn is an application's statement that it goes on after a failure.
-	carriesOn = regexp.MustCompile(`(?i)\b(?:carrying|going|moving|press\w*) on\b|\b(?:continuing|proceeding|starting|running) (?:without|anyway|with (?:the )?(?:default|cached|previous|last|stale|reduced|limited))\b|\b(?:is|are|was) (?:optional|not required|non-?(?:fatal|critical|essential))\b|\bnon-?fatal\b|\bfalling back\b|\busing (?:the )?(?:defaults?|cached|fallback|last known|previous)\b|\bdegraded mode\b|\bskipping (?:it|this|that)\b`)
+	carriesOn = withWords(`(?i)\b(?:carrying|going|moving|press\w*) on\b|\b(?:continuing|proceeding|starting|running) (?:without|anyway|with (?:the )?(?:default|cached|previous|last|stale|reduced|limited))\b|\b(?:is|are|was) (?:optional|not required|non-?(?:fatal|critical|essential))\b|\bnon-?fatal\b|\bfalling back\b|\busing (?:the )?(?:defaults?|cached|fallback|last known|previous)\b|\bdegraded mode\b|\bskipping (?:it|this|that)\b`, "ing on", "press", "continuing", "proceeding", "starting", "running", "optional", "not required", "non", "falling back", "using ", "degraded mode", "skipping ")
 	// boilerplate are lines about help, licences and runtimes.
 	boilerplate = regexp.MustCompile(`(?i)^(?:usage|note|hint|tip)\b\s*:|\bfor more (?:information|details)\b|--help\b|^node\.js v\d|\bcopyright\b|\(c\) |\bwarranty\b|\bstack ?trace\b|^full (?:log|report)\b`)
 	// closingProblem widens problem with the plain words by which a program
@@ -230,7 +230,7 @@ func (s *Sanitizer) excerpt(output []closingLine) investigation.ReportedReason {
 }
 
 // workText is a record of ordinary work done.
-var workText = regexp.MustCompile(`\b(?:serving|served|processed|handled|completed|committed|published|accepted|listening|ready|started|loaded|loading)\b`)
+var workText = withWords(`\b(?:serving|served|processed|handled|completed|committed|published|accepted|listening|ready|started|loaded|loading)\b`, "serving", "served", "processed", "handled", "completed", "committed", "published", "accepted", "listening", "ready", "started", "loaded", "loading")
 
 // workRecord is a record that says it did ordinary work. done marks the ones
 // that report the application started; any other may still state a problem.

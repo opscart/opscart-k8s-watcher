@@ -87,14 +87,26 @@ func structuredFailure(header string) (f failure, ok, structured bool) {
 	if sev == severityInformational || typ == "" && errText == "" && stack == "" && sev != severityError {
 		return failure{}, false, true // an informational record is never a failure, stack or not
 	}
+	causes, nested := nestedCauses(header)
 	switch {
+	case nested:
+		f, ok = textFailure(causes)
 	case stack != "":
-		f, ok = textFailure(strings.Split(stack, "\n"))
+		report := strings.Split(stack, "\n")
+		if headed, only := headedStack(typ, errText, report); only {
+			f, ok = textFailure(inlineCauses(headed))
+		}
+		if !ok {
+			f, ok = textFailure(inlineCauses(report))
+		}
+		if c := labelledCode(report); c != "" {
+			f.code = c
+		}
 	case typ != "":
 		f = failure{kind: investigation.KindException, exception: safeType(typ), chain: 1, selected: errText}
 		ok = f.exception != ""
 	case len(splitHeads(errText)) > 0:
-		f, ok = chainFailure([]string{errText})
+		f, ok = chainFailure(inlineCauses([]string{errText}))
 	}
 	if !ok && errText == "" {
 		errText = printed // a message of several lines, not a trace
