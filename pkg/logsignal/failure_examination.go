@@ -19,7 +19,8 @@ type Examination struct {
 	x        extraction
 	requests *requestGroups
 	records  []RecordRef // of every line
-	reading  Reading     // what does not depend on the selection
+	lines    []logLine
+	reading  Reading // what does not depend on the selection
 	unread   int
 }
 

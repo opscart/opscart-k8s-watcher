@@ -166,7 +166,7 @@ func Examine(ctx context.Context, data []byte, r Read) (*Examination, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	e.records = make([]RecordRef, len(lines))
+	e.lines, e.records = lines, make([]RecordRef, len(lines))
 	for i, l := range lines {
 		e.records[i] = refTo(lines, i)
 		if l.unclear && !l.read {

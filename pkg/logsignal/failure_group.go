@@ -151,8 +151,9 @@ func newFailureGroups(names *Identities, s *successes) *failureGroups {
 		classes: map[failureKind]*failureClass{}, seen: map[uint64]bool{}}
 }
 
-// add counts the report f, whose first line is header.
-func (g *failureGroups) add(f failure, header string) {
+// add counts the report f, whose first line is header, and returns the key
+// of its pattern.
+func (g *failureGroups) add(f failure, header string) uint64 {
 	g.reports++
 	f.judge()
 	parts, host := f.identifying()
@@ -210,6 +211,7 @@ func (g *failureGroups) add(f failure, header string) {
 	if len(g.list) > maxFailureGroups {
 		g.evict()
 	}
+	return p.key
 }
 
 func (g *failureGroup) work(worker uint64, line int) {

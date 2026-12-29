@@ -190,7 +190,7 @@ func extractFailures(ctx context.Context, lines []logLine, read Read) (x extract
 		}
 		f.blocked = f.waits(text)
 		f.terminal = f.uncaught || endsProgram(r.lines[0], text)
-		x.groups.add(f, r.lines[0])
+		x.spans = append(x.spans, reportSpan{r.first, r.last, x.groups.add(f, r.lines[0])})
 	}
 	x.kept = x.groups.failures()
 	x.settle(nil, false)
@@ -250,6 +250,7 @@ type extraction struct {
 	cut        int       // last line that could not be read, -1 without one
 	kept       []failure // every one that could be presented
 	found      int
+	spans      []reportSpan // of every report in kept's groups, also dropped ones
 	probes     probeRecords
 	output     []closingLine
 	groups     *failureGroups
