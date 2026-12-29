@@ -47,9 +47,11 @@ func chooseFailureBlocks(blocks []*openBlock, known logFailures) failureSelectio
 	selection.Ambiguous = total > 1
 	selection.OmittedBlocks = total - len(kept)
 	switch {
-	case len(outcomes) == 0:
 	case total > 0:
-		kept = append(kept, outcomes[len(outcomes)-1])
+		if last := lastOutcome(blocks, kept); last != nil {
+			kept = append(kept, last)
+		}
+	case len(outcomes) == 0:
 	case known.leadOnly || selection.Settled > 0:
 		// It would be read as the outcome of a failure that is not shown.
 	default:
@@ -61,6 +63,26 @@ func chooseFailureBlocks(blocks []*openBlock, known logFailures) failureSelectio
 		selection.Blocks = append(selection.Blocks, b.compact(leads[b]))
 	}
 	return selection
+}
+
+// lastOutcome is the log's last line on how a process ended, unless a kept
+// block holds it. It may have ended a report that is left out, such as the
+// repeat of one that is kept.
+func lastOutcome(blocks, kept []*openBlock) *openBlock {
+	for _, b := range slices.Backward(blocks) {
+		if b.outcome {
+			return b
+		}
+		n := len(b.causes) - 1
+		if n < 0 || !terminationEnd.MatchString(b.causes[n]) {
+			continue
+		}
+		if slices.Contains(kept, b) {
+			return nil
+		}
+		return &openBlock{start: b.causePos[n], end: b.causePos[n], topFrame: []string{""}, header: b.causes[n], outcome: true}
+	}
+	return nil
 }
 
 func firstAndLatest(blocks []*openBlock, n int) []*openBlock {

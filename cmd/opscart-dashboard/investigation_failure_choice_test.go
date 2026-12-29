@@ -43,6 +43,10 @@ func TestExcerptHoldsTheFailure(t *testing.T) {
 		{"rust", "thread 'main' panicked at src/store.rs:88:14:\ncannot open ledger: permission denied\nnote: run with `RUST_BACKTRACE=1`", "src/store.rs:88:14:\ncannot open ledger: permission denied", "BACKTRACE"},
 		{"spring report", "2026-12-29 10:00:01.000 ERROR 1 --- [main] o.s.b.d.LoggingFailureAnalysisReporter :\n\n***************************\nAPPLICATION FAILED TO START\n***************************\n\nDescription:\n\nWeb server failed to start. Port 8080 was already in use.\n\nAction:\n\nStop the other process.",
 			"server failed to start. Port 8080 was already in use.", "****"},
+		{"go flag", "flag provided but not defined: -enable-cache\nUsage of /bin/orders:\n  -config string\n    \tconfiguration file", "flag provided but not defined: -enable-cache", "Usage"},
+		{"go flag value", "invalid value \"ten\" for flag -workers: parse error\nUsage of /bin/orders:\nexited with code 2", ": parse error\nUsage of /bin/orders:\nexited with code 2", "\x00"},
+		{"rake", "rake aborted!\nNo such file or directory @ rb_sysopen - config/schedule.yml\n/app/Rakefile:4:in `<top (required)>'\n(See full trace by running task with --trace)", "No such file or directory @ rb_sysopen - config/schedule.yml", "full trace"},
+		{"exit after a repeat", strings.Repeat("ERROR orders export failed: timeout\n", 3) + "exited with code 1", "ERROR orders export failed: timeout\nexited with code 1", "\x00"},
 		{"npm script", "> orders@1.0.0 start\nnpm ERR! Missing script: \"serve\"\nnpm ERR! A complete log of this run can be found in:\nnpm ERR!     /root/.npm/_logs/debug.log", "Missing script: \"serve\"", "_logs"},
 		{"npm code", "npm error code ENOENT\nnpm error path /app/package.json\nnpm error errno -2\nnpm error enoent Could not read package.json: no such file or directory\nnpm error enoent This is related to npm not being able to find a file.", "Could not read package.json: no such file or directory", "This is"},
 		{"npm after the program", "Error: Cannot find module 'express'\n    at Module.load (node:internal:1:2)\nnpm ERR! code ELIFECYCLE\nnpm ERR! errno 1\nnpm ERR! Exit status 1", "Cannot find module 'express'", "ELIFECYCLE"},
@@ -79,6 +83,8 @@ func TestSelectedFormsHideCredentials(t *testing.T) {
 		"fail: Contoso.Orders.Worker[0]\n      Login failed for Password=sunshine;Server=db\n      System.Exception: sunshine was refused",
 		"thread 'main' panicked at src/store.rs:88:14:\ncannot log in: token: sunshine", "ERROR startup failed\ncom.example.Refused: secret=sunshine is wrong\n\tat a.B.c(B.java:1)\nCaused by: com.example.Bad: sunshine",
 		"2026-12-29 10:00:01.000 ERROR 1 --- [main] o.s.b.d.LoggingFailureAnalysisReporter :\n\nDescription:\n\nCould not bind spring.datasource.password=sunshine\n\nAction:\n\nFix it",
+		"invalid value \"sunshine\" for flag -token: parse error\nUsage of /bin/orders:\nexited with code 2", "PASSWORD=sunshine\nflag provided but not defined: -sunshine",
+		"rake aborted!\nlogin with password sunshine was refused\n/app/Rakefile:4:in `<main>'", "rake aborted!\nPG::ConnectionBad: postgres://devuser:sunshine@orders-db/orders refused",
 		"starting\n-----BEGIN PRIVATE KEY-----\nERROR sunshine\n-----END PRIVATE KEY-----\nFATAL key was refused",
 	} {
 		data := []byte(stamped(strings.Split(log, "\n")...))

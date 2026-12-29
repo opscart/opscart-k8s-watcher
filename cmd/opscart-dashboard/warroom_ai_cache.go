@@ -41,7 +41,9 @@ const (
 	// masked.
 	// v19: excerpts select the failure the local engine cites first, and say
 	// when they hold an exit status only.
-	warRoomAIContractVersion = "warroom-ai-v19"
+	// v20: they also hold refused command-line flags and aborted Ruby tasks,
+	// and keep the exit status that follows a repeated failure.
+	warRoomAIContractVersion = "warroom-ai-v20"
 )
 
 type warRoomAIRuntime struct {

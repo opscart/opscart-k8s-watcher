@@ -66,8 +66,13 @@ const (
 )
 
 var (
-	severityStart  = regexp.MustCompile(`^\[?(?:ERROR|FATAL|SEVERE|CRITICAL|PANIC)\]?\b|(?i:\blevel=(?:error|fatal|critical|panic)\b)|(?i:"level"\s*:\s*"(?:error|fatal|critical|panic)")`)
-	runtimeStart   = regexp.MustCompile(`^(?:panic: |fatal error: |Exception in thread "|Traceback \(most recent call last\):$)`)
+	severityStart = regexp.MustCompile(`^\[?(?:ERROR|FATAL|SEVERE|CRITICAL|PANIC)\]?\b|(?i:\blevel=(?:error|fatal|critical|panic)\b)|(?i:"level"\s*:\s*"(?:error|fatal|critical|panic)")`)
+	runtimeStart  = regexp.MustCompile(`^(?:panic: |fatal error: |Exception in thread "|Traceback \(most recent call last\):$)`)
+	// goFlagError is what Go's flag package prints before a program's usage.
+	goFlagError = regexp.MustCompile(`^(?:flag provided but not defined: -|flag needs an argument: -|bad flag syntax: -|invalid value ".*" for flag -|invalid boolean (?:value ".*" for|flag) -?\S)`)
+	// rubyAborted heads the report of a Rake application, by its name; the
+	// message is on the next line.
+	rubyAborted    = regexp.MustCompile(`^[\w-]+ aborted!$`)
 	exceptionForm  = regexp.MustCompile(`^(?:[A-Za-z_$][\w$]*\.)*(?:[A-Z][\w$]*)?(?:Exception|Error|Failure|Fault):(?:\s|$)`)
 	causeLine      = regexp.MustCompile(`^(?:Caused by|Suppressed): `)
 	frameLine      = regexp.MustCompile(`^(?:at \S|\.\.\. \d+ (?:more|common frames omitted)$|created by )`)
@@ -184,7 +189,7 @@ func selectFailureBlocks(data []byte, known logFailures) failureSelection {
 		// A line the logger marks as an error, in whatever layout.
 		severe := severityStart.MatchString(text) || logsignal.ErrorRecord(text)
 		if severe || known.begins(lineNo) || runtimeStart.MatchString(text) || exceptionForm.MatchString(text) ||
-			causeLine.MatchString(text) || terminationEnd.MatchString(text) {
+			causeLine.MatchString(text) || terminationEnd.MatchString(text) || goFlagError.MatchString(text) || rubyAborted.MatchString(text) {
 			cur = &openBlock{start: lineNo, end: lineNo, topFrame: []string{""}, header: text, severity: severe && !exceptionForm.MatchString(text), outcome: terminationEnd.MatchString(text)}
 			blocks = append(blocks, cur)
 			switch {
@@ -263,6 +268,8 @@ func continuation(text string, indented bool, state stackState, cur *openBlock) 
 		return "cause", stackNone, true
 	case cur.severity && len(cur.causes) == 0 && exceptionForm.MatchString(text):
 		return "cause", state, true // the throwable logged with a severity record
+	case len(cur.causes) == 0 && rubyAborted.MatchString(cur.header):
+		return "cause", state, true
 	}
 	return "", state, false
 }

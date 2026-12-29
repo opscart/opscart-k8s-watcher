@@ -125,7 +125,7 @@ How the excerpt is chosen:
 - Failures that the log shows as handled or followed by a matching success are left out (`observed=failures_followed_by_success_or_handled`).
 - In a container that is running and ready, an isolated error is left out (`observed=only_isolated_failures_in_ready_container`) unless it kept being reported, or the container ended with an error or failed a probe within the last hour. Choose the container and run on the Evidence page to preview it anyway.
 
-The dashboard applies the same disclosure contract to public and private providers. Contract v19 defines the outgoing evidence as follows.
+The dashboard applies the same disclosure contract to public and private providers. Contract v20 defines the outgoing evidence as follows.
 
 | Input | Provider evidence |
 |---|---|
