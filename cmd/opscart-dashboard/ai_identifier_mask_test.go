@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -247,12 +248,14 @@ func TestDisclosureModeChangeStopsRefinement(t *testing.T) {
 // The local reading of a log does not depend on the mode and names nothing
 // by an alias.
 func TestDisclosureModeLeavesLocalEvidence(t *testing.T) {
+	clock := regexp.MustCompile(`\d{2}:\d{2}:\d{2}(\.\d+)?`) // each analysis reads the time anew
 	var before string
 	for _, mode := range []aianalysis.DisclosureMode{aianalysis.DisclosureStrict, aianalysis.DisclosureBalanced} {
 		h := newTraceLabHarness(t, traceTerminated, map[string]string{"opscart": "opscart"})
 		h.srv.disclosureMode = mode
 		h.srv.podLogReader = kubeletLogReader(map[string][]byte{traceLatestRun: []byte(stampedLog("ERROR cannot connect to broker.example.test:5672 (10.111.43.219)"))}, func(bool) { h.reads++ })
 		text := h.analyze(store.IssueCrashLoop, "current", traceLatestRun, "").Body.String()
+		text = clock.ReplaceAllString(text, "00:00:00")
 		if before == "" {
 			before = text
 		}
