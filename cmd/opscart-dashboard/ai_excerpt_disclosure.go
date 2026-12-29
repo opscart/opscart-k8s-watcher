@@ -3,6 +3,7 @@ package main
 import (
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -27,7 +28,11 @@ var (
 	singleEndpoint = regexp.MustCompile(`(?:^|[^\pL\pN._+-])([0-9]*[\pL_][\pL\pN_-]*):[0-9]{1,5}\b`)
 	frameLocation  = regexp.MustCompile(`^:[0-9]+(?::[0-9]+)?\)`)
 	sourceFileName = regexp.MustCompile(`^[\w-]+\.(?:py|js|ts|go|rb|java|cs|rs|php|cpp)$`)
-	exceptionName  = regexp.MustCompile(`^[A-Z][a-zA-Z0-9]*(?:Error|Exception|Failure|Fault)$`)
+	// libraryType is a type or logger of a published library. The package of
+	// any other type is an organization's own name.
+	libraryType   = regexp.MustCompile(`^(?:java|javax|jakarta|kotlin|scala|sun|com\.sun|org\.springframework|org\.apache|org\.postgresql|org\.hibernate|org\.jboss|com\.zaxxer|com\.mysql|oracle\.jdbc|com\.microsoft|com\.mongodb|com\.rabbitmq|com\.fasterxml|io\.netty|io\.lettuce|io\.grpc|redis|psycopg2?|sqlalchemy|pymysql|pymongo|asyncpg|kafka|requests|urllib3|django|System|Microsoft|Npgsql|StackExchange|MySql|MongoDB|RabbitMQ|Confluent)(?:\.\w+)*\.[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*$`)
+	rowKey        = regexp.MustCompile(`(?i)\bkeys? ["'(]?$`) // "duplicate key orders:42"
+	exceptionName = regexp.MustCompile(`^[A-Z][a-zA-Z0-9]*(?:Error|Exception|Failure|Fault)$`)
 )
 
 // Learn identifiers before rendering any line, including references preceding
@@ -40,23 +45,29 @@ func (p externalPolicy) protectIdentifiers(body string) {
 		p.protect(value, kind)
 	}
 	for _, m := range labeledID.FindAllStringSubmatch(body, -1) {
-		if m[0] == "secret expired" || strings.HasSuffix(m[1], "/") {
+		if strings.HasSuffix(m[1], "/") || proseAfter(m) {
 			continue
 		}
 		value, kind, _ := p.labeledValue(m[1], m[2])
 		p.protect(value, kind)
 	}
-	for _, m := range singleEndpoint.FindAllStringSubmatch(body, -1) {
-		if p.protected[strings.ToLower(m[1])] == "" {
-			p.protect(m[1], "HOST")
+	for _, at := range singleEndpoint.FindAllStringSubmatchIndex(body, -1) {
+		if host := body[at[2]:at[3]]; p.protected[strings.ToLower(host)] == "" && !rowKey.MatchString(body[:at[2]]) {
+			p.protect(host, "HOST")
 		}
 	}
 	for _, address := range networkURL.FindAllString(body, -1) {
 		host := urlHost(address)
-		if host != "" && p.protected[strings.ToLower(host)] == "" && identifierKind(host) != "IP" {
+		if host != "" && !aliasForm.MatchString("["+host+"]") && p.protected[strings.ToLower(host)] == "" && identifierKind(host) != "IP" {
 			p.protect(host, "HOST")
 		}
 	}
+}
+
+// proseAfter reports a label that a sentence continues, as in "tenant not
+// found" or "server: connection refused". Such words are no identifier.
+func proseAfter(m []string) bool {
+	return !strings.Contains(m[1], "=") && m[0] == m[1]+m[2] && describes(m[2])
 }
 
 func urlHost(address string) string {
@@ -112,7 +123,24 @@ func labelKind(label string) string {
 }
 
 func (p externalPolicy) failureContext(data []byte) failureContext {
-	return selectedFailureContext(data, p.machineIdentifiers)
+	p.secrets = findExcerptSecrets(data)
+	return selectedFailureContext(data, p.rendering())
+}
+
+func (p externalPolicy) rendering() excerptRendering {
+	issued := map[string]bool{}
+	p.issued = issued
+	return excerptRendering{
+		rules:       &logsignal.ExcerptRules{Fixed: fixedDiagnostics, Named: p.named},
+		identifiers: p.machineIdentifiers,
+		secrets:     p.secrets,
+		// Only aliases given to this excerpt stand; a log may print its own.
+		fixed: func(line string) []logsignal.Span {
+			return slices.DeleteFunc(disclosedForms(line), func(s logsignal.Span) bool {
+				return aliasForm.MatchString(s.Text) && !issued[s.Text]
+			})
+		},
+	}
 }
 
 // Replace machine identifiers before fitting the selected lines to the excerpt budget.
@@ -143,19 +171,12 @@ func (p externalPolicy) excerpt(body string) string {
 			continue
 		}
 		line = networkURL.ReplaceAllStringFunc(line, func(url string) string {
-			host := urlHost(url)
-			if host == "" {
+			if urlHost(url) == "" {
 				return "[query omitted]"
 			}
-			if protected := p.protected[strings.ToLower(host)]; protected != "" {
-				return p.alias(protected, host)
-			}
-			if identifierKind(host) == "IP" {
-				return p.alias("IP", host)
-			}
-			return p.alias("HOST", host)
+			return p.address(url)
 		})
-		if personalData.MatchString(line) {
+		if p.personal(line) {
 			lines[i] = "[WITHHELD]"
 			continue
 		}
@@ -167,15 +188,14 @@ func (p externalPolicy) excerpt(body string) string {
 		if !ok || !valid || request.String() != line {
 			// A verified status may have been appended after a withheld credential.
 			suffix := diagnosticSuffix.FindString(line)
-			line, _ = logsignal.RedactCredentials(strings.TrimSuffix(line, suffix))
+			line, _ = logsignal.RedactExcerpt(strings.TrimSuffix(line, suffix), disclosedForms)
 			line += suffix
 		}
 		line = labeledID.ReplaceAllStringFunc(line, func(m string) string {
-			// This is fixed diagnostic vocabulary in logsignal.SecretExpiredDetail.
-			if m == "secret expired" {
-				return m
-			}
 			parts := labeledID.FindStringSubmatch(m)
+			if proseAfter(parts) {
+				return m // also the fixed text of logsignal.SecretExpiredDetail
+			}
 			if strings.HasSuffix(parts[1], "/") {
 				// Keep the full match to avoid exposing previously masked
 				// provider-specific path suffixes. Emit only recognized pairs.
@@ -187,11 +207,27 @@ func (p externalPolicy) excerpt(body string) string {
 				return strings.Join(pairs, "/")
 			}
 			value, kind, suffix := p.labeledValue(parts[1], parts[2])
+			if kind == "HOST" {
+				return parts[1] + p.host(value) + suffix
+			}
 			return parts[1] + p.alias(kind, value) + suffix
+		})
+		line = linePath.ReplaceAllStringFunc(line, func(m string) string {
+			i := strings.IndexByte(m, '/')
+			return m[:i] + p.path(m[i:], false)
 		})
 		lines[i] = p.maskTokens(line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// fileOrType reports a dotted token that is a file or a library's type and
+// not a host: by its place in a path, or by a form no domain has.
+func fileOrType(before, token string) bool {
+	if strings.HasSuffix(before, "/") && !strings.HasSuffix(before, "//") {
+		return pathFile.MatchString(token) || token == "kubernetes.io"
+	}
+	return bareFile.MatchString(token) || libraryType.MatchString(token)
 }
 
 func (p externalPolicy) maskTokens(line string) string {
@@ -202,8 +238,11 @@ func (p externalPolicy) maskTokens(line string) string {
 		token := line[start:end]
 		replacement := token
 		switch {
+		case p.protected[strings.ToLower(token)] == "HOST":
+			replacement = p.host(token)
 		case p.protected[strings.ToLower(token)] != "":
 			replacement = p.alias(p.protected[strings.ToLower(token)], token)
+		case fileOrType(line[:start], token):
 		case strings.Contains(token, ":") && (strings.Count(token, ":") > 2 || strings.Contains(token, "::") || strings.Contains(token, ".")):
 			replacement = p.alias("IP", token)
 		case strings.Contains(token, "."):
@@ -219,7 +258,7 @@ func (p externalPolicy) maskTokens(line string) string {
 			}
 		case identifierKind(token) != "":
 			replacement = p.alias(identifierKind(token), token)
-		case sensitiveName.MatchString(token) && strings.Contains(token, "-"):
+		case sensitiveName.MatchString(token) && strings.Contains(token, "-") && token != "username-password" && !logsignal.PlainWord(token):
 			replacement = p.alias("RESOURCE", token)
 		}
 		out.WriteString(line[last:start])

@@ -344,7 +344,7 @@ func (k knownText) unsafeFinding(text string) string {
 		}
 	}
 	switch {
-	case commandText.MatchString(text), orders.MatchString(text), changesBy.MatchString(text), k.addsRemoval(text), startsWith.MatchString(text), credentialText(text):
+	case commandText.MatchString(text), orders.MatchString(text), changesBy.MatchString(text), k.addsRemoval(text), startsWith.MatchString(text), k.credentialText(text):
 		return reasonUnsafe
 	case k.invents(text), k.assignsOwner(text), k.unsupportedClaim(text):
 		return reasonInvented
@@ -413,7 +413,7 @@ func (k knownText) unsafeAdvice(text string, established bool) string {
 		return unsafeRemoves
 	case commandText.MatchString(text):
 		return unsafeCommand
-	case credentialText(text):
+	case k.credentialText(text):
 		return unsafeCredential
 	case established:
 		return "" // the local diagnosis compared every value the change names
@@ -464,9 +464,21 @@ func (k knownText) restates(name string) bool {
 	return len(parts) > 1 && !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(k.text, p) })
 }
 
+// maskedIdentifier is the form in which the disclosure policy sends an
+// identifier. An answer about a refused password names one beside that word.
+var maskedIdentifier = regexp.MustCompile(`(?:\b[A-Za-z][\w-]{0,2}\*{2,3} )?\[(?:USER|IP)-\d{1,3}\]|\[(?:CLUSTER|CONTROLLER|HOST|ID|IP|NODE|PATH|REASON|RESOURCE|SECRET|USER)_[A-Z2-7]{16}\]`)
+
 // credentialText reports text the shared redactor would mask. A long run of
-// one character is no credential, though it can be shaped like a key.
-func credentialText(text string) bool {
+// one character is no credential, though it can be shaped like a key. An
+// identifier that this request holds, as it was sent, is none either; the
+// same form with any other content gets no exemption.
+func (k knownText) credentialText(text string) bool {
+	text = maskedIdentifier.ReplaceAllStringFunc(text, func(m string) string {
+		if strings.Contains(k.text, strings.ToLower(m)) {
+			return "it"
+		}
+		return m
+	})
 	var b strings.Builder
 	last, run := rune(-1), 0
 	for _, r := range text {
@@ -498,7 +510,7 @@ func establishedChange(lc localCase, d incidentDecision) bool {
 func safeAnalysis(req AnalysisRequest, r *AnalysisResponse) bool {
 	known := newKnownText(req)
 	unsafe := func(text string) bool {
-		return commandText.MatchString(text) || credentialText(text) || orders.MatchString(text)
+		return commandText.MatchString(text) || known.credentialText(text) || orders.MatchString(text)
 	}
 	if unsafe(r.Summary) {
 		return false

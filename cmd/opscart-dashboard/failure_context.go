@@ -35,10 +35,22 @@ type contextLine struct {
 // failureContextExcerpt turns the bounded read into the sanitized excerpt, or an
 // empty context when nothing shareable was found.
 func failureContextExcerpt(data []byte) failureContext {
-	return selectedFailureContext(data, logsignal.NewSanitizer().Identifiers)
+	return selectedFailureContext(data, excerptRendering{identifiers: logsignal.NewSanitizer().Identifiers})
 }
 
-func selectedFailureContext(data []byte, identifiers func(string) string) failureContext {
+// excerptRendering is what a disclosure policy adds to the general rules:
+// what it recognizes in a line, how it replaces machine identifiers, and what
+// of its own the last check keeps.
+type excerptRendering struct {
+	rules       *logsignal.ExcerptRules
+	identifiers func(string) string
+	fixed       func(string) []logsignal.Span
+	// secrets must not stand anywhere in the excerpt. The local evidence,
+	// which never leaves, has none.
+	secrets excerptSecrets
+}
+
+func selectedFailureContext(data []byte, render excerptRendering) failureContext {
 	if len(data) > int(investigationLogMaxBytes) {
 		return failureContext{}
 	}
@@ -59,17 +71,17 @@ func selectedFailureContext(data []byte, identifiers func(string) string) failur
 	}
 	var lines []contextLine
 	for _, block := range selection.Blocks {
-		lines = append(lines, blockContext(block, source, note)...)
+		lines = append(lines, blockContext(block, source, render.rules, render.secrets, note)...)
 	}
 	for i := range lines {
-		lines[i].text = identifiers(lines[i].text)
+		lines[i].text = render.identifiers(render.secrets.redact(lines[i].text))
 	}
 	lines = fitContext(lines, &out)
 	for _, line := range lines {
 		if out.Text != "" {
 			out.Text += "\n"
 		}
-		out.Text += logsignal.Disclose(line.text)
+		out.Text += logsignal.Disclose(line.text, render.fixed)
 	}
 	if out.Text != "" && len(out.Withheld) > 0 {
 		out.Text += "\n[withheld: " + strings.Join(out.Withheld, ", ") + "]"
@@ -77,12 +89,12 @@ func selectedFailureContext(data []byte, identifiers func(string) string) failur
 	return out
 }
 
-func blockContext(block failureBlock, source []string, note func([]string)) []contextLine {
+func blockContext(block failureBlock, source []string, rules *logsignal.ExcerptRules, secrets excerptSecrets, note func([]string)) []contextLine {
 	var lines []contextLine
 	seen := map[string]bool{}
 	last := len(block.Lines) - 1
 	for i, raw := range block.Lines {
-		text := contextText(raw, block, i, source, note)
+		text := contextText(raw, block, i, source, rules, secrets, note)
 		if text == "" || seen[text] {
 			continue // a cause repeated verbatim adds nothing
 		}
@@ -103,7 +115,7 @@ func blockContext(block failureBlock, source []string, note func([]string)) []co
 
 // contextText renders one selected line. A structured request failure keeps the
 // sanitizer's fixed fields; any other line keeps its words with credentials removed.
-func contextText(raw string, block failureBlock, index int, source []string, note func([]string)) string {
+func contextText(raw string, block failureBlock, index int, source []string, rules *logsignal.ExcerptRules, secrets excerptSecrets, note func([]string)) string {
 	if _, _, _, isCause := parseJavaCause(raw); !isCause {
 		entry := sanitizedLogEntry(raw).String()
 		if trace := strings.HasPrefix(raw, "{") && !strings.Contains(entry, "status="); entry != "" && !trace {
@@ -115,9 +127,9 @@ func contextText(raw string, block failureBlock, index int, source []string, not
 		// whole line is sanitized before it is bounded.
 		raw, _ = recordText(source[block.Positions[index]])
 	}
-	text, withheld := logsignal.ExcerptLine(raw)
+	text, withheld := logsignal.ExcerptLine(raw, rules)
 	note(withheld)
-	if text, _ = boundLine(text); text == "" {
+	if text, _ = boundLine(secrets.redact(text)); text == "" { // whole values, before a cut
 		return ""
 	}
 	_, _, diag, isCause := parseJavaCause(raw)

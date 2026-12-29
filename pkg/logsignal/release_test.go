@@ -92,7 +92,7 @@ func TestDiscloseStandsAlone(t *testing.T) {
 		"operation=load dependency=gTNGrc9HfkeJpx7a":           "gTNGrc9HfkeJpx7a",
 		"see https://a.example.test/v1/gTNGrc9HfkeJpx7a/items": "gTNGrc9HfkeJpx7a",
 	} {
-		got := Disclose(line)
+		got := Disclose(line, nil)
 		if want == "" && got != line || want != "" && strings.Contains(got, want) {
 			t.Errorf("%q became %q", line, got)
 		}
@@ -109,7 +109,7 @@ func TestOutboundKeepsNoUnknownWord(t *testing.T) {
 		for _, value := range []string{"marmot", "marmot tapioca quarrel", "728228", "жемчуг солома", "marmot-tapioca-quarrel-heron"} {
 			for _, before := range []string{"", "com.example.ShiftException: ", "cannot open file 4: ", "Caused by: com.example.ShiftException: "} {
 				line := before + strings.Replace(sentence, "%s", value, 1)
-				got, _ := ExcerptLine("ERROR " + line)
+				got, _ := ExcerptLine("ERROR "+line, nil)
 				for _, word := range strings.Fields(value) {
 					if strings.Contains(got, word) {
 						t.Errorf("%q in %q", word, got)

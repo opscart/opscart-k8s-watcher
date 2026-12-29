@@ -154,6 +154,10 @@ type clusterScan struct {
 	// no Kubernetes objects and is used only for manual War Room AI requests.
 	aiPodEvidence *warRoomAIPodEvidenceIndex
 
+	// serviceNames are the names of this pass's Services by namespace, for
+	// recognizing one in an AI excerpt (externalPolicy.host).
+	serviceNames map[string][]string
+
 	// readiness is the bounded, UID-joined readiness projection the
 	// investigation planner reads (investigation_readiness_projection.go).
 	// It is built from this same pass's snapshot and holds no Kubernetes

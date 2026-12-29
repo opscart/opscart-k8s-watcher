@@ -106,8 +106,8 @@ func TestExternalExcerptPrivacy(t *testing.T) {
 	p.protect("vault-west", "SECRET")
 	body := strings.Join([]string{
 		"ERROR dial 192.0.2.5:443 from [2001:db8::1]:443",
-		"ERROR retry https://user:pass@192.0.2.5:443/hidden?token=seed",
-		"ERROR broker.example.test retry https://BROKER.example.test/hidden",
+		"ERROR retry https://user:pass@192.0.2.5:443/obelisk?token=seed",
+		"ERROR broker.example.test retry https://BROKER.example.test/obelisk",
 		"ERROR tenant=indigo subscription_id=jade application ID: pretty-blue clientId=acme",
 		"ERROR cluster=west vault-west and vault-west secret_ref=vault-west",
 		"ERROR AZURE_CLIENT_ID=orchid /subscriptions/marigold",
@@ -122,7 +122,7 @@ func TestExternalExcerptPrivacy(t *testing.T) {
 	}, "\n")
 	p.protectIdentifiers(body)
 	got := p.excerpt(body)
-	for _, canary := range []string{"192.0", "db8", "user:pass", "hidden", "seed", "example", "indigo", "jade", "pretty-blue", "acme", "west", "alice", "555-", "Person", "José", "é", "测试", "synthetic", "private", "11111111", "orchid", "marigold"} {
+	for _, canary := range []string{"192.0", "db8", "user:pass", "hidden", "obelisk", "seed", "example", "indigo", "jade", "pretty-blue", "acme", "west", "alice", "555-", "Person", "José", "é", "测试", "synthetic", "private", "11111111", "orchid", "marigold"} {
 		if strings.Contains(got, canary) {
 			t.Errorf("leak %q in %s", canary, got)
 		}

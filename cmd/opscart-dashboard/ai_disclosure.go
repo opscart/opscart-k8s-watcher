@@ -71,24 +71,59 @@ func (srv *server) externalEvidence(c warRoomAICapture) (aianalysis.AnalysisRequ
 }
 
 func (srv *server) investigationPolicy(c warRoomAICapture) externalPolicy {
-	return externalPolicy{
+	p := externalPolicy{
 		key:       srv.aiRuntime.aliasKey,
 		scope:     signalEpisodeKey(c.Selection.Selector, c.Request.FirstDetected, c.Request.ReopenCount),
 		protected: make(map[string]string),
+		services:  make(map[string]bool),
 	}
+	for _, name := range c.Services {
+		if p.name(name) == name {
+			p.services[name] = true
+		}
+	}
+	return p
 }
 
 type externalPolicy struct {
 	key       [32]byte
 	scope     string
 	protected map[string]string
+	// services are the Services the same scan saw in the issue's namespace.
+	// That one exists says nothing about whether the workload uses it.
+	services map[string]bool
+	secrets  excerptSecrets  // credentials the log being read labels
+	issued   map[string]bool // aliases given out while an excerpt is read; nil otherwise
 }
 
 func (p externalPolicy) alias(kind, value string) string {
 	mac := hmac.New(sha256.New, p.key[:])
 	mac.Write([]byte(p.scope + "\x00" + kind + "\x00" + strings.ToLower(value)))
-	return "[" + kind + "_" + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(mac.Sum(nil)[:10]) + "]"
+	alias := "[" + kind + "_" + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(mac.Sum(nil)[:10]) + "]"
+	if p.issued != nil {
+		p.issued[alias] = true
+	}
+	return alias
 }
+
+// host stands for a host name: itself when it is exactly the name of a
+// Service in the issue's namespace, else an alias.
+func (p externalPolicy) host(value string) string {
+	kind := p.protected[strings.ToLower(value)]
+	switch {
+	case kind != "" && kind != "HOST":
+		return p.alias(kind, value)
+	case p.services[value]:
+		return value
+	case identifierKind(value) == "IP":
+		return p.alias("IP", value)
+	}
+	return p.alias("HOST", value)
+}
+
+// user stands for a user name. login reports one that a database or service
+// itself refused.
+func (p externalPolicy) user(value string, login bool) string { return p.alias("USER", value) }
 
 func (p externalPolicy) protect(value, kind string) {
 	if value != "" {
@@ -113,13 +148,40 @@ func (p externalPolicy) name(s string) string {
 	if kind := identifierKind(s); kind != "" {
 		return p.alias(kind, s)
 	}
-	if len(s) > 63 || !safeResource.MatchString(s) || sensitiveName.MatchString(s) {
+	if len(s) > 63 || !safeResource.MatchString(s) || sensitiveName.MatchString(scheduledRun.ReplaceAllString(s, "$1")) && !componentName(s) {
 		return p.alias("RESOURCE", s)
 	}
 	if masked, why := logsignal.RedactCredentials(s); masked != s || len(why) > 0 {
 		return p.alias("RESOURCE", s)
 	}
 	return s
+}
+
+var (
+	// scheduledRun is the date or the minute a CronJob puts in a Job's name.
+	scheduledRun = regexp.MustCompile(`-(?:20[2-9]\d[01]\d[0-3]\d|2[89]\d{6}|3[0-5]\d{6})(-|$)`)
+	// replicaEnd is what a controller adds to the names of its Pods.
+	replicaEnd = regexp.MustCompile(`(?:-[bcdfghjklmnpqrstvwxz2456789]{8,10})?-[bcdfghjklmnpqrstvwxz2456789]{5}$|-\d{1,3}$`)
+	component  = regexp.MustCompile(`^(?:service|svc|api|controller|operator|rotator|manager|worker|reset|server|gateway|proxy|sync|job|store|cache|db|database|queue|consumer|producer|processor|scheduler|web|ui|frontend|backend|agent|adapter|handler|exporter|migration|monitor|cleanup|webhook|issuer|refresher|provider|portal|registry)$`)
+	// subject words make a name sensitive when something else could be the
+	// user, tenant or key they announce.
+	subject = regexp.MustCompile(`^(?:user|customer|tenant|subscription|account|principal|directory|object|secret|password|credential|token|api|key|client|app|application)$`)
+)
+
+// componentName reports a name that says what a program does, such as
+// user-service or token-refresher, and leaves no part that could name whom
+// or what it serves.
+func componentName(name string) bool {
+	parts := strings.Split(replicaEnd.ReplaceAllString(name, ""), "-")
+	if len(parts) < 2 || !component.MatchString(parts[len(parts)-1]) {
+		return false
+	}
+	for _, part := range parts {
+		if !component.MatchString(part) && !subject.MatchString(part) {
+			return false
+		}
+	}
+	return true
 }
 
 // Each summary has one producer and a closed set of fields. Adding a new
@@ -203,7 +265,6 @@ func (p externalPolicy) item(item aianalysis.EvidenceItem, incident bool) (aiana
 }
 
 var (
-	probeRoute  = regexp.MustCompile(`^/(?:actuator/)?(?:healthz?|readyz?|livez?|health/(?:readiness|liveness)|startup|status|readiness|liveness|ping)?/?$`)
 	aiCount     = regexp.MustCompile(`^(?:-?[0-9]{1,10}|none_observed|unknown|not_applicable)$`)
 	aiQuantity  = regexp.MustCompile(`^(?:unknown|unspecified|[0-9]{1,19}(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+|[numkKMGTPE]i?)?)$`)
 	aiTime      = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`)
@@ -259,10 +320,7 @@ func (p externalPolicy) field(k, v string) string {
 		}
 		return v
 	case "readiness_path", "liveness_path", "startup_path":
-		if probeRoute.MatchString(v) {
-			return v
-		}
-		return p.alias("PATH", v)
+		return p.probe(v)
 	case "restart_count", "resource_age_days", "pod_count", "policy_count", "coverage_gap_pod_count", "namespace_age_days", "colocated_workload_count", "colocated_pod_count", "observed_container_count", "matching_container_count", "warning_events_observed", "warning_events_included", "last_termination_exit_code", "count", "age_seconds", "exit_code", "probe_http_status", "observed_restart_count":
 		if aiCount.MatchString(v) {
 			return v

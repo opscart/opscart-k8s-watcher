@@ -34,7 +34,9 @@ const (
 	// v14: response schemas state every field limit, and incident decision
 	// limits are finding 600, action 400 and verify 400 bytes.
 	// v16 binds results to the external disclosure policy and provider route.
-	warRoomAIContractVersion = "warroom-ai-v16"
+	// v17: excerpts keep fixed diagnostic forms, routes, file names and
+	// verified Service names, and replace every login they recognize.
+	warRoomAIContractVersion = "warroom-ai-v17"
 )
 
 type warRoomAIRuntime struct {

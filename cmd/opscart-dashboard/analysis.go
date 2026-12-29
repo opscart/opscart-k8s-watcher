@@ -80,6 +80,7 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 		(resources.PodWarningEvents != nil) || (eventStateKnown && eventState.Synced),
 		report.Timestamp,
 	)
+	scan.serviceNames = serviceNamesByNamespace(resources.Services)
 	scan.readiness = buildReadinessProjection(snapshot.ClusterID(), resources.Pods,
 		resources.PodWarningEvents,
 		podStateKnown && podState.Synced,
@@ -113,6 +114,14 @@ func buildClusterScan(state *dashboardState, snapshot *clusterstate.ClusterSnaps
 	scan.nodeOptimizationSavings = savings
 
 	return scan
+}
+
+func serviceNamesByNamespace(services []*corev1.Service) map[string][]string {
+	names := make(map[string][]string)
+	for _, s := range services {
+		names[s.Namespace] = append(names[s.Namespace], s.Name)
+	}
+	return names
 }
 
 // countPodsByNode counts, per Node name, the Pods currently occupying it —

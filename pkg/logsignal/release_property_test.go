@@ -119,7 +119,7 @@ func shown(log string, ending Ending) string {
 		fmt.Fprintf(&b, "%+v\n", o.Detail)
 	}
 	for _, line := range strings.Split(log, "\n") {
-		text, _ := ExcerptLine(line)
+		text, _ := ExcerptLine(line, nil)
 		b.WriteString("excerpt: " + text + "\n")
 	}
 	return b.String()

@@ -115,15 +115,19 @@ an older disclosure contract, provider configuration or log policy are hidden.
 
 The log read is bounded to the last 200 lines and 256 KiB. The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Sanitization applies before the excerpt enters the evidence snapshot: OpsCart masks values it recognizes as credentials, drops content such as argument lists and object dumps, and withholds text it cannot sanitize.
 
-The dashboard applies the same disclosure contract to public and private providers. Contract v16 changes the outgoing evidence as follows.
+The dashboard applies the same disclosure contract to public and private providers. Contract v17 defines the outgoing evidence as follows.
 
 | Input | Provider evidence |
 |---|---|
 | Cluster, node and Secret references | Investigation-scoped aliases. Secret data, environment values and authorization headers are excluded from the evidence. |
-| Namespace, workload, pod, container, ConfigMap and volume references | Server-resolved, simple Kubernetes names may be sent. Dotted, opaque, sensitive or ambiguous names receive aliases. |
-| IP addresses, DNS names, application, tenant, subscription and other recognized machine identifiers | Aliases when present and identifiable. URL paths and queries in recognized URLs are removed. Earlier sanitization may already have withheld a value. |
-| Diagnostic text | Only a selected, masked excerpt after review. Recognized personal details can cause a whole line to be withheld. Dotted package or logger names can look like hostnames. The projection can retain just the exception class and source basename. |
-| Structured observations | Supported evidence types, fixed summaries and recognized fields only. Unknown reason codes and nonstandard probe paths receive aliases. Unknown evidence formats block generation. |
+| Namespace, workload, pod, container, ConfigMap and volume references | Server-resolved, simple Kubernetes names may be sent. Dotted, opaque, sensitive or ambiguous names receive aliases. A name such as `user-service` that only says what a component does is kept; `customer-jane` is not. |
+| Host names in log text | Aliases. The exact name of a Service that the same scan saw in the issue's namespace is kept. A match says only that such a Service exists, not that the workload uses it. |
+| Login names a database or service reports | Aliases, also when the name is an ordinary word such as `app`. |
+| IP addresses, DNS names, application, tenant, subscription and other recognized machine identifiers | Aliases when present and identifiable. Ports are kept. Earlier sanitization may already have withheld a value. |
+| Paths, probe routes and URLs | Routes, file names and certificate names are kept. Home directory names, mounted share names, long numbers, and what follows a segment such as `customers`, `token` or `reset-password` receive aliases. In a URL, user information and the query are removed and only version numbers and general words of the path are kept. |
+| Diagnostic text | Only a selected, masked excerpt after review. Error codes such as SQLSTATE `28P01` and `ORA-01017`, HTTP status codes, ports, timeouts and pool statistics are kept. Recognized personal details can cause a whole line to be withheld. Types of published libraries keep their package. Other exceptions keep only their class, since a package can name an organization. |
+| Repeated credentials | A credential value that the log read labels, for example in `password=`, `PGPASSWORD=`, Redis `AUTH`, a URL or an authorization header, is masked throughout the excerpt, including paths and sentences. An unlabelled secret made of ordinary words is not recognized; review the excerpt. |
+| Structured observations | Supported evidence types, fixed summaries and recognized fields only. Unknown reason codes receive aliases. Unknown evidence formats block generation. |
 
 Aliases are consistent for a given identity and category within the selected issue
 episode during the dashboard process lifetime. Reopening the issue or restarting

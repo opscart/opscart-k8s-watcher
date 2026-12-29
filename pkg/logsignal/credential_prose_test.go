@@ -59,7 +59,7 @@ func TestCredentialInSentence(t *testing.T) {
 					}
 				}
 			}
-			if out, _ := ExcerptLine(c.line); holds(out, c.secret...) != "" {
+			if out, _ := ExcerptLine(c.line, nil); holds(out, c.secret...) != "" {
 				t.Errorf("excerpt: %q", out)
 			}
 		})

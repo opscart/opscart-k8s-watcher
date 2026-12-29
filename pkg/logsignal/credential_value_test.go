@@ -188,7 +188,7 @@ func TestCredentialValuesAreRemovedWhole(t *testing.T) {
 			default:
 				exposes(t, "RedactCredentials", shared)
 			}
-			excerpt, _ := ExcerptLine("ERROR " + form.message)
+			excerpt, _ := ExcerptLine("ERROR "+form.message, nil)
 			exposes(t, "ExcerptLine", excerpt)
 			reason, _, _, ok := NewSanitizer().Reason(form.message, investigation.MaxReason)
 			exposes(t, "Reason", reason)
@@ -217,7 +217,7 @@ func TestCredentialValuesNeverReachObservations(t *testing.T) {
 			recognized += min(len(reading.Observations), 1)
 			exposes(t, layout.name+"/"+form.name, fmt.Sprintf("%+v", reading.Observations))
 			for _, line := range lines {
-				excerpt, _ := ExcerptLine(line)
+				excerpt, _ := ExcerptLine(line, nil)
 				if strings.HasPrefix(layout.name, "broken") || layout.name == "bare python type" {
 					break // the excerpt never selects a message's later lines alone
 				}
@@ -246,7 +246,7 @@ func TestCredentialValuesBeyondTheLimits(t *testing.T) {
 				{jsonRecord("msg", message)}} {
 				reading := Observe([]byte(stampAll(log)), read("app", investigation.RecencyPrevious))
 				exposes(t, "observation", fmt.Sprintf("%+v", reading.Observations))
-				excerpt, _ := ExcerptLine(log[0])
+				excerpt, _ := ExcerptLine(log[0], nil)
 				exposes(t, "excerpt", excerpt)
 			}
 		}

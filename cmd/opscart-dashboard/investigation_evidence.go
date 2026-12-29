@@ -269,7 +269,7 @@ func investigationTarget(pod *corev1.Pod, issue warRoomIssue) (*corev1.Container
 	return nil, nil
 }
 
-var staticProbePath = regexp.MustCompile(`^/(?:[a-zA-Z][a-zA-Z_-]{0,31}/?){0,4}$`)
+var staticProbePath = regexp.MustCompile(`^/(?:[a-zA-Z][\w.-]{0,63}/?){0,6}$`)
 
 func targetConfiguration(c *corev1.Container, pod *corev1.Pod) string {
 	parts := []string{"container=" + c.Name}

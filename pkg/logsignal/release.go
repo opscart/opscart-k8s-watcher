@@ -97,11 +97,14 @@ func releaseOutbound(text string, as standing) string { return releaseFor(text, 
 // Disclose is the last check of a finished line before it leaves the
 // cluster, whichever rule composed it: frames and fields never pass
 // release. It masks credentials and every word that looks generated.
-func Disclose(line string) string {
+// What fixed finds, such as the aliases of the caller's policy, stays.
+func Disclose(line string, fixed func(string) []Span) string {
+	var h holder
+	line = h.take(free(line), fixed)
 	if exposed(line) {
 		line, _ = RedactCredentials(line)
 	}
-	return releasedWord.ReplaceAllStringFunc(line, func(token string) string {
+	return h.restore(releasedWord.ReplaceAllStringFunc(line, func(token string) string {
 		word := strings.TrimLeft(strings.TrimRight(token, ".:!?…"), "*&!")
 		switch {
 		case word == "" || labelToken.MatchString(token) || copyName.MatchString(word):
@@ -112,7 +115,7 @@ func Disclose(line string) string {
 			return redacted + token[strings.LastIndex(token, word)+len(word):]
 		}
 		return token
-	})
+	}))
 }
 
 func releaseFor(text string, as standing, outbound bool) string {
@@ -291,6 +294,10 @@ func vet(part string, how vetting) string {
 	vetToken := func(token string, value bool) string {
 		if labelToken.MatchString(token) {
 			last = ""
+			return token
+		}
+		if heldToken.MatchString(token) {
+			kept, numbers, last = kept+1, 0, ""
 			return token
 		}
 		word := strings.TrimLeft(strings.TrimRight(token, ".:!?…"), "*&!")

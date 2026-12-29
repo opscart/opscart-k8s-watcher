@@ -16,16 +16,26 @@ import (
 // ExcerptLine sanitizes one selected log line and says why any part of it
 // was withheld. A JSON or key=value record is reduced to its conventional
 // fields. It is empty when nothing of the line may be shared.
-func ExcerptLine(line string) (string, []string) {
-	line = plain(line)
-	if record, ok := excerptRecord(line); ok {
+// rules may be nil.
+func ExcerptLine(line string, rules *ExcerptRules) (string, []string) {
+	if rules == nil {
+		rules = &ExcerptRules{}
+	}
+	var h holder
+	text, withheld := h.excerptLine(plain(free(line)), rules)
+	return h.restore(text), withheld
+}
+
+func (h *holder) excerptLine(line string, rules *ExcerptRules) (string, []string) {
+	if record, ok := h.excerptRecord(line, rules); ok {
 		return RedactCredentials(record) // its values passed release one by one
 	}
 	// Labels first: a dump may be all that marks where a value ends.
-	line, unclear, _ := maskCredentials(line)
+	line, unclear, _ := maskCredentials(h.take(line, rules.Fixed))
 	if head, rest, escaped := strings.Cut(line, `\n`); escaped {
 		line = strings.TrimSpace(head + " " + printedTrace(strings.Split(rest, `\n`)))
 	}
+	line = h.take(line, rules.Named)
 	text, withheld := RedactCredentials(omitDumps(line))
 	as := printed
 	if marksFailure(line) {
@@ -65,7 +75,7 @@ var excerptKeys = []struct {
 
 // excerptRecord is a structured record as key=value pairs, without the
 // fields it does not recognize.
-func excerptRecord(line string) (string, bool) {
+func (h *holder) excerptRecord(line string, rules *ExcerptRules) (string, bool) {
 	var fields map[string]string
 	ok := false
 	if strings.HasPrefix(line, "{") {
@@ -81,7 +91,10 @@ func excerptRecord(line string) (string, bool) {
 		if value == "" {
 			continue
 		}
-		lines := strings.Split(maskMessage(value), "\n")
+		lines := strings.Split(maskMessage(h.take(free(value), rules.Fixed)), "\n")
+		for i := range lines {
+			lines[i] = h.take(lines[i], rules.Named)
+		}
 		value = lines[0]
 		if k.name == "trace" || len(lines) > 1 {
 			value = strings.TrimSpace(messageHead(value) + " " + printedTrace(lines))

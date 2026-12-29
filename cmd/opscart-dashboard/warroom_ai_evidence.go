@@ -50,6 +50,10 @@ type warRoomAICapture struct {
 	// in ai_log_signals.go) can recompute a combined hash without
 	// re-deriving this capture's own stability rules.
 	StableEvidence []aianalysis.EvidenceItem
+	// Services are the names of the Services this scan saw in the issue's
+	// namespace. They let the disclosure policy recognize one and are never
+	// evidence themselves.
+	Services []string
 }
 
 type warRoomAIEvidenceSet struct {
@@ -145,6 +149,7 @@ func captureWarRoomAIEvidence(scan *clusterScan, cluster string, db store.Store,
 		Selection: selection, Request: request, CapturedAt: capturedAt,
 		Hash:           hex.EncodeToString(digest[:]),
 		StableEvidence: evidence.stableItems,
+		Services:       scan.serviceNames[selection.Issue.Namespace],
 	}, nil
 }
 
