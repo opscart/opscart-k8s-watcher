@@ -31,6 +31,7 @@ type containerObservation struct {
 	// OOMKilled or Error run while the container now waits to restart.
 	LastTermination   string
 	LastTerminationAt string
+	LastExit          string // its exit code
 }
 
 // containerSpecView is the focus container's configured requests,
@@ -91,6 +92,7 @@ func buildInvestigationObservation(pod *corev1.Pod, container string) *container
 	if last := status.LastTerminationState.Terminated; last != nil {
 		obs.LastTermination = terminationLabel(last.Reason, last.ExitCode)
 		obs.LastTerminationAt = observationTime(last.FinishedAt.Time)
+		obs.LastExit = fmt.Sprintf("%d", last.ExitCode)
 	}
 	return obs
 }

@@ -160,25 +160,6 @@ func (d investigationAIPageData) ExcerptSent() bool {
 }
 func (d investigationAIPageData) LogGapRef() int { return logAvailabilityRef(d.GenerationEvidence) }
 
-// ExcerptIncluded and LogGapRef describe a previewed request the same way.
-func (p *previewedEvidence) ExcerptIncluded() bool {
-	for _, item := range p.Items {
-		if item.Type == string(aianalysis.EvidenceLogExcerpt) {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *previewedEvidence) LogGapRef() int {
-	for _, item := range p.Items {
-		if item.Summary == containerLogAvailability {
-			return item.Index
-		}
-	}
-	return 0
-}
-
 // containerLogAvailability is the summary of the evidence item
 // investigation_evidence.go adds when no log excerpt could be collected.
 const containerLogAvailability = "Container log availability"

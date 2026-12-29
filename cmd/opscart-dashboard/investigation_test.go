@@ -453,14 +453,14 @@ func TestInvestigationWorkloadSectionsAndLabels(t *testing.T) {
 			t.Errorf("workload page missing %q", want)
 		}
 	}
-	// Identity lives in the header; the summary and current observation lead,
-	// then logs, supporting evidence, further steps and secondary panels.
+	// Identity and the pod details live in the header, then the diagnosis,
+	// then the supporting evidence tabs.
 	assertInOrder(t, body,
 		`<h1>fraud-detection</h1>`,
 		`title="Incident classification">CrashLoopBackOff<`,
-		"OpsCart Intelligence",
 		"Current observation",
 		"Deployment scoped",
+		"OpsCart Intelligence",
 		"Recent events",
 		"Blast radius",
 		"Related resources",
@@ -532,7 +532,7 @@ func TestInvestigationRecentEventsStates(t *testing.T) {
 		Namespace: "default", PodName: "pod",
 		Events: []investigationEvent{{Type: "Warning", Reason: "BackOff", Age: "1 minute", Count: 3, Message: "retrying"}},
 	})
-	for _, want := range []string{`data-type="Warning"`, ">Warning<", "<b>BackOff</b>", "3× · 1 minute ago", "<p>retrying</p>"} {
+	for _, want := range []string{`data-type="Warning"`, ">Warning<", "<b>BackOff</b>", `data-label="Count">3</td>`, `data-label="Last seen">1 minute ago</td>`, `<td class="inv-evt-msg">retrying</td>`} {
 		if !strings.Contains(withEvent, want) {
 			t.Errorf("event list missing %q", want)
 		}
@@ -545,8 +545,8 @@ func TestInvestigationRecentEventsStates(t *testing.T) {
 func TestBlastRadiusStandalonePod(t *testing.T) {
 	body := renderInvestigationBody(t, investigationPageData{Namespace: "opscart-ai-lab", PodName: "missing-pvc-lab",
 		BlastNamespacePods: []blastNamespacePod{{WorkloadName: "trace-lab", Healthy: 0, Total: 1}}, BlastNsTotal: 1})
-	section := body[strings.Index(body, "<h2>Blast radius</h2>"):]
-	section = section[:strings.Index(section, "</details>")]
+	section := body[strings.Index(body, `id="inv-blast-title">Blast radius</h2>`):]
+	section = section[:strings.Index(section, "</section>")]
 	if strings.Count(section, `class="inv-tile"`) != 2 || strings.Contains(section, "<span></span><b></b>") ||
 		!strings.Contains(section, "<span>Namespace</span><b>opscart-ai-lab</b>") {
 		t.Fatalf("standalone pod tiles:\n%s", section)
@@ -576,12 +576,13 @@ func TestRecentEventsReadReportedOccurrence(t *testing.T) {
 		t.Fatalf("events:\n got %+v\nwant %+v", got, want)
 	}
 	page := renderInvestigationBody(t, investigationPageData{Namespace: "default", PodName: "pod", Events: got})
-	for _, want := range []string{"7× · 30 seconds ago", ">2 minutes ago<", "3× · 5 minutes ago"} {
+	for _, want := range []string{`data-label="Count">7</td><td class="inv-evt-age" data-label="Last seen">30 seconds ago<`, ">2 minutes ago<", `data-label="Count">3</td><td class="inv-evt-age" data-label="Last seen">5 minutes ago<`,
+		"The event reports no count", "The event reports no time"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("event list missing %q", want)
 		}
 	}
-	if strings.Contains(page, "0×") || strings.Contains(page, "unknown ago") || strings.Contains(page, "× · <") {
+	if strings.Contains(page, `data-label="Count">0<`) || strings.Contains(page, "unknown ago") {
 		t.Errorf("unreported metadata shown:\n%s", page)
 	}
 }

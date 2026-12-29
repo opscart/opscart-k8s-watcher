@@ -75,12 +75,13 @@
   }
 
   // A link to #incident-timeline (from Incidents) opens the timeline panel
-  // even when it is collapsed by default, and scrolls it into view.
+  // and scrolls it into view. A live workload page shows it in a tab
+  // instead (investigation_tabs.js).
   function openTimeline() {
     if (location.hash !== '#incident-timeline') return;
     var timeline = document.getElementById('incident-timeline');
-    if (!timeline) return;
-    if (timeline.tagName === 'DETAILS') timeline.open = true;
+    if (!timeline || timeline.tagName !== 'DETAILS') return;
+    timeline.open = true;
     timeline.scrollIntoView({ block: 'start' });
   }
   openTimeline();

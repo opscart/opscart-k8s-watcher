@@ -1,39 +1,57 @@
-{{/* Supporting evidence for a live workload page: pod events and the focus
-     container's configured resources and probes, side by side. */}}
+{{/* Supporting evidence of a live workload page, one tab at a time.
+     investigation_tabs.js switches the panels; without JavaScript every
+     panel is shown and the tab list is not. */}}
 {{define "inv-supporting"}}
-<div class="inv-grid inv-support">
-  <section class="oc-panel" aria-labelledby="inv-events-title">
-    <div class="oc-head"><h2 id="inv-events-title">Recent events</h2>{{if .Events}}<span class="inv-muted">{{len .Events}} most recent, this pod only</span>{{end}}</div>
-    {{if .EventsUnavailable}}
-    <p class="inv-empty" data-state="unavailable">Kubernetes events could not be read for this pod, so they are unknown — not empty.</p>
-    {{else if .Events}}
-    <ul class="inv-events">
-      {{range .Events}}
-      <li class="inv-event" data-type="{{.Type}}">
-        <div class="inv-event-head"><span class="inv-evt-kind">{{if eq .Type "Warning"}}Warning{{else}}{{.Type}}{{end}}</span><b>{{.Reason}}</b>{{if or .Count .Age}}<span class="inv-muted">{{if .Count}}{{count .Count}}×{{end}}{{if and .Count .Age}} · {{end}}{{with .Age}}{{.}} ago{{end}}</span>{{end}}</div>
-        <p>{{.Message}}</p>
-      </li>
-      {{end}}
-    </ul>
-    {{else}}
-    <p class="inv-empty" data-state="empty">Kubernetes currently reports no events for this pod. Events are retained for a limited time, so older events may have expired.</p>
-    {{end}}
-  </section>
+<noscript><style>.inv-evd-tabs{display:none!important}.inv-panel[hidden],.inv-event[hidden]{display:revert!important}#inv-events-all{display:none}</style></noscript>
+<section class="inv-evd" id="inv-evidence-tabs" aria-label="Supporting evidence">
+  <div class="inv-evd-tabs" role="tablist" aria-label="Supporting evidence">
+    <button type="button" role="tab" class="inv-evd-tab" id="inv-tab-events" aria-controls="inv-panel-events" aria-selected="true">Events</button>
+    <button type="button" role="tab" class="inv-evd-tab" id="inv-tab-logs" aria-controls="inv-panel-logs" aria-selected="false" tabindex="-1">Logs</button>
+    <button type="button" role="tab" class="inv-evd-tab" id="inv-tab-spec" aria-controls="inv-panel-spec" aria-selected="false" tabindex="-1">Resources &amp; probes</button>
+    <button type="button" role="tab" class="inv-evd-tab" id="inv-tab-blast" aria-controls="inv-panel-blast" aria-selected="false" tabindex="-1">Blast radius</button>
+    <button type="button" role="tab" class="inv-evd-tab" id="inv-tab-related" aria-controls="inv-panel-related" aria-selected="false" tabindex="-1">Related resources</button>
+    <button type="button" role="tab" class="inv-evd-tab" id="inv-tab-timeline" aria-controls="inv-panel-timeline" aria-selected="false" tabindex="-1">Timeline</button>
+  </div>
+  <div class="inv-panel" role="tabpanel" id="inv-panel-events" aria-labelledby="inv-tab-events">{{template "inv-events" .}}</div>
+  <div class="inv-panel" role="tabpanel" id="inv-panel-logs" aria-labelledby="inv-tab-logs" hidden>{{template "inv-logs" .}}</div>
+  <div class="inv-panel" role="tabpanel" id="inv-panel-spec" aria-labelledby="inv-tab-spec" hidden>{{template "inv-spec" .}}</div>
+  <div class="inv-panel" role="tabpanel" id="inv-panel-blast" aria-labelledby="inv-tab-blast" hidden>{{template "inv-blast" .}}</div>
+  <div class="inv-panel" role="tabpanel" id="inv-panel-related" aria-labelledby="inv-tab-related" hidden>{{template "inv-related" .}}</div>
+  <div class="inv-panel" role="tabpanel" id="inv-panel-timeline" aria-labelledby="inv-tab-timeline" hidden>{{template "inv-timeline" .}}</div>
+</section>
+{{end}}
 
-  <section class="oc-panel" aria-labelledby="inv-spec-title">
-    <div class="oc-head"><h2 id="inv-spec-title">Resources and probes</h2>{{with .ContainerSpec}}<span class="inv-muted">Configured on {{$.ContainerName}}</span>{{end}}</div>
-    {{with .ContainerSpec}}
-    <div class="inv-rows">
-      {{template "inv-row" (rowOf "CPU request / limit" (printf "%s / %s" .CPURequest .CPULimit))}}
-      {{template "inv-row" (rowOf "Memory request / limit" (printf "%s / %s" .MemoryRequest .MemoryLimit))}}
-      {{range .Probes}}<div class="inv-row"><span class="inv-scope-key">{{.Kind}} probe</span><span class="inv-scope-value{{if not .Handler}} inv-unknown{{end}}">{{or .Handler "Not configured"}}{{if .Timing}}<small class="inv-probe-timing">{{.Timing}}</small>{{end}}</span></div>{{end}}
-    </div>
-    <p class="inv-muted inv-small">Configured values from the pod spec. Actual usage is not measured here.</p>
-    {{else}}
-    <p class="inv-empty" data-state="unavailable">The focus container's specification is not available.</p>
-    {{end}}
-  </section>
+{{define "inv-events"}}
+<h2 id="inv-events-title">Recent events</h2>
+{{if .EventsUnavailable}}
+<p class="inv-empty" data-state="unavailable">Kubernetes events could not be read for this pod, so they are unknown — not empty.</p>
+{{else if .Events}}
+<table class="inv-events">
+  <thead><tr><th scope="col">Type</th><th scope="col">Message</th><th scope="col">Count</th><th scope="col">Last seen</th></tr></thead>
+  <tbody id="inv-events-list">{{range .EventList}}{{template "inv-event" .}}{{end}}</tbody>
+</table>
+{{if .LaterEvents}}<button type="button" class="inv-link" id="inv-events-all" aria-controls="inv-events-list" aria-expanded="false" data-less="Show fewer events">Show all {{len .Events}} events{{with .LaterWarnings}} · {{.}} more warning{{if ne . 1}}s{{end}}{{end}}</button>{{end}}
+{{else}}
+<p class="inv-empty" data-state="empty">Kubernetes currently reports no events for this pod. Events are retained for a limited time, so older events may have expired.</p>
+{{end}}
+{{end}}
+
+{{define "inv-event"}}<tr class="inv-event" data-type="{{.Type}}"{{if .Later}} data-later hidden{{end}}><td class="inv-evt-type"><span class="inv-evt-kind">{{if eq .Type "Warning"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4m0 4h.01"/></svg>{{else}}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>{{end}}<span class="inv-sr">{{.Type}}</span></span> <b>{{.Reason}}</b></td><td class="inv-evt-msg">{{.Message}}</td><td class="inv-evt-count" data-label="Count">{{if .Count}}{{count .Count}}{{else}}<span class="inv-muted" title="The event reports no count">—<span class="inv-sr">not reported</span></span>{{end}}</td><td class="inv-evt-age" data-label="Last seen">{{with .Age}}{{.}} ago{{else}}<span class="inv-muted" title="The event reports no time">—<span class="inv-sr">not reported</span></span>{{end}}</td></tr>
+{{end}}
+
+{{define "inv-spec"}}
+<h2 id="inv-spec-title">Resources and probes</h2>
+{{with .ProbeEvidence}}{{template "inv-failure-evidence" .}}{{end}}
+{{with .ContainerSpec}}
+<div class="inv-rows inv-spec">
+  {{template "inv-row" (rowOf "CPU request / limit" (printf "%s / %s" .CPURequest .CPULimit))}}
+  {{template "inv-row" (rowOf "Memory request / limit" (printf "%s / %s" .MemoryRequest .MemoryLimit))}}
+  {{range .Probes}}<div class="inv-row"><span class="inv-scope-key">{{.Kind}} probe</span><span class="inv-scope-value{{if not .Handler}} inv-unknown{{end}}">{{or .Handler "Not configured"}}{{if .Timing}}<small class="inv-probe-timing">{{.Timing}}</small>{{end}}</span></div>{{end}}
 </div>
+<p class="inv-muted inv-small">Configured on {{$.ContainerName}}. Values come from the pod spec; actual usage is not measured here.</p>
+{{else}}
+<p class="inv-empty" data-state="unavailable">The focus container's specification is not available.</p>
+{{end}}
 {{end}}
 
 {{/* Recommended investigation steps; receives a []investigationHint. */}}
@@ -67,9 +85,9 @@
 {{end}}
 
 {{define "inv-blast"}}
-{{if or .BlastSiblings .BlastServices .BlastIngresses .BlastNamespacePods}}
-<details class="oc-panel inv-fold" open>
-  <summary><h2>Blast radius</h2>{{if .OwnerName}}<span class="inv-muted">{{.OwnerKind}}/{{.OwnerName}}</span>{{end}}</summary>
+<section class="inv-blast" aria-labelledby="inv-blast-title">
+  <h2 id="inv-blast-title">Blast radius</h2>
+  {{if or .BlastSiblings .BlastServices .BlastIngresses .BlastNamespacePods}}
   <div class="inv-tiles">
     {{if .OwnerName}}<div class="inv-tile"><span>{{.OwnerKind}}</span><b>{{.OwnerName}}</b></div>{{end}}
     {{with .Namespace}}<div class="inv-tile"><span>Namespace</span><b>{{.}}</b></div>{{end}}
@@ -98,17 +116,19 @@
   <h3 class="inv-subhead">Deployments sharing same config</h3>
   <ul class="inv-list">{{range .BlastSharedConf}}<li><b>{{.DeploymentName}}</b><span class="inv-muted">shares: {{range $i,$v := .SharedItems}}{{if $i}}, {{end}}{{$v}}{{end}}</span></li>{{end}}</ul>
   {{end}}
-</details>
-{{end}}
+  <p class="inv-muted inv-small">Other workloads are listed for context. Their health does not establish a shared cause.</p>
+  {{else if .BlastUnavailable}}<p class="inv-empty" data-state="unavailable">The namespace's pods could not be read, so the blast radius is unknown — not empty.</p>
+  {{else}}<p class="inv-empty" data-state="empty">OpsCart found no other pods, services or ingresses related to this pod.</p>{{end}}
+</section>
 {{end}}
 
 {{define "inv-related"}}
-<details class="oc-panel inv-fold" id="related-resources">
-  <summary><h2>Related resources</h2><span class="inv-muted">{{len .ConfigMaps}} ConfigMap{{if ne (len .ConfigMaps) 1}}s{{end}} · {{len .Secrets}} Secret{{if ne (len .Secrets) 1}}s{{end}} · {{len .PVCs}} PVC{{if ne (len .PVCs) 1}}s{{end}} referenced</span></summary>
+<section id="related-resources" aria-labelledby="inv-related-title">
+  <h2 id="inv-related-title">Related resources</h2><p class="inv-small"><span class="inv-muted">{{len .ConfigMaps}} ConfigMap{{if ne (len .ConfigMaps) 1}}s{{end}} · {{len .Secrets}} Secret{{if ne (len .Secrets) 1}}s{{end}} · {{len .PVCs}} PVC{{if ne (len .PVCs) 1}}s{{end}} referenced. OpsCart shows names only, never their contents.</span></p>
   <div class="inv-related">
     <div><h3 class="inv-subhead">ConfigMaps</h3>{{if .ConfigMaps}}<ul>{{range .ConfigMaps}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}<p class="inv-muted">None referenced</p>{{end}}</div>
     <div><h3 class="inv-subhead">Secrets</h3>{{if .Secrets}}<ul>{{range .Secrets}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}<p class="inv-muted">None referenced</p>{{end}}</div>
     <div><h3 class="inv-subhead">PVCs</h3>{{if .PVCs}}<ul>{{range .PVCs}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}<p class="inv-muted">None referenced</p>{{end}}</div>
   </div>
-</details>
+</section>
 {{end}}

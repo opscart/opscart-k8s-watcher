@@ -1211,7 +1211,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	data.OwnerKind, data.OwnerName = ownerResolver.resolve(pod)
 	data.WorkloadLabel, data.TrackingLabel = investigationIdentityLabels(podOwnership, podName)
 	data.DescribeCommand = "kubectl describe pod " + shellQuote(podName) + " -n " + shellQuote(namespace)
-	data.Events = recentPodEvents(rawEvents, 10, time.Now())
+	data.Events = recentPodEvents(rawEvents, len(rawEvents), time.Now())
 	if eventsErr != nil {
 		data.EventsUnavailable = true
 		data.PartialUnavailable = append(data.PartialUnavailable, "Kubernetes events ("+liveFailureLabel(eventsErr)+")")

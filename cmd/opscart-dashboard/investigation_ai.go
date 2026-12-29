@@ -57,6 +57,9 @@ type investigationAIPageData struct {
 	// plain generated-result one.
 	Refined bool
 
+	// StatusFacts are the header strip, from the latest scan.
+	StatusFacts []statusFact
+
 	// Status is one of: NOT_CONFIGURED, NOT_GENERATED, GENERATING, GENERATED, STALE, ERROR.
 	// StatusClass is its lowercase, hyphenated CSS-class form.
 	Status      string
@@ -308,6 +311,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 		if err == nil {
 			data.EvidenceTabHref = investigationEvidenceHref(selection.Issue, cluster, from)
 			populateInvestigationAIIdentity(&data, selection.Issue)
+			data.StatusFacts = scanStatusFacts(scan, selection.Issue)
 		}
 		return data
 	}
@@ -350,6 +354,7 @@ func (srv *server) resolveInvestigationAIState(data investigationAIPageData, sca
 	}
 	data.EvidenceTabHref = investigationEvidenceHref(selection.Issue, cluster, from)
 	populateInvestigationAIIdentity(&data, selection.Issue)
+	data.StatusFacts = scanStatusFacts(scan, selection.Issue)
 
 	capture, err := captureWarRoomAIEvidence(scan, cluster, srv.db, selection)
 	if err != nil {
@@ -489,6 +494,8 @@ var getInvestigationAITmpl = sync.OnceValue(func() *template.Template {
 		template.New("investigation_ai.html").
 			Funcs(template.FuncMap{
 				"issueTypeLabel": issueTypeLabel,
+				"rowOf":          rowOf,
+				"count":          countLabel,
 				// inc turns a template range's 0-based index into a 1-based
 				// display number for causes/checks — html/template has no
 				// arithmetic operators of its own.
@@ -498,6 +505,7 @@ var getInvestigationAITmpl = sync.OnceValue(func() *template.Template {
 				"templates/base.html",
 				"templates/sidebar.html",
 				"templates/investigation_header.html",
+				"templates/investigation_summary.html",
 				"templates/investigation_tabs.html",
 				"templates/investigation_ai.html"),
 	)

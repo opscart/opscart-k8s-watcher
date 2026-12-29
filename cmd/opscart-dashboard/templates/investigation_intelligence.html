@@ -3,12 +3,8 @@
      JavaScript; investigation_intelligence.js replaces inv-intel-body with
      the same template rendered by the local analysis endpoint. */}}
 {{define "inv-intelligence"}}
-<section class="oc-panel inv-intel" id="opscart-intelligence" aria-labelledby="inv-intel-title" data-endpoint="{{.IntelligenceEndpoint}}">
-  <div class="inv-intel-head">
-    <h2 id="inv-intel-title">OpsCart Intelligence</h2>
-    <span class="inv-intel-local" title="Diagnosed by OpsCart from the collected evidence; no AI provider is involved">Local analysis</span>
-    {{if .AISecondOpinion}}<a class="inv-intel-ai" href="{{.AITabHref}}">Get an AI second opinion</a>{{end}}
-  </div>
+<section class="inv-intel" id="opscart-intelligence" aria-labelledby="inv-intel-title" data-endpoint="{{.IntelligenceEndpoint}}">
+  <h2 class="inv-sr" id="inv-intel-title">OpsCart Intelligence</h2>
   <div class="inv-intel-stale" id="inv-intel-stale" role="alert" hidden>
     <p><strong>The investigation is out of date.</strong> <span id="inv-intel-stale-text"></span></p>
     <a class="inv-intel-refresh" href="{{.EvidenceTabHref}}">Refresh investigation</a>
@@ -24,10 +20,15 @@
      away and works without JavaScript. */}}
 {{define "inv-intel-body"}}
 <div class="inv-intel-body" id="inv-intel-body" data-state="{{.State}}" data-outcome="{{.Outcome}}" data-analyzed="{{if .Analyzed}}true{{else}}false{{end}}" data-pod-uid="{{.Analysis.PodUID}}">
+  {{template "inv-intel-analyze" .Analysis}}
+
+  <div class="inv-diag">
   <p class="inv-intel-meta">
+    {{if .Analyzed}}<span class="inv-intel-source"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Local diagnosis</span>{{end}}
+    {{if not .Analyzed}}<span class="inv-intel-source"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span class="inv-intel-coverage" data-analyzed="false">{{.Coverage}}</span></span>{{end}}
     <span class="inv-intel-outcome" data-outcome="{{.Outcome}}">{{.OutcomeLabel}}</span>
-    <span class="inv-intel-coverage" data-analyzed="{{if .Analyzed}}true{{else}}false{{end}}">{{.Coverage}}</span>
-    {{with .Analyzed}}<span class="inv-intel-run-note" title="The execution OpsCart analyzed, as the log viewer names it">{{.}}</span>{{end}}
+    {{if .Analyzed}}<span class="inv-intel-coverage" data-analyzed="true">{{.Coverage}}</span>{{end}}
+    {{if .Analyzed}}<span class="inv-intel-run-note" title="The run OpsCart analyzed: {{.Analyzed}}{{with .AnalyzedWhen}} · {{.}}{{end}}"><span{{if .RunNamed}} class="inv-sr"{{end}}>{{.Analyzed}}</span>{{with .AnalyzedWhen}} · {{.}}{{end}}</span>{{end}}
   </p>
   <h3 class="inv-intel-headline" id="inv-intel-headline">{{.Headline}}{{if .FromLogs}} <span class="inv-intel-src">From logs</span>{{end}}</h3>
   {{with .Summary}}<p class="inv-intel-summary">{{.}}</p>{{end}}
@@ -42,34 +43,33 @@
   {{if ne .State "diagnosed"}}
   {{with .Observed}}<p class="inv-intel-observed"><span>Kubernetes reports</span> {{.}}</p>{{end}}
   {{with .Facts}}<ul class="inv-intel-limits">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
-  <p class="inv-intel-summary">OpsCart draws no conclusion from this evidence. The current observation and recent events below show what Kubernetes reports.</p>
+  <p class="inv-intel-summary">OpsCart draws no conclusion from this evidence. The pod details and recent events show what Kubernetes reports.</p>
   {{end}}
   {{with .LogNotice}}<p class="inv-intel-notice" data-tone="{{if $.LogNoticeBad}}bad{{else}}info{{end}}">{{.}}</p>{{end}}
   {{if .LogPartial}}<p class="inv-intel-notice" id="inv-intel-log-coverage" data-tone="info">{{range $i, $x := .LogCoverage}}{{if $i}} {{end}}{{$x}}{{end}}</p>{{end}}
 
   <div class="inv-intel-decision">
     <div class="inv-intel-action" data-kind="{{if eq .ActionLabel "Recommended action"}}fix{{else}}next{{end}}">
-      <h4>{{if .ActionLabel}}{{.ActionLabel}}{{else}}Next check{{end}}</h4>
-      {{with .Action}}<p id="inv-intel-next-text">{{.Summary}}</p>
+      <h4><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>{{if .ActionLabel}}{{.ActionLabel}}{{else}}Next check{{end}}</h4>
+      <div>{{with .Action}}<p id="inv-intel-next-text">{{.Summary}}</p>
       {{with .Command}}{{template "inv-command" .}}{{end}}{{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}
-      {{else}}<p>Review the <a href="#inv-observe-title">current observation</a> and <a href="#inv-events-title">recent events</a> for what Kubernetes reports.</p>{{end}}
+      {{else}}<p>Review the <a href="#inv-observe-title">current observation</a> and <a href="#inv-events-title">recent events</a> for what Kubernetes reports.</p>{{end}}</div>
     </div>
     {{if .Impact}}
-    <div class="inv-intel-fact" data-kind="impact">
-      <h4>Impact</h4>
+    <div class="inv-intel-fact" data-kind="impact" data-container="{{.ImpactOf}}">
+      <h4><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5m0 3.5h.01"/></svg>Impact</h4>
       <p class="inv-intel-impact">{{range $i, $x := .Impact}}{{if $i}}<span class="inv-intel-sep" aria-hidden="true"> · </span>{{end}}<span>{{$x}}</span>{{end}}</p>
     </div>
     {{end}}
     {{with .Verify}}
     <div class="inv-intel-fact" data-kind="verify">
-      <h4>Verify recovery</h4>
+      <h4><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.4 8 10 4.6-1.6 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Verify recovery</h4>
       <p class="inv-intel-verify-text">{{.}}</p>
     </div>
     {{end}}
   </div>
 
-  {{template "inv-intel-analyze" .Analysis}}
-
+  <div class="inv-diag-foot">
   {{if or .Detail .Selection .Supporting .OtherReports .Relations .OtherChecks .OtherVerify .Limits .Refs .LogStats}}
   <details class="inv-intel-evidence" id="inv-intel-evidence">
     <summary>View supporting evidence</summary>
@@ -114,6 +114,9 @@
     </div>
   </details>
   {{end}}
+  {{with .AIHref}}<a class="inv-intel-ai" href="{{.}}">AI second opinion →</a>{{end}}
+  </div>
+  </div>
 </div>
 {{end}}
 
@@ -131,20 +134,26 @@
 {{define "inv-intel-action"}}<p>{{.Summary}}</p>{{with .Command}}{{template "inv-command" .}}{{end}}{{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}{{end}}
 
 {{/* Explicit local log analysis; receives an intelAnalysis. The controls
-     need JavaScript and stay hidden without it. */}}
+     need JavaScript and stay hidden without it. Every listed run is one
+     option of inv-intel-target; the container choice shows its own. */}}
 {{define "inv-intel-analyze"}}
 <div class="inv-intel-analyze" id="inv-intel-analyze" data-kind="analyze" data-type="{{.Type}}" data-ns="{{.Namespace}}" data-pod="{{.Pod}}" data-pod-uid="{{.PodUID}}" data-workload="{{.Work}}">
   {{if .Targets}}
-  {{with .NotStarted}}<p class="inv-muted">{{.}}</p>{{end}}
   <div class="inv-intel-controls" data-needs-script hidden>
-    {{if gt (len .Targets) 1}}<label for="inv-intel-target">Run to analyze</label>{{end}}
-    <select id="inv-intel-target" class="inv-log-select"{{if eq (len .Targets) 1}} hidden aria-hidden="true"{{end}}>
-      {{range .Targets}}<option data-container="{{.Container}}" data-run="{{.Run}}" data-container-id="{{.ContainerID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    <label for="inv-intel-container">Container</label>
+    <select id="inv-intel-container" class="inv-log-select">
+      {{range .Containers}}<option value="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
     </select>
-    {{if eq (len .Targets) 1}}{{range .Targets}}<span class="inv-intel-target">{{.Label}}</span>{{end}}{{end}}
-    <button type="button" class="inv-intel-run" id="inv-intel-run">{{.Action}}</button>
+    <label for="inv-intel-target">Run</label>
+    <select id="inv-intel-target" class="inv-log-select">
+      {{range .Containers}}<optgroup label="{{.Label}}" data-container="{{.Name}}"{{if not .Selected}} hidden disabled{{end}}>{{range .Runs}}<option title="{{.Detail}}"{{if .Preferred}} data-preferred="true"{{end}} data-container="{{.Container}}" data-run="{{.Run}}" data-container-id="{{.ContainerID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
+    </select>
+    <button type="button" class="inv-intel-run" id="inv-intel-run" aria-describedby="inv-intel-privacy">{{if .Again}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-.6 4M20 4v7h-7"/></svg>{{else}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.4 8 10 4.6-1.6 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>{{end}}{{.Action}}</button>
   </div>
-  <p class="inv-intel-privacy">Reads the selected container logs on request. Logs are analyzed locally, without storage or AI transmission.</p>
+  <p class="inv-intel-local" title="Reads the selected container logs on request. Logs are analyzed locally, without storage or AI transmission.">No data sent to AI</p>
+  <p class="inv-intel-privacy inv-sr" id="inv-intel-privacy">Reads the selected container logs on request. Logs are analyzed locally, without storage or AI transmission.</p>
+  {{with .NotStarted}}<p class="inv-muted">{{.}}</p>{{end}}
+  <p class="inv-intel-gap inv-muted" id="inv-intel-run-gap" hidden></p>
   <p class="inv-intel-progress" id="inv-intel-progress" hidden></p>
   <p class="inv-intel-error" id="inv-intel-error" hidden></p>
   {{else}}

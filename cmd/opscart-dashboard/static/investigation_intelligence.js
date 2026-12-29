@@ -9,6 +9,7 @@
   var panel = document.getElementById('opscart-intelligence');
   if (!panel) return;
   function $(id) { return document.getElementById(id); }
+  var shared = window.OpsCartInvestigation || {};
   var live = $('inv-intel-live');
   var stale = $('inv-intel-stale');
   var staleText = $('inv-intel-stale-text');
@@ -55,11 +56,112 @@
     var root = $('inv-intel-body');
     if (!root) return;
     root.querySelectorAll('[data-needs-script]').forEach(function (el) { el.hidden = false; });
+    trimImpact();
+    describeChoice();
+    showRunGap();
+  }
+
+  // Impact adds to the header above it: a value the header already shows for
+  // the same container is dropped, and the row goes when nothing is left. It
+  // compares with the header as drawn, so an analysis that found a newer
+  // value than the page was loaded with still states it.
+  function trimImpact() {
+    var row = panel.querySelector('[data-kind=impact]'), strip = $('inv-pod-details');
+    if (!row || !strip || !row.dataset.container || row.dataset.container !== strip.dataset.container) return;
+    var shown = [].map.call(document.querySelectorAll('.inv-facts > span, .inv-pill'), function (el) {
+      return el.textContent.trim().replace(/^Last exit code/, 'Exit code');
+    });
+    var text = row.querySelector('.inv-intel-impact');
+    text.querySelectorAll('span:not(.inv-intel-sep)').forEach(function (item) {
+      if (shown.indexOf(item.textContent.trim()) < 0) return;
+      var sep = item.previousElementSibling || item.nextElementSibling;
+      if (sep) sep.remove();
+      item.remove();
+    });
+    if (!text.children.length) row.remove();
+  }
+
+  // A closed choice names the container and run; its tooltip has the full
+  // name and when the run ran or ended.
+  function describeChoice() {
+    var option = selected(), container = $('inv-intel-container');
+    if (!option || !container) return;
+    $('inv-intel-target').title = option.title;
+    container.title = container.options[container.selectedIndex].textContent;
   }
 
   function selected() {
     var select = $('inv-intel-target');
     return select && select.options[select.selectedIndex];
+  }
+
+  // The Run choice shows the runs of the chosen container only.
+  function showRuns() {
+    var name = $('inv-intel-container').value;
+    $('inv-intel-target').querySelectorAll('optgroup').forEach(function (group) {
+      group.hidden = group.disabled = group.dataset.container !== name;
+    });
+  }
+
+  function pick(option) {
+    option.selected = true;
+    $('inv-intel-container').value = option.dataset.container;
+    showRuns();
+    describeChoice();
+    selectionChanged();
+  }
+
+  // The toolbar and the log viewer describe one selection: a choice the
+  // operator makes in either is offered in the other. The defaults the page
+  // was rendered with are left alone, and nothing is loaded.
+  var syncing = false;
+  function toViewer(option) {
+    var container = $('inv-log-container'), source = $('inv-log-source');
+    if (!container || !source || syncing) return;
+    syncing = true;
+    chooseLog(option.dataset.container, option.dataset.run);
+    syncing = false;
+    showRunGap();
+  }
+  function fromViewer() {
+    var target = $('inv-intel-target');
+    if (!target || syncing) return;
+    var name = $('inv-log-container').value, run = $('inv-log-source').value;
+    var option = [].find.call(target.options, function (o) { return o.dataset.container === name && o.dataset.run === run; });
+    if (option && !option.selected) pick(option);
+    showRunGap();
+  }
+
+  // chooseLog selects a container and run in the log viewer without loading.
+  function chooseLog(name, runName) {
+    var container = $('inv-log-container'), source = $('inv-log-source');
+    if (![].some.call(container.options, function (o) { return o.value === name; })) return;
+    if (container.value !== name) {
+      container.value = name;
+      container.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    var run = [].find.call(source.options, function (o) { return o.value === runName; });
+    if (run && !run.disabled && source.value !== run.value) {
+      source.value = run.value;
+      source.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  // Why a run of the chosen container cannot be read, as the log viewer
+  // states it for the same container. Once the run shown was analyzed, the
+  // diagnosis names it and only the log viewer keeps the explanation.
+  function showRunGap() {
+    var option = selected(), body = $('inv-intel-body');
+    var analyzed = body && body.dataset.analyzed === 'true' && option && option.defaultSelected;
+    var gap = $('inv-intel-run-gap'), note = $('inv-log-previous-note'), viewer = $('inv-log-container'), mine = $('inv-intel-container');
+    if (!gap) return;
+    gap.textContent = !analyzed && note && viewer && mine && viewer.value === mine.value ? note.textContent : '';
+    gap.hidden = !gap.textContent;
+  }
+
+  function selectionChanged() {
+    if (inflight) { cancel(); busy(false); showProgress(''); }
+    showError('');
   }
 
   function showProgress(text) {
@@ -152,6 +254,10 @@
         busy(false); showProgress(''); markStale();
         return;
       }
+      // The endpoint renders the diagnosis only; the page's own link to AI
+      // Analysis moves to the new one.
+      var ai = current.querySelector('.inv-intel-ai'), foot = fresh.querySelector('.inv-diag-foot');
+      if (ai && foot) foot.appendChild(ai);
       current.replaceWith(document.adoptNode(fresh));
       setup();
       var run = $('inv-intel-run');
@@ -174,31 +280,16 @@
     if (text) announce(text);
   }
 
-  // An evidence reference scrolls to its section; a log reference also
+  // An evidence reference reveals its section; a log reference also
   // selects its container and run in the log viewer without loading it.
   function follow(link) {
     var id = link.getAttribute('href').slice(1);
-    var target = $(id);
-    if (!target) return false;
-    if (target.tagName === 'DETAILS') target.open = true;
-    var container = $('inv-log-container'), source = $('inv-log-source');
-    if (link.dataset.logContainer && container && source &&
-        [].some.call(container.options, function (o) { return o.value === link.dataset.logContainer; })) {
-      if (container.value !== link.dataset.logContainer) {
-        container.value = link.dataset.logContainer;
-        container.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      var run = [].find.call(source.options, function (o) { return o.value === link.dataset.logRun; });
-      if (run && !run.disabled && source.value !== run.value) {
-        source.value = run.value;
-        source.dispatchEvent(new Event('change', { bubbles: true }));
-      }
+    if (link.dataset.logContainer && $('inv-log-container') && $('inv-log-source')) {
+      syncing = true; // reading a reference does not change what to analyze
+      chooseLog(link.dataset.logContainer, link.dataset.logRun);
+      syncing = false;
     }
-    var heading = target.matches('h2,h3') ? target : target.querySelector('h2') || target;
-    target.scrollIntoView({ block: 'start' });
-    if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
-    heading.focus({ preventScroll: true });
-    return true;
+    return shared.reveal ? shared.reveal(id, true) : false;
   }
 
   panel.addEventListener('click', function (event) {
@@ -207,10 +298,23 @@
     if (link && follow(link)) event.preventDefault();
   });
   panel.addEventListener('change', function (event) {
-    if (event.target.id !== 'inv-intel-target') return;
-    if (inflight) { cancel(); busy(false); showProgress(''); }
-    showError('');
+    var target = $('inv-intel-target');
+    if (event.target.id === 'inv-intel-container') {
+      var name = event.target.value;
+      var runs = [].filter.call(target.options, function (o) { return o.dataset.container === name; });
+      pick(runs.find(function (o) { return o.dataset.preferred; }) || runs[0]);
+    } else if (event.target.id === 'inv-intel-target') {
+      pick(selected());
+    } else {
+      return;
+    }
+    toViewer(selected());
   });
+  document.addEventListener('change', function (event) {
+    if (event.target.id === 'inv-log-container' || event.target.id === 'inv-log-source') fromViewer();
+  });
+  // The log viewer states its run notes once its own script has run.
+  document.addEventListener('DOMContentLoaded', showRunGap);
   window.addEventListener('pagehide', cancel);
   setup();
 })();

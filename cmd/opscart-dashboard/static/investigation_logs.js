@@ -27,6 +27,7 @@
   var times = $('inv-log-times');
   var copy = $('inv-log-copy');
   var expand = $('inv-log-expand');
+  var tools = $('inv-log-tools'); // shown only with loaded lines
 
   // The server's bounds (investigation_logs.go); used only to say when a
   // response reached them.
@@ -67,6 +68,7 @@
     search.value = '';
     search.disabled = true;
     copy.disabled = true;
+    tools.hidden = !panel.classList.contains('inv-expanded'); // Restore stays reachable
     marks = [];
     current = -1;
     showMatches();
@@ -216,6 +218,7 @@
     times.title = stamped ? '' : 'Kubernetes returned no timestamps';
     search.disabled = false;
     copy.disabled = false;
+    tools.hidden = false;
     output.hidden = false;
     render();
   }
@@ -298,6 +301,7 @@
     toggle(expand, on);
     expand.textContent = on ? 'Restore' : 'Expand';
     expand.setAttribute('aria-label', on ? 'Restore log viewer' : 'Expand log viewer');
+    tools.hidden = !on && !loaded;
   }
 
   syncSource(false);
@@ -334,13 +338,13 @@
   expand.setAttribute('aria-label', 'Expand log viewer');
   expand.addEventListener('click', function () { setExpanded(!panel.classList.contains('inv-expanded')); });
   document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape' && panel.classList.contains('inv-expanded')) { setExpanded(false); expand.focus(); }
+    if (event.key === 'Escape' && panel.classList.contains('inv-expanded')) { setExpanded(false); (tools.hidden ? load : expand).focus(); }
   });
   document.querySelectorAll('[data-log-jump]').forEach(function (link) {
     link.addEventListener('click', function (event) {
       event.preventDefault();
       if (runOf(link.dataset.logJump)) source.value = link.dataset.logJump;
-      panel.scrollIntoView({ block: 'start' });
+      if (shared.reveal) shared.reveal('container-logs');
       fetchLogs();
     });
   });

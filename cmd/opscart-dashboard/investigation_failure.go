@@ -131,8 +131,10 @@ func probeKindOf(message string) (kind, output string) {
 	return "", ""
 }
 
+const probeEvidenceTitle = "Probe evidence"
+
 func probeFailureEvidence(pod *corev1.Pod, focus string, events []corev1.Event, eventsKnown bool, now time.Time) *failureEvidence {
-	out := &failureEvidence{Title: "Probe evidence"}
+	out := &failureEvidence{Title: probeEvidenceTitle}
 	if c := applicationContainer(pod, focus); c != nil && c.ReadinessProbe == nil && c.LivenessProbe == nil && c.StartupProbe == nil {
 		out.Notes = []string{focus + " defines no readiness, liveness or startup probe, so Kubernetes has no probe of it that can fail."}
 		return out

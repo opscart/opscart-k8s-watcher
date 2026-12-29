@@ -284,11 +284,12 @@ func renderProbePage(t *testing.T, severity string, active bool) string {
 
 func TestInvestigationFailureSummaryPage(t *testing.T) {
 	body := renderProbePage(t, "high", true)
-	intel := body[strings.Index(body, `id="opscart-intelligence"`):strings.Index(body, `class="inv-stack"`)]
-	top := body[strings.Index(body, `class="inv-stack"`):strings.Index(body, `id="container-logs"`)]
+	intel := body[strings.Index(body, `id="opscart-intelligence"`):strings.Index(body, `id="inv-evidence-tabs"`)]
+	details := body[strings.Index(body, `class="inv-stack"`):strings.Index(body, `id="opscart-intelligence"`)]
+	probes := body[strings.Index(body, `id="inv-panel-spec"`):strings.Index(body, `id="inv-panel-blast"`)]
 
 	// OpsCart Intelligence leads with the engine's primary finding; the
-	// probe evidence stays in Current observation as evidence, not as a
+	// probe evidence stays with the configured probes as evidence, not as a
 	// second explanation.
 	for _, want := range []string{
 		`<h3 class="inv-intel-headline" id="inv-intel-headline">Container app exits with code 0</h3>`,
@@ -305,15 +306,20 @@ func TestInvestigationFailureSummaryPage(t *testing.T) {
 	for _, want := range []string{
 		`<h3 id="inv-evidence-title">Probe evidence</h3>`,
 		`<span class="inv-scope-key">Configured endpoint</span><span class="inv-scope-value">HTTP GET /this-path-does-not-exist on port 8080</span>`,
-		`<span class="inv-scope-key">Restarts</span><span class="inv-scope-value">1,204</span>`,
 	} {
-		if !strings.Contains(top, want) {
-			t.Errorf("Current observation missing %s", want)
+		if !strings.Contains(probes, want) {
+			t.Errorf("Resources & probes missing %s", want)
 		}
 	}
+	if !strings.Contains(details, `<span class="inv-scope-key">Restarts</span><span class="inv-scope-value">1,204</span>`) {
+		t.Error("Current observation missing the restart count")
+	}
+	if strings.Count(body, `id="inv-evidence-title"`) != 1 {
+		t.Error("the failure evidence is not shown exactly once")
+	}
 	describe := `data-copy="kubectl describe pod &#39;api-7f9c&#39; -n &#39;payments&#39; --context `
-	if n := strings.Count(intel+top, describe); n != 1 {
-		t.Errorf("describe command appears %d times in the summary panels, want 1", n)
+	if n := strings.Count(body, describe); n != 1 {
+		t.Errorf("describe command appears %d times on the page, want 1", n)
 	}
 	if !strings.Contains(body, `data-sev="High"><span class="inv-sr">Severity: </span>High</span>`) {
 		t.Error("the high severity is not in the heading")

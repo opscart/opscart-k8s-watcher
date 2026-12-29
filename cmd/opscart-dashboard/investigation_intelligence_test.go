@@ -59,7 +59,7 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 	cases := map[string]struct{ before, after state }{
 		"java-identity": {
 			before: state{headline: "Running but failing readiness (HTTP 503)", outcome: "Partial diagnosis",
-				coverage: "Kubernetes evidence only", action: "Analyze current logs locally",
+				coverage: "Kubernetes evidence only", action: "Analyze logs locally",
 				want: []string{"Readiness HTTP 503", "The cause is not verified", "Impact Running but not ready"}},
 			after: state{headline: "Token acquisition rejected (HTTP 401)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + current run logs", action: "Analyze again",
@@ -76,7 +76,7 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 		},
 		"java-downstream-404": {
 			before: state{headline: "Running but failing readiness (HTTP 503)", outcome: "Partial diagnosis",
-				coverage: "Kubernetes evidence only", action: "Analyze current logs locally"},
+				coverage: "Kubernetes evidence only", action: "Analyze logs locally"},
 			after: state{headline: "Outbound GET /v1/catalog returned HTTP 404", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + current run logs", action: "Analyze again",
 				want: []string{"Outbound GET /v1/catalog returned HTTP 404 From logs", "mock-catalog",
@@ -86,8 +86,8 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 		},
 		"init-identity-401-lab": {
 			before: state{headline: "Init container setup exits with code 1", outcome: "Partial diagnosis",
-				coverage: "Kubernetes evidence only", action: "Analyze init container logs locally",
-				want: []string{"Application containers wait for an init container", "setup (init) · previous run"}},
+				coverage: "Kubernetes evidence only", action: "Analyze logs locally",
+				want: []string{"Application containers wait for an init container", "Container setup (init)", "Run Previous run"}},
 			after: state{headline: "Token acquisition rejected (HTTP 401)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + init container logs", action: "Analyze again",
 				want: []string{"Previous run of init container setup · exited", "the rejection reason is unknown",
@@ -100,7 +100,7 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 		},
 		"init-identity-lab": {
 			before: state{headline: "Init container setup exits with code 1", outcome: "Partial diagnosis",
-				coverage: "Kubernetes evidence only", action: "Analyze init container logs locally"},
+				coverage: "Kubernetes evidence only", action: "Analyze logs locally"},
 			after: state{headline: "Token acquisition rejected (HTTP 401)", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + init container logs", action: "Analyze again",
 				want: []string{"Current run of init container setup", "simulated client secret expiry",
@@ -109,7 +109,7 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 		},
 		"trace-lab-1796224596": {
 			before: state{headline: "Container trace exits with code 1", outcome: "Partial diagnosis",
-				coverage: "Kubernetes evidence only", action: "Analyze previous logs locally",
+				coverage: "Kubernetes evidence only", action: "Analyze logs locally",
 				want: []string{"Exit code 1", "Impact CrashLoopBackOff · 4,712 restarts", "--previous"}},
 			after: state{headline: "Python TypeError at main.py:8", outcome: "Partial diagnosis",
 				coverage: "Kubernetes + previous run logs", action: "Analyze again",
@@ -133,7 +133,7 @@ func TestIntelligenceAcceptanceWorkloads(t *testing.T) {
 		},
 		"checkout-api": {
 			before: state{headline: "Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts", outcome: "Partial diagnosis",
-				coverage: "Kubernetes evidence only", action: "Analyze previous logs locally",
+				coverage: "Kubernetes evidence only", action: "Analyze logs locally",
 				want:   []string{"Probable, not confirmed: no Killing event is retained for the latest run", "Container nginx exits with code 0", "Liveness HTTP 404"},
 				forbid: []string{"Outbound", "outbound", "Recommended action", "historical", "Confirmed"}},
 			after: state{headline: "Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts", outcome: "Partial diagnosis",
@@ -238,7 +238,7 @@ func TestIntelligenceFallback(t *testing.T) {
 	p := newIntelligencePanel(undiagnosed, "crash_loop", focus, true)
 	text := panelText(renderPanel(t, p))
 	for _, want := range []string{"No local diagnosis", "No local rule explains this state", "Kubernetes reports Container status is not reported",
-		"OpsCart draws no conclusion from this evidence", "Review the current observation and recent events", "Analyze current logs locally"} {
+		"OpsCart draws no conclusion from this evidence", "Review the current observation and recent events", "Analyze logs locally"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("fallback missing %q in\n%s", want, text)
 		}
@@ -387,7 +387,7 @@ func TestIntelligenceAnalysisSelection(t *testing.T) {
 		Primary: &diagFinding{Container: "app"}, Targets: targets,
 		Result: investigation.Result{Findings: []investigation.Finding{{ID: "F1", Code: investigation.FindingExitNonZero}}}}
 	a := newIntelligencePanel(v, "crash_loop", investigationPageData{}, true).Analysis
-	if a.Action != "Analyze logs locally" || !a.Targets[1].Selected || a.Targets[0].Label != "setup (init) · previous run" ||
+	if a.Action != "Analyze logs locally" || !a.Targets[1].Selected || a.Targets[0].ContainerLabel != "setup (init)" || a.Targets[0].Label != "Previous run" ||
 		a.Work != "Deployment/api" || a.PodUID != "u" || a.Type != "crash_loop" {
 		t.Fatalf("analysis %+v", a)
 	}
@@ -469,5 +469,46 @@ func TestIntelligencePanelEndpoint(t *testing.T) {
 	h.srv.logsEnabled = false
 	if w := h.post("lab", form, asPage); w.Code != http.StatusNotFound || h.readCount() != 2 {
 		t.Fatalf("disabled analysis: status %d reads %d", w.Code, h.readCount())
+	}
+}
+
+// The analyzed run is named once in view: the coverage label names it when
+// the pod has one container, else the note does. When it ended, and its full
+// name for screen readers, are always stated.
+func TestIntelligenceAnalyzedRunNamedOnce(t *testing.T) {
+	target := func(container string, init bool) diagLogTarget {
+		return diagLogTarget{Container: container, Run: "previous", Init: init, label: "Previous run · exited 2026-12-29 15:00:59 UTC with code 2"}
+	}
+	for _, tc := range []struct {
+		name       string
+		targets    []diagLogTarget
+		notStarted []string
+		named      bool
+	}{
+		{"one container", []diagLogTarget{target("app", false)}, nil, true},
+		{"a sidecar", []diagLogTarget{target("app", false), target("proxy", false)}, nil, false},
+		{"another container not started", []diagLogTarget{target("app", false)}, []string{"worker"}, false},
+		{"an init container", []diagLogTarget{target("app", true)}, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &localDiagnosisView{Targets: tc.targets, notStarted: tc.notStarted}
+			v.Logs.Analyzed, v.Logs.Permitted, v.Logs.Container, v.Logs.Run, v.Logs.RunLabel = true, true, "app", "previous", tc.targets[0].label
+			p := newIntelligencePanel(v, "crash_loop", investigationPageData{}, true)
+			if p.RunNamed != tc.named || !strings.HasPrefix(p.Analyzed, "Previous run of ") || p.AnalyzedWhen != "exited 2026-12-29 15:00:59 UTC with code 2" {
+				t.Fatalf("named %v, run %q, when %q", p.RunNamed, p.Analyzed, p.AnalyzedWhen)
+			}
+			var buf bytes.Buffer
+			if err := getInvestigationTmpl().ExecuteTemplate(&buf, "inv-intel-body", p); err != nil {
+				t.Fatal(err)
+			}
+			body := buf.String()
+			if strings.Contains(body, `<span class="inv-sr">Previous run of `) != tc.named || !strings.Contains(body, " · "+p.AnalyzedWhen+"</span>") {
+				t.Errorf("run note does not match named=%v", tc.named)
+			}
+			// The toolbar names the run and keeps the rest as its tooltip.
+			if !strings.Contains(body, `<option title="`+tc.targets[0].label+`"`) || !strings.Contains(body, ">Previous run</option>") {
+				t.Error("toolbar run choice")
+			}
+		})
 	}
 }

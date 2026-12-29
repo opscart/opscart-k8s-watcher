@@ -87,7 +87,7 @@ try {
     await sleep(60);
   };
   const panel = () => js(`const p = document.getElementById('opscart-intelligence'), e = document.getElementById('inv-intel-evidence');
-    const t = n => n ? n.textContent.replace(/\\s+/g, ' ').trim() : '', q = s => p.querySelector('#inv-intel-body > .inv-intel-reason ' + s);
+    const t = n => n ? n.textContent.replace(/\\s+/g, ' ').trim() : '', q = s => p.querySelector('#inv-intel-body > .inv-diag > .inv-intel-reason ' + s);
     const text = t(p), more = t(e);
     return { headline: [...document.getElementById('inv-intel-headline').childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim(),
       label: t(q('.inv-intel-reason-label')), reason: t(q('blockquote')), context: t(q('.inv-intel-reason-context')), note: t(q('.inv-intel-reason-note')),

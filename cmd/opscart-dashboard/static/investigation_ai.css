@@ -11,18 +11,24 @@
 .inv-ai .ai-status[data-status=STALE] {--tone:var(--yellow)}
 .inv-ai .ai-status[data-status=GENERATING] {--tone:#7dd3fc}
 .inv-ai .ai-status[data-status=ERROR] {--tone:var(--red)}
-.inv-ai .ai-times {color:var(--quiet);font-size:.86rem;min-width:0;overflow-wrap:anywhere}
+/* Wraps between its facts beside the actions, rather than pushing them down. */
+.inv-ai .ai-times {flex:1 1 20rem;color:var(--quiet);font-size:.86rem;min-width:0;overflow-wrap:anywhere}
+.inv-ai .ai-times span {display:inline-block}
 .inv-ai .ai-actions {display:flex;flex-wrap:wrap;gap:.5rem;margin-left:auto}
 .inv-ai .ai-actions:empty {display:none}
 .inv-ai .ai-generate-btn,.inv-ai .ai-secondary-btn {min-height:2.25rem;border-radius:7px;padding:.4rem 1rem;font-weight:700;cursor:pointer;border:1px solid var(--edge);background:#0e1c2e}
-.inv-ai .ai-generate-btn {color:#fff;border-color:#808bff;background:linear-gradient(120deg,#364abf,#424ccf)}
+.inv-ai :is(.ai-generate-btn,.ai-secondary-btn.ai-primary) {color:#fff;border-color:#6f78ee;background:#4a50d6}
+.inv-ai :is(.ai-generate-btn,.ai-secondary-btn.ai-primary):hover:not(:disabled) {background:#5962e6}
 .inv-ai .ai-secondary-btn:hover:not(:disabled) {background:var(--raised)}
 .inv-ai :is(.ai-generate-btn,.ai-secondary-btn):disabled {opacity:.6;cursor:wait}
 .inv-ai .ai-message,.inv-ai .ai-refined-note {color:#d4def0;font-size:.9rem;margin-top:.45rem;overflow-wrap:anywhere}
 .inv-ai .ai-refined-note {display:inline-block;padding:.4rem .7rem;border-radius:7px;background:color-mix(in srgb,var(--link) 14%,transparent);color:var(--link)}
 .inv-ai .ai-stale {margin-top:.6rem;padding:.7rem 1rem;border:1px solid color-mix(in srgb,var(--yellow) 55%,transparent);border-radius:9px;background:color-mix(in srgb,var(--yellow) 9%,var(--panel))}
 .inv-ai .ai-stale .ai-message {margin:0;color:#ffe2a6;font-weight:600}
-.inv-ai .ai-error {margin-top:.45rem;color:var(--red);font-size:.9rem;overflow-wrap:anywhere}
+.inv-ai .ai-error {margin:.5rem 0 .8rem;padding:.6rem .9rem;border:1px solid color-mix(in srgb,var(--red) 50%,transparent);border-radius:8px;background:color-mix(in srgb,var(--red) 9%,transparent);color:#ffc9cd;font-size:.9rem;overflow-wrap:anywhere}
+.inv-ai .ai-recover {margin:-.3rem 0 .8rem;font-size:.9rem}
+.inv-ai #ai-collect-cancel {margin:.5rem 0 .8rem}
+.inv-ai .ai-reload {margin-top:.4rem;font-size:.9rem}
 .inv-ai .ai-attempt {margin-top:.45rem;color:#b9c4ff;font-size:.9rem;overflow-wrap:anywhere}
 .inv-ai .ai-deeper {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .8rem}
 .inv-ai .ai-deeper:empty {display:none}
@@ -37,7 +43,12 @@
 .inv-ai .ai-setup-links {display:flex;flex-wrap:wrap;gap:.5rem 1.5rem}
 
 /* Before generation */
-.inv-ai .ai-before {border-left:4px solid var(--link)}
+/* Before a result the tab and the panel's own heading already say where the
+   operator is, so only a state worth reading is drawn. */
+.inv-ai .ai-head[data-before]:has(.ai-status[data-status=NOT_GENERATED]) :is(h2,.ai-status) {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.inv-ai .ai-head[data-before] {margin-bottom:0}
+.inv-ai .ai-before[hidden] {display:none}
+.inv-ai .ai-policy {color:var(--quiet)!important;font-size:.88rem}
 .inv-ai .ai-before h2 {font-size:1.25rem;margin-bottom:.45rem}
 .inv-ai .ai-before>p {color:#d4def0;max-width:92ch;margin-bottom:.55rem}
 .inv-ai .ai-before .ai-actions {margin:.3rem 0 0;justify-content:flex-start}
@@ -50,8 +61,7 @@
 .inv-ai .ai-result {display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:1rem;align-items:start}
 .inv-ai .ai-main>.oc-panel:last-child,.inv-ai .ai-result>.oc-panel {margin-bottom:0}
 .inv-ai .ai-result {margin-bottom:1rem}
-.inv-ai .ai-finding {border-left:4px solid var(--link);background:linear-gradient(105deg,#15223d,var(--panel))}
-.inv-ai .ai-finding-text {font-size:1.12rem;font-weight:650;line-height:1.5;color:var(--ink);overflow-wrap:anywhere}
+.inv-ai .ai-finding-text {font-size:1.15rem;font-weight:650;line-height:1.45;color:var(--ink);overflow-wrap:anywhere}
 .inv-ai .ai-refs {margin-top:.5rem!important;color:var(--quiet);font-size:.84rem}
 .inv-ai .ai-ref {margin-left:.15rem}
 .inv-ai .ai-historical {color:#ffe2a6;font-size:.86rem;margin-bottom:.7rem!important}
@@ -73,6 +83,10 @@
 .inv-ai .ai-item summary {color:var(--link);font-size:.82rem;margin-top:.15rem}
 .inv-ai .ai-item-full {color:var(--quiet);font-size:.86rem;overflow-wrap:anywhere}
 
+.inv-ai .ai-ev-more>summary {padding:.55rem 0;color:var(--link);font-size:.88rem;font-weight:600}
+.inv-ai .ai-ev-more>summary::after {content:"›";display:inline-block;margin-left:.4rem;transition:transform .12s}
+.inv-ai .ai-ev-more[open]>summary::after {transform:rotate(90deg)}
+
 /* Numbered evidence rows, shared by the result and the preview */
 .inv-ai .ai-used-meta {color:var(--quiet);font-size:.84rem;margin:-.1rem 0 .5rem}
 .inv-ai .ai-ev-list {display:grid}
@@ -91,39 +105,63 @@
 .inv-ai .ai-evidence-toggle {margin-top:.7rem;border-top:1px solid var(--rule);padding-top:.55rem}
 .inv-ai .ai-evidence-toggle>summary {color:var(--link);font-weight:650;font-size:.88rem}
 
-/* Preview: before a result, and for the next investigation after one */
-.inv-ai .ai-preview {border-color:color-mix(in srgb,var(--link) 55%,var(--edge))}
-.inv-ai .ai-preview-head {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .7rem;margin-bottom:.35rem}
-.inv-ai .ai-preview-head h2 {font-size:1.1rem}
+/* Request review: the evidence beside its destination. Before a result it is
+   the page; after one it is a disclosure for the next investigation. */
+.inv-ai .ai-preview {margin-bottom:1rem}
+.inv-ai .ai-preview-head {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .8rem;margin-bottom:.25rem}
+.inv-ai .ai-preview-head h2 {font-size:1.35rem}
+.inv-ai .ai-next>.ai-preview-head h2 {font-size:1.1rem}
 .inv-ai .ai-preview-head h2:focus {outline:none}
 .inv-ai .ai-next>summary::before {content:"";width:.5rem;height:.5rem;border:solid var(--quiet);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s;margin-right:.1rem}
 .inv-ai .ai-next[open]>summary::before {transform:rotate(45deg)}
-.inv-ai .ai-unsent {border-radius:999px;padding:.05rem .55rem;font-size:.74rem;font-weight:700;color:var(--yellow);border:1px solid color-mix(in srgb,var(--yellow) 50%,transparent)}
+.inv-ai .ai-unsent {border-radius:999px;padding:.05rem .55rem;font-size:.74rem;font-weight:700;color:var(--green);border:1px solid color-mix(in srgb,var(--green) 50%,transparent)}
 /* Delivery state of a previewed request. */
 .inv-ai .ai-unsent[data-delivery=sending] {color:#b9c4ff;border-color:color-mix(in srgb,#b9c4ff 50%,transparent)}
 .inv-ai .ai-unsent[data-delivery=unconfirmed],.inv-ai .ai-unsent[data-delivery=responded] {color:var(--red);border-color:color-mix(in srgb,var(--red) 50%,transparent)}
-/* Expand all / Collapse all for one evidence list. */
+.inv-ai .ai-preview>.ai-ev-note {margin:.2rem 0 .9rem}
+.inv-ai .ai-review {display:grid;grid-template-columns:minmax(0,1.75fr) minmax(16rem,1fr);gap:1rem;align-items:start}
+.inv-ai .ai-review>.oc-panel {margin:0}
+.inv-ai .ai-review h3 {font-size:1.05rem}
+.inv-ai .ai-review h4 {color:var(--quiet);font-size:.78rem;font-weight:600;margin-top:.7rem}
 .inv-ai .ai-ev-head {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.2rem .8rem}
+.inv-ai .ai-review-count {color:var(--quiet);font-size:.86rem}
+.inv-ai .ai-review-run {margin-top:.35rem;color:var(--quiet);font-size:.88rem;overflow-wrap:anywhere}
+.inv-ai .ai-review-run b {color:var(--ink);font-family:var(--inv-mono);font-size:.84rem;font-weight:500}
+.inv-ai .ai-callout {--tone:var(--yellow);display:grid;gap:.1rem;margin:.7rem 0;padding:.65rem .9rem;border:1px solid color-mix(in srgb,var(--tone) 45%,transparent);border-radius:8px;background:color-mix(in srgb,var(--tone) 9%,transparent);font-size:.9rem}
+.inv-ai .ai-callout[data-excerpt=true] {--tone:var(--link)}
+.inv-ai .ai-callout b {color:var(--tone)}
+.inv-ai .ai-callout span {color:#d4def0}
+/* Expand all / Collapse all for one evidence list. */
 .inv-ai .ai-ev-tools {display:flex;gap:.8rem;margin:0 0 .3rem}
 .inv-ai .ai-ev-tools button {background:none;border:0;padding:0;color:var(--link);font:inherit;font-size:.8rem;cursor:pointer}
 .inv-ai .ai-ev-tools button:hover {text-decoration:underline}
 .inv-ai .ai-ev-tools button:focus-visible {outline:2px solid var(--link);outline-offset:2px;border-radius:3px}
-.inv-ai .ai-preview h3 {color:var(--quiet);font-size:.76rem;text-transform:uppercase;letter-spacing:.08em;margin:.9rem 0 .35rem}
-.inv-ai .ai-pv-meta {display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.5rem;margin:.6rem 0}
-.inv-ai .ai-pv-meta div {min-width:0;padding:.45rem .7rem;border:1px solid var(--rule);border-radius:8px;background:#0a1626}
-.inv-ai .ai-pv-meta dt {color:var(--quiet);font-size:.74rem;text-transform:uppercase;letter-spacing:.05em}
-.inv-ai .ai-pv-meta dd {margin:0;font-weight:650;overflow-wrap:anywhere}
-.inv-ai .ai-pv-logs {color:#d4def0;max-width:92ch}
-.inv-ai .ai-pv-identity {padding:.6rem .75rem;border:1px solid var(--rule);border-radius:7px;background:var(--inv-inset);font-size:.8rem;color:#cfd9ea}
-.inv-ai .ai-wire {margin-top:.8rem;border-top:1px solid var(--rule);padding-top:.6rem}
-.inv-ai .ai-wire>summary {color:var(--link);font-weight:650}
-.inv-ai .ai-wire pre {margin-top:.5rem;padding:.7rem .8rem;border:1px solid var(--rule);border-radius:7px;background:var(--inv-inset);font-size:.78rem;line-height:1.5;color:#cfd9ea;max-height:24rem;overflow:auto}
+.inv-ai .ai-ev-group {border-bottom:1px solid var(--rule)}
+.inv-ai .ai-ev-group>summary {display:flex;align-items:center;justify-content:space-between;gap:.8rem;padding:.6rem 0;font-size:.92rem}
+.inv-ai .ai-ev-group>.ai-ev-item {margin-left:.9rem}
+.inv-ai .ai-ev-count {margin-left:auto;color:var(--quiet);font-size:.86rem}
+.inv-ai .ai-ev-group>summary::after,.inv-ai .ai-wire>summary::after {content:"›";color:var(--quiet);transition:transform .12s}
+.inv-ai .ai-ev-group[open]>summary::after,.inv-ai .ai-wire[open]>summary::after {transform:rotate(90deg)}
+.inv-ai .ai-wire {margin-top:.1rem;padding-top:.6rem}
+.inv-ai .ai-wire>summary {display:flex;justify-content:space-between;color:var(--link);font-weight:600;font-size:.92rem}
+.inv-ai .ai-wire pre {margin-top:.3rem;padding:.7rem .8rem;border:1px solid var(--rule);border-radius:7px;background:var(--inv-inset);font-size:.78rem;line-height:1.5;color:#cfd9ea;max-height:24rem;overflow:auto}
+.inv-ai .ai-pv-meta {display:grid;gap:.55rem;margin:.7rem 0}
+.inv-ai .ai-pv-meta div {display:grid;grid-template-columns:6rem minmax(0,1fr);gap:.5rem;font-size:.9rem}
+.inv-ai .ai-pv-meta dt {color:var(--quiet)}
+.inv-ai .ai-pv-meta dd {margin:0;overflow-wrap:anywhere}
+.inv-ai .ai-masked {display:flex;align-items:center;gap:.55rem;padding-top:.75rem;border-top:1px solid var(--rule);font-size:.9rem}
+.inv-ai .ai-masked svg {width:1.25rem;height:1.25rem;flex:none;color:var(--green)}
+.inv-ai .ai-warning {margin:.5rem 0 .7rem;color:var(--yellow);font-size:.84rem;overflow-wrap:anywhere}
+.inv-ai :is(.ai-masked,.ai-warning,.ai-review-run)[hidden] {display:none}
+.inv-ai .ai-destination .ai-actions {display:grid;gap:.6rem;margin:.9rem 0 0}
+.inv-ai .ai-destination .ai-secondary-btn {border-color:transparent;background:transparent;color:var(--link)}
+.inv-ai .ai-destination .ai-secondary-btn:hover:not(:disabled) {background:var(--raised)}
+.inv-ai .ai-back {margin:.2rem 0 1rem;font-size:.9rem}
 
 @media(max-width:900px){
-  .inv-ai .ai-result {grid-template-columns:minmax(0,1fr)}
+  .inv-ai :is(.ai-result,.ai-review) {grid-template-columns:minmax(0,1fr)}
   .inv-ai .ai-actions {margin-left:0}
 }
 @media(max-width:760px){
   .inv-ai .ai-actions>button {flex:1 1 auto}
-  .inv-ai .ai-pv-meta {grid-template-columns:minmax(0,1fr)}
 }

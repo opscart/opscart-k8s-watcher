@@ -348,7 +348,7 @@ func localLogTargets(pod *corev1.Pod) []diagLogTarget {
 	for _, c := range podLogContainers(pod) {
 		for _, run := range c.Runs {
 			out = append(out, diagLogTarget{Container: c.Name, Init: c.Init, Run: run.Run, ContainerID: run.ContainerID,
-				preferred: run.Run == c.DefaultRun})
+				preferred: run.Run == c.DefaultRun, label: run.Label})
 		}
 	}
 	return slices.Clip(out[:min(len(out), maxLocalLogTargets)])

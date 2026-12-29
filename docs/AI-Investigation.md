@@ -43,7 +43,7 @@ With `OPSCART_LOGS_ENABLED=true`:
 |---|---|---|
 | `off` | **Generate** sends the published scan and incident history. No log-derived data. | **Investigate** adds live incident evidence. No log-derived data. |
 | `signals` | As `off`. After an analysis, **Investigate deeper** can send log signals. | As `off`. Signals are not sent and **Investigate deeper** is hidden. |
-| `excerpts` | As `signals`. No excerpt is sent. | **Preview evidence** collects up to one sanitized excerpt from one container run. **Investigate** approves the preview. **Investigate deeper** is hidden. |
+| `excerpts` | As `signals`. No excerpt is sent. | **Preview evidence** collects up to one sanitized excerpt from one container run. **Approve and investigate** sends the preview. **Investigate deeper** is hidden. |
 
 With `OPSCART_LOGS_ENABLED=false`, no combination reads or sends logs.
 
@@ -76,16 +76,15 @@ Unset the flag after testing. Azure Foundry always requires HTTPS.
 ## Preview the outgoing request
 
 In **AI Analysis**, select **Preview evidence** to inspect the provider, destination
-origin, model, workload identifiers and incident details. Expand **Full request
-body including instructions** to see the JSON that would be sent. The provider
+origin, model, workload identifiers and incident details. Expand **Full outbound
+request** to see the JSON that would be sent. The provider
 URL path and authorization headers stay private. Preview makes no provider call.
 With incident evidence disabled, preview uses the published scan and incident
 history without fetching live logs.
 
 Structured-only generation and regeneration can run directly. When incident
 excerpts are enabled, preview first, even if no excerpt is available. Review
-the request, then choose **Investigate** or **Investigate again** to approve
-it. The server rejects a direct submission in this mode before reading logs.
+the request, then choose **Approve and investigate** to send it. The server rejects a direct submission in this mode before reading logs.
 A browser can select an issue and an allowed container run. It cannot supply
 free text or substitute its own evidence.
 
@@ -107,9 +106,9 @@ an older disclosure contract, provider configuration or log policy are hidden.
 
 ## Inspect and send incident evidence
 
-1. Open **Evidence → Container logs**. Select the application or init container and choose **Current run** or **Previous run**. Previous logs depend on a prior container run still being available.
+1. Open **Evidence → Logs**. Select the application or init container and choose **Current run** or **Previous run**. Previous logs depend on a prior container run still being available.
 2. Use **Load logs** to inspect the unsanitized Kubernetes response in the dashboard. When excerpt transmission is enabled, use **Evidence to send** to see the sanitized snapshot, including pod state, relevant events, and the selected log excerpt when available. With sharing off, the AI preview contains non-log evidence only. Previewing makes no AI request.
-3. Open **AI Analysis** and choose **Investigate** to approve the previewed snapshot. If a container restarts before the next scan, a valid snapshot still sends only the captured run. Once the scan reports the restart, preview again. You can also select **Preview evidence** on the AI tab to let OpsCart choose the container and run.
+3. Open **AI Analysis** and choose **Approve and investigate** to send the previewed snapshot. If a container restarts before the next scan, a valid snapshot still sends only the captured run. Once the scan reports the restart, preview again. You can also select **Preview evidence** on the AI tab to let OpsCart choose the container and run.
 4. Read the **Finding**, **Next check** or **Remediation**, and **Verify**. Use **Evidence used for this result** to inspect the numbered observations and see which ones the result cites. A later preview is identified separately from the evidence used for the displayed finding.
 
 ## What the provider receives

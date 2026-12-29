@@ -167,6 +167,9 @@ type diagLogTarget struct {
 	// preferred marks the container's run that best investigates its latest
 	// failure (preferredRun); the panel selects it by default.
 	preferred bool
+	// label names the run as the log viewer does: run, and when it ran or
+	// ended (containerRun.Label).
+	label string
 }
 
 // pageLocalDiagnosis is the Kubernetes-only local investigation of the

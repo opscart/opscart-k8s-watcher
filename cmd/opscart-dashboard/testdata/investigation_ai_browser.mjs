@@ -143,13 +143,13 @@ try {
     /War Room/.test(s.nav || ''), JSON.stringify([s.tab, s.back, s.nav]));
   check('header freshness is the last scan, not a live read', /^Last successful scan/.test(s.fresh), s.fresh);
   s = await js(`return { ...${page}, before: !!document.querySelector('.ai-before'), preview: !!document.getElementById('ai-preview-evidence'),
-    gen: document.getElementById('ai-generate')?.textContent, panelHidden: document.getElementById('ai-evidence-preview').hidden,
-    current: !!document.getElementById('ai-current-evidence'), actionsInBefore: !!document.querySelector('.ai-before #ai-generate') };`);
+    gen: document.getElementById('ai-generate')?.checkVisibility(), panelHidden: document.getElementById('ai-evidence-preview').hidden,
+    current: !!document.getElementById('ai-current-evidence'), buttons: [...document.querySelectorAll('main button')].filter(b => b.checkVisibility()).map(b => b.textContent.trim()).join('|') };`);
   check('not generated: readable status and one primary action', s.status === 'NOT_GENERATED' && s.label === 'Not generated' &&
-    s.before && s.preview && s.gen === 'Investigate' && s.actionsInBefore && s.panelHidden, JSON.stringify(s).slice(0, 300));
-  check('before generation states provider, model and excerpt policy', /openai with model fixture-model/.test(s.text) &&
+    s.before && s.preview && s.gen === false && s.buttons === 'Preview evidence' && s.panelHidden, JSON.stringify(s).slice(0, 300));
+  check('before generation states provider, model and excerpt policy', /Provider openai · Model fixture-model/.test(s.text) &&
     /sanitized excerpt from the selected container run/.test(s.text) && /sensitive data that automatic masking may miss/.test(s.text) &&
-    /makes no provider call/.test(s.text) && /choose Investigate to approve/.test(s.text), s.text.slice(0, 600));
+    /makes no provider call/.test(s.text) && /review the exact request, then approve sending it/.test(s.text), s.text.slice(0, 600));
   check('no AI, log or provider request on page load', (await calls()) === 0 && (await logReads('excerpts')) === 0 &&
     !requests.some(r => /\/api\/(warroom\/ai-|investigation\/(ai|logs))/.test(r.path)), JSON.stringify(requests.filter(r => r.path.startsWith('/api'))));
   await shot('ai-01-before');
@@ -172,12 +172,12 @@ try {
     s.model === 'fixture-model' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s.captured) && /Cluster \[CLUSTER_[A-Z2-7]+\] · Namespace payments/.test(s.identity),
     JSON.stringify([s.provider, s.dest, s.model, s.captured, s.identity]));
   check('loopback development transport is warned about', /unencrypted loopback HTTP/.test(s.identity), s.identity);
-  check('selected evidence is numbered and the excerpt is open for review', s.items.length >= 3 && /^\[1\] /.test(s.items[0]) &&
+  check('selected evidence is numbered and the excerpt is open for review', s.items.length >= 3 && s.items.map(i => Number(i.match(/^\[(\d+)\] /)?.[1])).sort((a, b) => a - b).every((n, i) => n === i + 1) &&
     s.items.some(i => /Selected sanitized container log excerpt/.test(i)) && s.openRows === 1 && s.current === true, JSON.stringify(s.items));
   // The bounded failure context the server selects; the profile banner exists only in the local logs.
   check('excerpt carries the Spring failure but not the local-only profile banner', /run=previous/.test(s.excerpt) &&
     /Application run failed/.test(s.excerpt) && !/profile is active|"prd"|\\"prd\\"/.test(s.excerpt + s.wire), s.excerpt.slice(0, 400));
-  check('log statement does not claim anonymity or complete secret removal', /Includes a sanitized container log excerpt/.test(s.logs) &&
+  check('log statement does not claim anonymity or complete secret removal', /Sanitized application log excerpt included.*Review the masked content/.test(s.logs) &&
     !/anonym|all secrets|secrets (are|were) removed/i.test(s.text), s.logs);
   check('full request body is collapsed and contains the instructions', !s.wireOpen && /"instructions"/.test(s.wire) &&
     /"input"/.test(s.wire) && /fixture-model/.test(s.wire), s.wire.slice(0, 200));
@@ -189,7 +189,33 @@ try {
       over: document.documentElement.scrollWidth - innerWidth };`);
   check('request body opens by keyboard, is focusable and wraps', s.open && s.focus === 'ai-wire-body' && s.ws === 'pre-wrap' && s.over === 0, JSON.stringify(s));
   check('preview made no provider call', (await calls()) === 0);
+  s = await js(`const box = q => document.querySelector(q).getBoundingClientRect(), e = box('.ai-review-evidence'), d = box('.ai-destination');
+    return { side: Math.abs(e.top - d.top) < 2 && d.left >= e.right, count: document.getElementById('ai-review-count').textContent,
+      groups: [...document.querySelectorAll('.ai-ev-group > summary')].map(g => g.textContent.trim()), run: document.getElementById('ai-review-run').textContent,
+      actions: [...document.querySelectorAll('.ai-destination button')].map(b => b.textContent.trim() + (b.disabled ? ' (disabled)' : '')).join('|'),
+      before: document.getElementById('ai-before').hidden, masked: document.getElementById('ai-pv-masked').checkVisibility(), text: document.getElementById('ai-review-title').textContent };`);
+  const grouped = s.groups.reduce((n, g) => n + Number(g.match(/(\d+)$/)?.[1]), 0);
+  check('review: evidence by kind beside its destination, approval and refresh together', s.side && s.count === `${grouped} items` && s.before && s.masked &&
+    /^Application log excerpt\s+1$/.test(s.groups[0]) && s.run === 'Container app · previous run' && s.actions === 'Approve and investigate|Refresh preview', JSON.stringify(s));
   await shot('ai-02-preview');
+
+  // Canceling a refresh leaves nothing to approve; previewing again recovers.
+  await js(`window.__fetch = window.fetch; window.fetch = (u, o) => new Promise((_, no) => o.signal.addEventListener('abort', () => no(new DOMException('', 'AbortError'))));
+    document.getElementById('ai-preview-evidence').click();`);
+  s = await js(`const p = document.getElementById('ai-preview-evidence'); p.click();
+    return { attempt: document.getElementById('ai-attempt').textContent, busy: p.disabled, label: p.textContent, gen: document.getElementById('ai-generate').disabled,
+      cancel: document.getElementById('ai-collect-cancel').checkVisibility(), panel: document.getElementById('ai-evidence-preview').hidden };`);
+  check('collecting: progress is stated, nothing can be submitted, and it can be canceled', /^Collecting evidence .*Nothing is sent to the provider\.$/.test(s.attempt) &&
+    s.busy && s.label === 'Collecting…' && s.gen && s.cancel && s.panel, JSON.stringify(s));
+  await js(`document.getElementById('ai-collect-cancel').click(); await new Promise(r => setTimeout(r, 50)); window.fetch = window.__fetch;`);
+  s = await js(`const p = document.getElementById('ai-preview-evidence'), g = document.getElementById('ai-generate');
+    return { error: document.getElementById('ai-error').textContent, ready: !p.disabled && p.checkVisibility() && p.textContent === 'Preview evidence', focus: document.activeElement === p,
+      gen: g.checkVisibility() || 'snapshot' in g.dataset, busy: !document.getElementById('ai-attempt').hidden || !document.getElementById('ai-collect-cancel').hidden, url: location.search };`);
+  check('a canceled preview recovers its action and attaches nothing', /^Preview canceled\. Nothing was sent to the provider\./.test(s.error) && s.ready && s.focus &&
+    !s.gen && !s.busy && !/snapshot=/.test(s.url) && (await calls()) === 0, JSON.stringify(s));
+  await js(`document.getElementById('ai-preview-evidence').click();`);
+  await until(`!document.getElementById('ai-evidence-preview').hidden`);
+
   const shownBody = await js(`return document.getElementById('ai-wire-body').textContent;`);
   const shownItems = await js(`return document.querySelectorAll('#ai-evidence-items .ai-ev-item').length;`);
   const shownSnapshot = await js(`return document.getElementById('ai-generate').dataset.snapshot;`);
@@ -233,8 +259,8 @@ try {
     JSON.stringify([s.refs, s.finding]));
   check('evidence used lists every item sent, collapsed, with cited items marked', s.used === 'Evidence used for this result' &&
     s.rows === shownItems && s.openRows === 0 && s.cited.length >= 1 && new RegExp(`^${shownItems} items sent`).test(s.meta), JSON.stringify([s.rows, shownItems, s.cited, s.meta]));
-  check('times, provider and model are shown; no confidence score', /^Evidence captured .+ · Generated .+ · openai · fixture-model$/.test(s.times) &&
-    s.foot === 'openai · fixture-model' && !/confidence/i.test(s.text), s.times);
+  check('times, provider and model are each shown once; no confidence score', /^Evidence captured .+ · Generated [^·]+$/.test(s.times) &&
+    s.foot === 'openai · fixture-model' && s.text.split('fixture-model').length === 2 && !/confidence/i.test(s.text), s.times);
   check('desktop split is about 65/35 with natural heights', s.side && s.split > 0.6 && s.split < 0.7, String(s.split));
   check('no action executes changes', !s.buttons.some(b => /apply|execute|run |restart|delete|scale/i.test(b)), s.buttons.join('|'));
   check('no corrected profile is inferred', !/\bprod\b|\bprd\b/.test(s.text), '');
@@ -256,12 +282,12 @@ try {
   s = await js(`const p = document.getElementById('ai-evidence-preview'), r = p.getBoundingClientRect(), res = document.querySelector('.ai-result').getBoundingClientRect();
     return { tag: p.tagName, open: p.open, title: document.getElementById('ai-preview-heading').textContent, unsent: p.querySelector('.ai-unsent').textContent,
       focus: document.activeElement.tagName + '|' + (document.activeElement.closest('details')?.id || ''), below: r.top >= res.bottom, full: Math.abs(r.width - res.width) < 2,
-      note: document.getElementById('ai-evidence-note').textContent, used: document.querySelector('.ai-used').innerHTML,
+      note: document.getElementById('ai-evidence-note').textContent, captured: document.getElementById('ai-pv-captured').textContent, used: document.querySelector('.ai-used').innerHTML,
       cited: p.querySelectorAll('.ai-cited').length, btn: document.getElementById('ai-preview-evidence').textContent };`);
   check('next preview is a separate full-width disclosure below the result', s.tag === 'DETAILS' && s.open && s.below && s.full &&
-    s.title === 'Preview for next investigation' && s.unsent === 'Not sent' && s.btn === 'Preview next investigation', JSON.stringify(s).slice(0, 300));
+    s.title === 'Preview for next investigation' && s.unsent === 'Not sent' && s.btn === 'Refresh preview', JSON.stringify(s).slice(0, 300));
   check('next preview is revealed with focus and its own capture time', s.focus === 'SUMMARY|ai-evidence-preview' &&
-    /^Captured \d{4}-.+Not yet sent\. The evidence used for the result above is unchanged\.$/.test(s.note), JSON.stringify([s.focus, s.note]));
+    s.note === 'Not yet sent. The evidence used for the result above is unchanged.' && /^\d{4}-\d\d-\d\dT[\d:]+Z$/.test(s.captured), JSON.stringify([s.focus, s.note, s.captured]));
   check('previewing the next request leaves the evidence used unchanged', s.used === usedBefore && s.cited === 0);
   check('next preview made no provider call', (await calls()) === c.calls);
   await shot('ai-05-next-preview');
@@ -357,7 +383,7 @@ try {
     await control('');
     s = await js(`return { ...${page}, kept: ${retained}, badge: document.getElementById('ai-delivery').textContent,
       delivery: document.getElementById('ai-delivery').dataset.delivery, note: document.getElementById('ai-evidence-note').textContent,
-      attempt: document.getElementById('ai-attempt').hidden, snapshot: !!document.getElementById('ai-generate').dataset.snapshot };`);
+      recover: document.getElementById('ai-recover').checkVisibility(), attempt: document.getElementById('ai-attempt').hidden, snapshot: !!document.getElementById('ai-generate').dataset.snapshot };`);
     const sent = (await calls()) - n;
     check(`provider ${mode}: one request, no retry, sanitized`, sent === 1 && want.test(s.error) && (!secret || !s.text.includes(secret)) &&
       !/stack|panic|goroutine/i.test(s.text), `${sent} ${s.error}`);
@@ -370,6 +396,7 @@ try {
         s.delivery === 'unconfirmed' && /cannot confirm whether the provider received this request\. Nothing is retried automatically/.test(s.note) && s.snapshot,
         JSON.stringify([s.badge, s.note]));
     }
+    check(`provider ${mode}: the AI configuration is offered only for rejected credentials`, s.recover === (mode === 'denied'));
     const deliveryText = answered ? 'The provider endpoint received this request and answered\\.' : 'Delivery to the provider is unconfirmed\\.';
     check(`provider ${mode}: the earlier result is kept and the failure is reported once`, s.status === 'GENERATED' && s.attempt &&
       new RegExp(`^Latest attempt failed at .+ ${deliveryText} The result below is from the earlier investigation and is unchanged\\.$`).test(s.error) &&
@@ -440,7 +467,7 @@ try {
   await regenerate('');
 
   // ── Responsive layout of the generated result and the next preview ──
-  for (const width of [1440, 1280, 1024, 768, 390]) {
+  for (const width of [1920, 1440, 1280, 1024, 768, 390]) {
     await viewport(width, 900);
     await open(servers.excerpts + href);
     await js(`document.getElementById('ai-preview-evidence').click();`);
@@ -456,18 +483,60 @@ try {
   }
   await viewport(1440);
 
+  // ── Excerpts permitted, but none could be collected ──
+  const logMode = m => fetch(`${servers.excerpts}/__test/logs?mode=${m}`, { headers: { Authorization: auth } });
+  for (const [mode, why] of [['empty', /The selected run produced no log output\./], ['deny', /Kubernetes denied OpsCart access to the container log\./]]) {
+    await open(servers.excerpts + href);
+    await logMode(mode);
+    await js(`document.getElementById('ai-preview-evidence').click();`);
+    await until(`!document.getElementById('ai-evidence-preview').hidden`);
+    await logMode('');
+    s = await js(`const box = document.getElementById('ai-pv-logs'), ref = Number(box.textContent.match(/Item \\[(\\d+)\\] records why/)?.[1]);
+      const item = [...document.querySelectorAll('#ai-evidence-items .ai-ev-item')].find(i => i.querySelector('.ai-ev-num').textContent === '[' + ref + ']');
+      return { excerpt: box.dataset.excerpt, text: box.textContent, seen: box.checkVisibility(), above: box.getBoundingClientRect().top < document.getElementById('ai-generate').getBoundingClientRect().bottom,
+        item: item?.closest('.ai-ev-group').querySelector('summary').textContent.trim(), wire: document.getElementById('ai-wire-body').textContent };`);
+    check(`log ${mode}: a missing excerpt is stated with its reason before approval`, s.excerpt === 'false' && s.seen && s.above && why.test(s.text) &&
+      /^No application log excerpt included/.test(s.text) && /The provider will only see Kubernetes evidence\./.test(s.text) && /^Log availability\s+1$/.test(s.item || '') &&
+      !/Application run failed/.test(s.wire), JSON.stringify([s.excerpt, s.text, s.item]));
+    if (mode === 'empty') {
+      await js(`document.activeElement.blur();`);
+      await shot('ai-16-no-excerpt-preview');
+    }
+  }
+
+  // ── A server that never answers: the page stops waiting ──
+  {
+    await open(servers.excerpts + href);
+    const n = await calls();
+    // Long timers fire at once; short ones are left alone.
+    const stall = `window.__timer = window.setTimeout; window.__fetch = window.fetch;
+      window.setTimeout = (f, ms, ...a) => window.__timer(f, ms >= 20000 ? 60 : ms, ...a);
+      window.fetch = (u, o) => new Promise((_, no) => o.signal.addEventListener('abort', () => no(new DOMException('', 'AbortError'))));`;
+    const resume = `window.setTimeout = window.__timer; window.fetch = window.__fetch;`;
+    await js(stall + `document.getElementById('ai-preview-evidence').click();`);
+    await until(`!document.getElementById('ai-error').hidden`);
+    s = await js(resume + `return { error: document.getElementById('ai-error').textContent, ready: !document.getElementById('ai-preview-evidence').disabled };`);
+    check('a preview that never returns ends, sends nothing and can be repeated', /^Collecting the evidence took too long\. Nothing was sent to the provider\./.test(s.error) && s.ready, JSON.stringify(s));
+    await review();
+    await js(stall + `document.getElementById('ai-generate').click();`);
+    await until(`!document.getElementById('ai-error').hidden`);
+    s = await js(resume + `return { ...${page}, badge: document.getElementById('ai-delivery').textContent, ready: !document.getElementById('ai-generate').disabled };`);
+    check('an investigation that never returns ends as Delivery unconfirmed, without a retry', /The server did not answer in time\./.test(s.error) &&
+      s.badge === 'Analysis failed · Delivery unconfirmed' && s.status === 'GENERATED' && s.ready && (await calls()) === n, JSON.stringify([s.error, s.badge, s.status]));
+  }
+
   // ── Policy off: incident evidence without logs ──
   await aiTab('off');
   s = await js(`return ${page};`);
-  check('log sharing off is stated before generation', /AI log sharing for incident evidence is off by server policy/.test(s.text) &&
-    /AI log sharing is disabled by server policy/.test(s.message), s.message);
+  check('log sharing off is stated before generation', /No container log content is sent/.test(s.text) &&
+    /AI log sharing for incident evidence is off by server policy/.test(s.text), s.text.slice(0, 900));
   let reads = await logReads('off');
   await js(`document.getElementById('ai-preview-evidence').click();`);
   await until(`!document.getElementById('ai-evidence-preview').hidden`);
   s = await js(`return { logs: document.getElementById('ai-pv-logs').textContent, wire: document.getElementById('ai-wire-body').textContent,
     items: [...document.querySelectorAll('#ai-evidence-items summary')].map(i => i.textContent) };`);
   check('policy off: preview reads no logs and includes no log content', (await logReads('off')) === reads &&
-    /No container log content is included\. AI log sharing for incident evidence is off/.test(s.logs) &&
+    /No container log content is included AI log sharing for incident evidence is off/.test(s.logs) &&
     !/BeanCreationException|payments\.base-url|log_excerpt/.test(s.wire), JSON.stringify(s.items));
   await shot('ai-10-policy-off-preview');
   await clickAndReload(`document.getElementById('ai-generate').click();`);
@@ -481,14 +550,15 @@ try {
   await aiTab('nologs');
   reads = await logReads('nologs');
   s = await js(`return { ...${page}, deeper: !!document.getElementById('ai-investigate-deeper') };`);
-  check('logs disabled: no excerpt is offered', /AI log sharing is disabled by server policy/.test(s.message) && !s.deeper, s.message);
+  check('logs disabled: no excerpt is offered', /No container log content is sent/.test(s.text) &&
+    /Container log reads are also disabled on this server\./.test(s.text) && !s.deeper, s.text.slice(0, 900));
   await js(`document.getElementById('ai-preview-evidence').click();`);
   await until(`!document.getElementById('ai-evidence-preview').hidden || !document.getElementById('ai-error').hidden`);
   s = await js(`return { error: ${page}.error, wire: document.getElementById('ai-wire-body').textContent };`);
   check('logs disabled: preview reads no logs and sends none', (await logReads('nologs')) === reads && !/BeanCreationException|log_excerpt/.test(s.wire),
     JSON.stringify(s).slice(0, 300));
   s = await js(`return ${page};`);
-  check('logs disabled: wording does not promise local logs', /Container log reads are also disabled on this server\./.test(s.text) &&
+  check('logs disabled: wording does not promise local logs', /Container log reads are disabled on this server\./.test(s.text) &&
     !/can still be read|remains available|remain available/.test(s.text), s.message);
   // A first attempt that fails: one error message, the page message unchanged.
   const firstMessage = s.message;

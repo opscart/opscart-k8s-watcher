@@ -30,6 +30,7 @@ type evidencePreviewResponse struct {
 	Container string                `json:"container,omitempty"`
 	Run       string                `json:"run,omitempty"`
 	Items     []evidencePreviewItem `json:"items"`
+	Review    evidenceReview        `json:"review"`
 }
 
 func evidencePreviewEndpoint(cluster string) string {
@@ -132,7 +133,8 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 	snapshot := &evidenceSnapshot{cluster: cluster, selector: selector, baseRequest: base, podUID: previewPodUID(scan, capture), focus: focus, hash: capture.Hash, submission: submission}
 	srv.evidenceSnapshots().put(snapshot)
 	shown := newPreviewedEvidence(snapshot)
-	writeEvidencePreview(w, evidencePreviewResponse{SnapshotID: shown.ID, CapturedAt: shown.CapturedAt, Container: shown.Container, Run: shown.Run, Disclosure: shown.Disclosure, Items: shown.Items})
+	writeEvidencePreview(w, evidencePreviewResponse{SnapshotID: shown.ID, CapturedAt: shown.CapturedAt, Container: shown.Container, Run: shown.Run, Disclosure: shown.Disclosure, Items: shown.Items,
+		Review: newEvidenceReview(shown.Items, shown.Disclosure, focus, srv.reviewPolicy())})
 }
 
 func writeEvidencePreview(w http.ResponseWriter, response evidencePreviewResponse) {

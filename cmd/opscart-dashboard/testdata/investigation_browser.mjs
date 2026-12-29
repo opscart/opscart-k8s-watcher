@@ -99,23 +99,28 @@ try {
       clip: { x: 0, y: full ? 0 : m.cssLayoutViewport.pageY, width, height, scale: 1 } });
     writeFileSync(join(shots, name + '.png'), Buffer.from(r.data, 'base64'));
   };
-  // The workload summary: OpsCart Intelligence and the current observation,
-  // each full width at its natural height, the observation's labelled values
-  // in columns.
+  // The workload summary: Pod details, opened to be measured, above OpsCart
+  // Intelligence, each full width at its natural height, the observation's
+  // labelled values in columns.
   const summaryLayout = `(() => {
-    const top = document.querySelector('.inv-stack'), f = document.querySelector('.inv-intel'), o = document.querySelector('.inv-observe');
-    if (!top || !f || !o) return null;
+    const top = document.querySelector('.inv-stack'), f = document.querySelector('.inv-diag'), o = document.querySelector('.inv-observe');
+    const strip = document.getElementById('inv-pod-details');
+    if (!top || !f || !o || !strip) return null;
+    const was = strip.open;
+    strip.open = true;
     const slack = p => { const kids = [...p.children].filter(c => c.getClientRects().length && !c.classList.contains('inv-sr')), last = kids.at(-1);
       return Math.round(p.getBoundingClientRect().bottom - parseFloat(getComputedStyle(p).paddingBottom) - last.getBoundingClientRect().bottom - parseFloat(getComputedStyle(last).marginBottom)); };
     const t = top.getBoundingClientRect(), fr = f.getBoundingClientRect(), or = o.getBoundingClientRect();
     const cells = [...o.querySelectorAll(':scope > .inv-rows > .inv-row')].map(r => r.getBoundingClientRect());
-    return { full: Math.abs(fr.width - t.width) <= 1 && Math.abs(or.width - t.width) <= 1, stacked: or.top >= fr.bottom,
+    const shape = { full: Math.abs(fr.width - t.width) <= 1 && or.width <= t.width + 1, stacked: fr.top >= or.bottom, closed: !was,
       slack: [slack(f), slack(o)], cols: new Set(cells.map(c => Math.round(c.left))).size, cells: cells.length,
       tallest: Math.round(Math.max(...cells.map(c => c.height))),
       fixed: [f, o].some(p => p.style.height || !['auto', '0px'].includes(getComputedStyle(p).minHeight)) };
+    strip.open = was;
+    return shape;
   })()`;
   // Natural height: no more than a few pixels between a panel's content and its edge.
-  const natural = l => l && l.full && l.stacked && !l.fixed && l.slack.every(g => g >= -1 && g <= 4) && l.tallest <= 90;
+  const natural = l => l && l.closed && l.full && l.stacked && !l.fixed && l.slack.every(g => g >= -1 && g <= 4) && l.tallest <= 90;
   const rows = `Object.fromEntries([...document.querySelectorAll('.inv-row')].map(r =>
     [r.children[0].textContent.trim(), r.children[1].textContent.trim()]))`;
   const logRequests = () => requests.filter(p => p === '/api/investigation/logs').length;
@@ -170,21 +175,69 @@ try {
     !/because|caused|root cause|payments\.base-url/i.test(s.facts), s.facts);
   check('no log request on page load', logRequests() === 0, String(logRequests()));
   s = await js(`const intel = document.querySelector('.inv-intel'), observe = document.querySelector('.inv-observe'), logs = document.querySelector('.inv-logs');
-    const order = [...document.querySelectorAll('.inv > section, .inv > div, .inv > details')].map(e => e.id || e.className.split(' ').at(-1));
+    const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     const next = intel.querySelector('[data-kind=next]');
-    return { first: order.indexOf('opscart-intelligence') < order.indexOf('inv-stack') && order.indexOf('inv-stack') < order.indexOf('container-logs'),
+    return { first: !observe.checkVisibility() && after(observe, intel) && after(intel, document.getElementById('inv-evidence-tabs')) && !logs.checkVisibility(),
       generic: document.querySelectorAll('.inv-check, .inv-hints, #inv-failure-title').length + [...document.querySelectorAll('h2')].filter(h => /Recommended (check|investigation)/.test(h.textContent)).length,
       cmd: next.querySelector('.inv-copy')?.dataset.copy, nextBottom: next.getBoundingClientRect().bottom,
       headTop: document.getElementById('inv-intel-headline').getBoundingClientRect().top, vh: innerHeight,
       jump: observe.querySelector('[data-log-jump]')?.textContent.trim(), local: intel.querySelector('.inv-intel-local')?.textContent,
       analyze: document.getElementById('inv-intel-run')?.textContent || '', unavailable: intel.querySelector('.inv-intel-analyze .inv-muted')?.textContent || '' };`);
-  check('Intelligence leads, then the observation and logs; no generic hint cards remain', s.first && s.generic === 0 &&
-    s.local === 'Local analysis', JSON.stringify(s));
+  check('Intelligence leads with pod details and logs one action away; no generic hint cards remain', s.first && s.generic === 0 &&
+    s.local === 'No data sent to AI' && s.analyze.trim() === 'Analyze logs locally', JSON.stringify(s));
   check('the next check carries the context-safe engine command and is visible without scrolling',
     s.cmd === `kubectl logs '${pods.checkout}' -n 'payments' -c 'app' --previous --context 'east'` && s.nextBottom <= s.vh && s.headTop < 400 &&
     /previous/i.test(s.jump || ''), JSON.stringify(s));
-  s = await js(`return [...document.querySelectorAll('.inv-intel .inv-copy, .inv-observe .inv-copy')].map(b => b.dataset.copy);`);
-  check('each command appears once across Intelligence and the observation', new Set(s).size === s.length && s.length >= 2, JSON.stringify(s));
+  s = await js(`const copies = sel => [...document.querySelectorAll(sel)].map(b => b.dataset.copy);
+    return { menu: copies('#inv-kubectl .inv-copy'), intel: copies('.inv-intel .inv-copy'), open: document.getElementById('inv-kubectl').open };`);
+  check('the kubectl menu starts closed and lists every read-only command once, with the cluster context', !s.open && s.menu.length === 6 &&
+    new Set(s.menu).size === 6 && new Set(s.intel).size === s.intel.length && s.menu.every(c => c.includes("--context 'east'")) &&
+    ['kubectl describe pod', 'kubectl get events', 'kubectl logs', 'kubectl rollout history', 'kubectl get deployment', 'kubectl top pod'].every(k => s.menu.some(c => c.startsWith(k))),
+    JSON.stringify(s));
+  s = await js(`const menu = document.getElementById('inv-kubectl'), sum = menu.querySelector('summary');
+    let written = null;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { written = t; return Promise.resolve(); } } });
+    sum.click(); menu.querySelector('.inv-copy').click(); await new Promise(r => setTimeout(r, 50));
+    const open = menu.open, box = menu.querySelector('.inv-menu-body').getBoundingClientRect(), inView = box.left >= 0 && box.right <= innerWidth;
+    menu.querySelector('.inv-copy').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return { open, inView, written, first: menu.querySelector('.inv-copy').dataset.copy, closed: !menu.open, focus: document.activeElement === sum };`);
+  check('the kubectl menu copies a command, and Escape closes it and returns focus', s.open && s.inView && s.written === s.first && s.closed && s.focus, JSON.stringify(s));
+
+  // ── Supporting evidence tabs ──
+  const tabState = `(() => { const t = [...document.querySelectorAll('.inv-evd-tab')];
+    return { names: t.map(e => e.textContent), selected: t.filter(e => e.getAttribute('aria-selected') === 'true').map(e => e.id).join(),
+      stops: t.filter(e => e.tabIndex === 0).map(e => e.id).join(), shown: [...document.querySelectorAll('.inv-panel')].filter(p => p.checkVisibility()).map(p => p.id).join(),
+      focus: document.activeElement.id }; })()`;
+  s = await js(`return ${tabState};`);
+  check('six evidence tabs, Events selected, only its panel shown', s.names.join('|') === 'Events|Logs|Resources & probes|Blast radius|Related resources|Timeline' &&
+    s.selected === 'inv-tab-events' && s.stops === 'inv-tab-events' && s.shown === 'inv-panel-events', JSON.stringify(s));
+  const walk = [];
+  await js(`document.getElementById('inv-tab-events').focus();`);
+  for (const k of ['ArrowRight', 'ArrowRight', 'End', 'ArrowRight', 'ArrowLeft', 'Home']) {
+    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true }));`);
+    s = await js(`return ${tabState};`);
+    walk.push(s.focus === s.selected && s.stops === s.selected && s.shown === s.selected.replace('tab', 'panel') ? s.selected.slice(8) : 'broken');
+  }
+  check('arrow keys, Home and End move the evidence tabs and wrap', walk.join() === 'logs,spec,timeline,events,timeline,events', walk.join());
+  s = {};
+  for (const id of ['events', 'logs', 'spec', 'blast', 'related', 'timeline']) {
+    s[id] = await js(`document.getElementById('inv-tab-${id}').click();
+      const p = document.getElementById('inv-panel-${id}');
+      return { shown: p.checkVisibility(), only: [...document.querySelectorAll('.inv-panel')].filter(x => x.checkVisibility()).length, text: p.innerText.trim().length,
+        over: document.documentElement.scrollWidth - innerWidth };`);
+    if (id !== 'events' && id !== 'logs') await shot(`19-tab-${id}`, false);
+  }
+  check('every evidence tab shows its own content alone', Object.values(s).every(p => p.shown && p.only === 1 && p.text > 20 && p.over === 0), JSON.stringify(s));
+  s = await js(`return { blast: document.getElementById('inv-panel-blast').innerText, tools: document.getElementById('inv-log-tools').hidden,
+    secret: document.getElementById('inv-panel-related').innerText };`);
+  check('blast radius states no shared cause; viewer controls wait for logs', /does not establish a shared cause/i.test(await js(`return document.getElementById('inv-panel-blast').textContent;`)) && s.tools,
+    JSON.stringify(s));
+  await js(`document.getElementById('inv-tab-events').click(); document.getElementById('inv-pod-details').open = true;`);
+  await shot('19-pod-details', false);
+  await js(`document.getElementById('inv-pod-details').open = false; document.getElementById('inv-kubectl').open = true;`);
+  await shot('19-kubectl-menu', false);
+  await js(`document.getElementById('inv-kubectl').open = false;`);
+  check('switching tabs and copying commands read no log', logRequests() === 0, String(logRequests()));
 
   // ── Previous logs, safe rendering, search, wrap, expand ──
   requests.length = 0;
@@ -195,6 +248,7 @@ try {
   await js(`document.querySelector('.inv-observe [data-log-jump]').click();`);
   await until(`document.getElementById('inv-log-status').dataset.state === 'loaded'`);
   s = await js(`return ${viewer};`);
+  check('the observation link opens the Logs tab', await js(`return document.getElementById('inv-panel-logs').checkVisibility() && !document.getElementById('inv-log-tools').hidden;`));
   check('the observation link loads the previous run', s.lines.length === 8 && /BeanCreationException/.test(s.lines.join('\n')),
     JSON.stringify(s).slice(0, 300));
   check('actual loaded line count is shown', s.count === '8 lines loaded from the previous run of app.', s.count);
@@ -350,20 +404,20 @@ try {
   check('AI not configured: tab marked Setup and no evidence preview', !s.preview && s.ai === 'AI Analysis Setup', JSON.stringify(s));
   await shot('12-ai-disabled-evidence', false);
 
-  // ── Deep link to the timeline (collapsed by default on live pages) ──
+  // ── Deep link to the timeline (one of the evidence tabs on live pages) ──
   await open(checkout + '&from=incidents#incident-timeline');
   await sleep(300);
   s = await js(`const t = document.getElementById('incident-timeline'), r = t.getBoundingClientRect();
     const bottom = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
-    return { open: t.open, top: r.top, vh: innerHeight, bottom, scrolled: scrollY > 0, text: t.textContent.replace(/\\s+/g, ' '),
+    return { open: t.checkVisibility(), tab: document.querySelector('.inv-evd-tab[aria-selected=true]').id, top: r.top, vh: innerHeight, bottom, scrolled: scrollY > 0, text: t.textContent.replace(/\\s+/g, ' '),
       back: document.querySelector('.back-link').textContent };`);
-  check('timeline deep link expands and scrolls to the timeline', s.open && s.scrolled && s.top >= 0 &&
+  check('timeline deep link opens and scrolls to the timeline', s.open && s.tab === 'inv-tab-timeline' && (s.scrolled || s.bottom) && s.top >= 0 &&
     (s.top < s.vh / 2 || (s.bottom && s.top < s.vh - 80)) &&
     /crash_loop first detected/.test(s.text), JSON.stringify(s).slice(0, 200));
   check('from=incidents keeps the Incidents back link', s.back === '← Back to Incidents', s.back);
   await shot('13-timeline-deep-link', false);
   await open(checkout);
-  s = await js(`return document.getElementById('incident-timeline').open;`);
+  s = await js(`return document.getElementById('incident-timeline').checkVisibility();`);
   check('timeline is collapsed by default on a live workload page', s === false);
 
   // ── Other workload scenarios ──
@@ -438,15 +492,25 @@ try {
 
   // ── Liveness probe HTTP 404 (the reviewed example) ──
   await open(inv(pods.gateway, 'probe_failure'));
-  s = await js(`const sums = document.querySelectorAll('.inv-intel .inv-copy, .inv-observe .inv-copy');
+  s = await js(`const sums = document.querySelectorAll('[data-copy]');
+    const unhealthy = [...document.querySelectorAll('.inv-event')].find(e => /Unhealthy/.test(e.textContent));
     return { rows: ${rows}, head: ${headline},
       facts: [...document.querySelectorAll('.inv-intel-evidence .inv-intel-list > li > b')].map(l => l.textContent),
       notes: [...document.querySelectorAll('.inv-note')].map(n => n.textContent).join(' '),
       sev: document.querySelector('.inv-sev').textContent.trim(),
       describe: [...sums].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
       option: document.querySelector('#inv-log-container option').textContent.trim(),
-      tag: document.querySelector('.inv-logs .inv-tag').textContent, event: [...document.querySelectorAll('.inv-event')].find(e => /Unhealthy/.test(e.textContent))?.querySelector('.inv-muted').textContent,
+      tag: document.querySelector('.inv-logs .inv-tag').textContent, event: unhealthy && unhealthy.cells[2].textContent + '|' + unhealthy.cells[3].textContent,
       layout: ${summaryLayout} };`);
+  // Six routine events are more recent than the pod's one warning.
+  const listed = `[...document.querySelectorAll('.inv-event')].filter(e => e.checkVisibility()).map(e => e.querySelector('b').textContent).join()`;
+  const events = await js(`const all = document.getElementById('inv-events-all'), first = ${listed}, label = all.textContent;
+    all.click(); const open = ${listed}, expanded = all.getAttribute('aria-expanded'), less = all.textContent;
+    all.click(); return { first, label, open, expanded, less, again: ${listed}, reset: all.textContent === label };`);
+  check('an older warning is listed below newer routine events, and the rest open in order',
+    events.first === 'Started,Created,Pulled,Pulling,Unhealthy' && events.label === 'Show all 7 events' &&
+    events.open === 'Started,Created,Pulled,Pulling,Scheduled,Killing,Unhealthy' && events.expanded === 'true' && events.less === 'Show fewer events' &&
+    events.again === events.first && events.reset, JSON.stringify(events));
   check('liveness 404 headline with probe evidence', s.head === 'Liveness probe failing (HTTP 404)' &&
     s.rows['Probe type'] === 'Liveness' && s.rows['Configured endpoint'] === 'HTTP GET /this-path-does-not-exist on port 8080' &&
     s.rows['Observed response'] === 'HTTP 404' && s.rows['Failure threshold'] === '3 consecutive failures' &&
@@ -455,14 +519,14 @@ try {
     !/(caused|root cause)/i.test(s.head + s.facts.join(' ') + s.notes) &&
     s.facts.join('|') === 'Container gateway restarted after a failing liveness probe|Container gateway exits with code 0|Container gateway in CrashLoopBackOff', JSON.stringify(s));
   check('restart counts use thousands separators', s.rows['Restarts'] === '1,204' && s.option === 'gateway · 1,204 restarts' &&
-    s.rows['Pod age'] === '9 days' && /^3,612× · 4 minutes ago$/.test(s.event), JSON.stringify([s.rows['Restarts'], s.option, s.event]));
+    s.rows['Pod age'] === '9 days' && s.event === '3,612|4 minutes ago', JSON.stringify([s.rows['Restarts'], s.option, s.event]));
   check('log viewer is labelled on-demand, not live', s.tag === 'On-demand · Not stored', s.tag);
-  check('describe command appears once in the summary panels', s.describe === 1, String(s.describe));
+  check('describe command appears once on the page', s.describe === 1, String(s.describe));
   check('detailed probe summary and observation are full width at natural height', natural(s.layout), JSON.stringify(s.layout));
   check('a high probe finding is labelled High', s.sev === 'Severity: High', s.sev);
   await shot('16-liveness-404');
   await open(checkout);
-  s = await js(`return { describe: [...document.querySelectorAll('.inv-intel .inv-copy, .inv-observe .inv-copy')].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
+  s = await js(`return { describe: [...document.querySelectorAll('[data-copy]')].filter(b => /^kubectl describe pod /.test(b.dataset.copy)).length,
     layout: ${summaryLayout}, height: Math.round(document.querySelector('.inv-intel').getBoundingClientRect().height) };`);
   check('short crash loop summary is compact and shows describe once', s.describe === 1 && natural(s.layout) && s.height < 560, JSON.stringify(s));
   // Each summary shape: short, detailed probe, OOMKilled, image pull, multi-container, incomplete data.
@@ -477,7 +541,7 @@ try {
     JSON.stringify(Object.fromEntries(Object.entries(shapes).map(([k, v]) => [k, v.cols]))));
   await open(incomplete);
   s = await js(`return { rows: ${rows}, head: ${headline}, observed: document.querySelector('.inv-intel-observed')?.textContent.trim(),
-    facts: document.querySelector('.inv-intel-body > .inv-intel-limits').textContent, outcome: document.querySelector('.inv-intel-outcome').textContent,
+    facts: document.querySelector('.inv-diag > .inv-intel-limits').textContent, outcome: document.querySelector('.inv-intel-outcome').textContent,
     pill: document.querySelector('.inv-ready')?.textContent };`);
   check('incomplete data stays explicit: no status, unknown readiness and restarts', s.head === 'No local rule explains this state' &&
     s.outcome === 'No local diagnosis' && /Container status is not reported$/.test(s.observed) &&
@@ -539,6 +603,7 @@ try {
       await open(p);
       if (p === checkout) {
         await mode('full');
+        await js(`document.getElementById('inv-tab-logs').click();`);
         await loadLogs();
         await js(`document.getElementById('inv-log-wrap').click();`);
         await mode('');
@@ -546,12 +611,11 @@ try {
       const o = await js(`return document.documentElement.scrollWidth - innerWidth;`);
       if (o !== 0) over.push(`${p}: ${o}`);
       if (p === checkout) {
-        // The decision: action, impact and recovery in one row on a wide
-        // screen, the action above them on a tablet, stacked on a phone.
+        // The decision reads top to bottom: next check, then recovery.
         const r = await js(`const b = s => document.querySelector(s)?.getBoundingClientRect();
           const a = b('.inv-intel-action'), v = b('[data-kind=verify]');
-          return { cols: v.left >= a.right - 1, stacked: v.top >= a.bottom - 1 };`);
-        if (width > 1100 ? !r.cols : !r.stacked) over.push(`Intelligence ${width > 1100 ? 'not in one row' : 'not stacked'}: ${JSON.stringify(r)}`);
+          return { stacked: v.top >= a.bottom - 1 };`);
+        if (!r.stacked) over.push(`Intelligence not stacked: ${JSON.stringify(r)}`);
       }
       if (p === checkout) {
         const r = await js(`const t = document.getElementById('inv-log-load').getBoundingClientRect();

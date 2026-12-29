@@ -228,6 +228,12 @@ func invClusterObjects() []runtime.Object {
 		invEvent(invInventory, "sync", "Warning", "Failed", "Failed to pull image \"registry.example/inventory-sync:9.9.9-missing\": not found", 9, time.Minute),
 		invEvent(invInventory, "sync", "Normal", "BackOff", "Back-off pulling image \"registry.example/inventory-sync:9.9.9-missing\"", 22, 40*time.Second),
 		invEvent(invGateway, "gateway", "Warning", "Unhealthy", "Liveness probe failed: HTTP probe failed with statuscode: 404", 3612, 4*time.Minute+10*time.Second),
+		// Routine events more recent than its only warning.
+		invEvent(invGateway, "", "Normal", "Scheduled", "Successfully assigned the pod", 1, 50*time.Second),
+		invEvent(invGateway, "gateway", "Normal", "Pulling", "Pulling image", 1, 40*time.Second),
+		invEvent(invGateway, "gateway", "Normal", "Pulled", "Container image already present on machine", 1, 30*time.Second),
+		invEvent(invGateway, "gateway", "Normal", "Created", "Created container", 1, 20*time.Second),
+		invEvent(invGateway, "gateway", "Normal", "Started", "Started container", 1, 10*time.Second),
 		invEvent(invGateway, "gateway", "Normal", "Killing", "Container gateway failed liveness probe, will be restarted", 1204, 4*time.Minute),
 	}
 	for _, rs := range []string{"checkout-api", "ledger-worker", "orders-api", "inventory-sync", "fraud-detection", "payments-gateway"} {

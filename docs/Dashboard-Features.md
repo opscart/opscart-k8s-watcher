@@ -44,7 +44,7 @@ Logs with no recognized failure are not evidence of a healthy application.
 - Container Logs: bounded current/previous logs for one selected container at a time, fetched live and never persisted. Enabled by default in both the Helm chart and the raw manifest, which grant cluster-wide read-only `get` on `pods/log`. To disable it, set Helm `logs.enabled=false`, or in the raw manifest set `OPSCART_LOGS_ENABLED=false` and remove the rule ([how to disable](Upgrade-v1.18.0.md#log-viewing-in-helm-and-the-raw-manifest)).
 - Blast Radius: replicas down, sibling pod health, services routing to the workload, ingress exposure, namespace-wide health, and a customer-impact heuristic (internal vs. possible external traffic)
 - Recommended Investigation: numbered steps with High / Medium / Low confidence and specific kubectl commands
-- Recent Events: last 10 events filtered to this pod
+- Recent Events: every event Kubernetes returned for this pod, the latest four first
 - Related Resources: ConfigMaps, Secrets, PVCs referenced by the pod spec
 
 Namespace-level findings (unprotected namespaces, idle namespaces) get their own dedicated view — a sample NetworkPolicy and namespace-scoped remediation steps, not a pod investigation that doesn't apply.

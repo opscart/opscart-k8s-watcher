@@ -1,10 +1,17 @@
-{{/* Current observation of a live workload page, full width below OpsCart
-     Intelligence: the focus container's state as a wrapping grid of labelled
-     values, then the most specific failure evidence the pod and its events
-     support. All of it comes from the pod and events already read. */}}
+{{/* The live workload header's status strip. Pod details expands to the focus
+     container's current observation: its state as a wrapping grid of labelled
+     values, then the failure evidence the pod and its events support. All of
+     it comes from the pod and events already read. */}}
+{{define "inv-status"}}{{if .LiveWorkload}}
+<details class="inv-strip" id="inv-pod-details" data-container="{{with .Observation}}{{.Container}}{{end}}">
+  <summary>{{with .StatusFacts}}{{template "inv-status-facts" .}}{{end}}<span class="inv-strip-link">Pod details</span></summary>
+  {{template "inv-summary" .}}
+</details>
+{{end}}{{end}}
+
 {{define "inv-summary"}}
 <div class="inv-stack">
-  <section class="oc-panel inv-observe" aria-labelledby="inv-observe-title">
+  <section class="inv-observe" aria-labelledby="inv-observe-title">
     <div class="oc-head"><h2 id="inv-observe-title">Current observation</h2>
       {{with .Observation}}<span class="inv-ready" data-ready="{{.Ready}}">{{.ReadyLabel}}</span>{{end}}</div>
     {{if not .Observation}}<p class="inv-empty" data-state="unavailable">Current container state not available.{{with .OperationalSummary}} {{.}}{{end}}</p>{{end}}
@@ -33,17 +40,33 @@
       {{with .LegacyIdentity}}{{template "inv-legacy-row" .}}{{end}}
     </div>
     {{with .FocusNote}}<p class="inv-note" data-focus-note>{{.}}</p>{{end}}
-    {{with .FailureEvidence}}
-    <div class="inv-evidence" role="group" aria-labelledby="inv-evidence-title">
-      <h3 id="inv-evidence-title">{{.Title}}</h3>
-      {{if .Rows}}<div class="inv-rows">{{range .Rows}}{{template "inv-row" .}}{{end}}</div>{{end}}
-      {{range .Notes}}<p class="inv-note">{{.}}</p>{{end}}
-    </div>
-    {{end}}
-    {{if or .DescribeCommand (and .LogsAvailable .LogJumpRun)}}<div class="inv-card-end inv-observe-end">{{with .DescribeCommand}}{{template "inv-command" .}}{{end}}{{if and .LogsAvailable .LogJumpRun}}{{template "inv-log-jump" .}}{{end}}</div>{{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}{{end}}
+    {{with .StateEvidence}}{{template "inv-failure-evidence" .}}{{end}}
+    {{if and .LogsAvailable .LogJumpRun}}<div class="inv-card-end inv-observe-end">{{template "inv-log-jump" .}}</div>{{end}}
   </section>
 </div>
 {{end}}
+
+{{/* Receives a *failureEvidence. */}}
+{{define "inv-failure-evidence"}}
+<div class="inv-evidence" role="group" aria-labelledby="inv-evidence-title">
+  <h3 id="inv-evidence-title">{{.Title}}</h3>
+  {{if .Rows}}<div class="inv-rows">{{range .Rows}}{{template "inv-row" .}}{{end}}</div>{{end}}
+  {{range .Notes}}<p class="inv-note">{{.}}</p>{{end}}
+</div>
+{{end}}
+
+{{/* Every read-only command of a live workload page. OpsCart only offers the
+     text to copy. Other scopes list their commands in the page itself. */}}
+{{define "inv-kubectl"}}{{if and .LiveWorkload .Commands}}
+<details class="inv-menu" id="inv-kubectl">
+  <summary><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>Copy kubectl</summary>
+  <div class="inv-menu-body" role="group" aria-label="Read-only commands">
+    <p class="inv-muted">Read-only commands for this pod. OpsCart never runs them.</p>
+    <div class="inv-cmds">{{range .Commands}}{{template "inv-command" .}}{{end}}</div>
+    {{with .CommandNote}}<p class="inv-note">{{.}}</p>{{end}}
+  </div>
+</details>
+{{end}}{{end}}
 
 {{/* Jump to the log viewer and load the run the summary describes. */}}
 {{define "inv-log-jump"}}<a class="inv-jump" href="#container-logs" data-log-jump="{{.LogJumpRun}}">View {{.LogJumpRun}} container logs ↓</a>{{end}}

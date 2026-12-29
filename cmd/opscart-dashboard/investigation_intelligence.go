@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"log"
 	"net/http"
 	"net/url"
@@ -31,7 +32,9 @@ type intelligencePanel struct {
 	Outcome      string // the engine outcome or outcomeConfirmed, for styling
 	OutcomeLabel string
 	Coverage     string
-	Analyzed     string         // the analyzed execution, named as the log viewer names it
+	Analyzed     string         // the analyzed run and its container
+	AnalyzedWhen string         // when that run ran or ended, as the log viewer states it
+	RunNamed     bool           // Coverage alone already identifies the analyzed run
 	LogStats     string         // what the analysis examined and recognized
 	LogNotice    string         // a requested read that yielded nothing to interpret
 	LogNoticeBad bool           // the read failed rather than yielded nothing
@@ -51,7 +54,9 @@ type intelligencePanel struct {
 	Action       *intelAction
 	ActionLabel  string // Recommended action for an established remediation, else Next check
 	Impact       []string
+	ImpactOf     string // the container Impact describes
 	Verify       string
+	AIHref       string // the AI Analysis tab, when it can generate a second opinion
 	Supporting   []intelFinding
 	Relations    []intelRelation
 	OtherReports []intelFinding // other failures the log reports, with their reasons
@@ -102,8 +107,32 @@ type intelAnalysis struct {
 }
 
 type intelTarget struct {
-	Label, Container, Run, ContainerID string
+	Label, Container, Run, ContainerID string // Label names the run
+	Detail                             string // Label with when the run ran or ended
+	ContainerLabel                     string
 	Selected                           bool
+	Preferred                          bool // the run offered first when the operator picks Container
+}
+
+// intelContainer is one container of the analysis toolbar and its runs.
+type intelContainer struct {
+	Name, Label string
+	Selected    bool
+	Runs        []intelTarget
+}
+
+// Containers groups the listed runs by container, in their listed order.
+func (a intelAnalysis) Containers() []intelContainer {
+	var out []intelContainer
+	for _, t := range a.Targets {
+		if len(out) == 0 || out[len(out)-1].Name != t.Container {
+			out = append(out, intelContainer{Name: t.Container, Label: t.ContainerLabel})
+		}
+		c := &out[len(out)-1]
+		c.Selected = c.Selected || t.Selected
+		c.Runs = append(c.Runs, t)
+	}
+	return out
 }
 
 const intelMaxRefs = 8
@@ -120,7 +149,8 @@ func newIntelligencePanel(v *localDiagnosisView, issueType string, focus investi
 		return p
 	}
 	p.Analysis = newIntelAnalysis(v, issueType, focus.ContainerName, active)
-	p.Coverage, p.Analyzed, p.LogStats = coverageOf(v)
+	p.Coverage, p.LogStats = coverageOf(v)
+	p.Analyzed, p.AnalyzedWhen, p.RunNamed = analyzedRun(v)
 	p.LogNotice, p.LogNoticeBad = logNotice(v.Logs, logFindings(v))
 	p.LogCoverage, p.LogPartial = logCoverageNotes(v)
 	p.Selection = selectionNotes(v)
@@ -185,7 +215,7 @@ func (p *intelligencePanel) present(v *localDiagnosisView) {
 	}
 	var chosen, verified string
 	if dec := v.Decision; dec != nil {
-		p.Impact = ix.impact(primary, dec.Impact)
+		p.Impact, p.ImpactOf = ix.impact(primary, dec.Impact), primary.Target.Container
 		p.Caveat = ix.caveat(primary, dec.Impact, v.Relations)
 		if a := dec.Action; a != nil {
 			action := intelActionOf(*a)
@@ -232,24 +262,39 @@ func outcomeLabel(o string) string {
 	return "Diagnosis"
 }
 
-// coverageOf says which evidence the diagnosis rests on, which execution's
-// log was examined, and what the examination found. A read that was not
-// examined adds nothing.
-func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
+// analyzedInit reports that the analyzed run belongs to an init container.
+func analyzedInit(v *localDiagnosisView) bool {
+	return slices.ContainsFunc(v.Targets, func(t diagLogTarget) bool { return t.Init && t.Container == v.Logs.Container })
+}
+
+// analyzedRun names the execution whose log was examined and when it ran or
+// ended. named reports that the coverage label ("Kubernetes + previous run
+// logs") already identifies the run, because the pod has no other container
+// it could belong to; the page then draws only the time.
+func analyzedRun(v *localDiagnosisView) (run, when string, named bool) {
+	if !v.Logs.Analyzed {
+		return "", "", false
+	}
+	init := analyzedInit(v)
+	run = capitalize(v.Logs.Run) + " run of " + containerNoun(v.Logs.Container, init)
+	_, when, _ = strings.Cut(v.Logs.RunLabel, " · ")
+	named = !init && len(v.notStarted) == 0 &&
+		!slices.ContainsFunc(v.Targets, func(t diagLogTarget) bool { return t.Container != v.Logs.Container })
+	return run, when, named
+}
+
+// coverageOf says which evidence the diagnosis rests on and what the
+// examination of a log found. A read that was not examined adds nothing.
+func coverageOf(v *localDiagnosisView) (coverage, stats string) {
 	if !v.Logs.Analyzed {
 		if !v.Available || v.Collect.Status != "complete" {
-			return "Limited available evidence", "", ""
+			return "Limited available evidence", ""
 		}
-		return "Kubernetes evidence only", "", ""
+		return "Kubernetes evidence only", ""
 	}
-	init := slices.ContainsFunc(v.Targets, func(t diagLogTarget) bool { return t.Init && t.Container == v.Logs.Container })
 	coverage = "Kubernetes + " + v.Logs.Run + " run logs"
-	if init {
+	if analyzedInit(v) {
 		coverage = "Kubernetes + init container logs"
-	}
-	analyzed = capitalize(v.Logs.Run) + " run of " + containerNoun(v.Logs.Container, init)
-	if _, when, ok := strings.Cut(v.Logs.RunLabel, " · "); ok {
-		analyzed += " · " + when
 	}
 	stats = countNoun(v.Logs.Lines, "line", "lines") + " examined"
 	if c := v.Logs.Coverage; c != nil && c.Gap == gapUncertain {
@@ -271,7 +316,7 @@ func coverageOf(v *localDiagnosisView) (coverage, analyzed, stats string) {
 	if v.Logs.Truncated {
 		stats += " · bounded read"
 	}
-	return coverage, analyzed, stats
+	return coverage, stats
 }
 
 // logCoverageNotes says what an analysis read of the selected run's log, and
@@ -399,18 +444,16 @@ func newIntelAnalysis(v *localDiagnosisView, issueType, focus string, active boo
 		if t.Init {
 			label += " (init)"
 		}
-		a.Targets = append(a.Targets, intelTarget{Label: label + " · " + t.Run + " run", Container: t.Container,
-			Run: t.Run, ContainerID: t.ContainerID, Selected: i == selected})
+		// The toolbar names the run; when it ended is its tooltip here, and
+		// stated by the diagnosis of an analyzed run and by the log viewer.
+		run := capitalize(t.Run) + " run"
+		a.Targets = append(a.Targets, intelTarget{Label: run, Detail: cmp.Or(t.label, run), Container: t.Container, ContainerLabel: label,
+			Run: t.Run, ContainerID: t.ContainerID, Selected: i == selected, Preferred: t.preferred})
 	}
-	switch t := v.Targets[selected]; {
-	case a.Again:
+	// The toolbar names the container and run beside the button.
+	a.Action = "Analyze logs locally"
+	if a.Again {
 		a.Action = "Analyze again"
-	case len(v.Targets) > 1:
-		a.Action = "Analyze logs locally"
-	case t.Init:
-		a.Action = "Analyze init container logs locally"
-	default:
-		a.Action = "Analyze " + t.Run + " logs locally"
 	}
 	return a
 }
@@ -430,7 +473,11 @@ func intelligenceEndpoint(cluster string) string {
 
 // Intelligence is the panel of a live workload page.
 func (d investigationPageData) Intelligence() intelligencePanel {
-	return newIntelligencePanel(d.LocalDiagnosis, d.IssueType, d, d.FindingActive)
+	p := newIntelligencePanel(d.LocalDiagnosis, d.IssueType, d, d.FindingActive)
+	if d.AISecondOpinion() {
+		p.AIHref = d.AITabHref
+	}
+	return p
 }
 
 // IntelligenceEndpoint is where the page requests local log analysis.

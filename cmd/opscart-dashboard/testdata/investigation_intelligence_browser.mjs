@@ -128,7 +128,7 @@ try {
     return { present: !!p, state: b?.dataset.state, analyzed: b?.dataset.analyzed,
       headline: [...(document.getElementById('inv-intel-headline')?.childNodes || [])].filter(n => n.nodeType === 3).map(n => n.textContent).join('').replace(/\\s+/g, ' ').trim(), outcome: t(q('.inv-intel-outcome')),
       reason: t(q('.inv-intel-reason blockquote')), coverage: t(q('.inv-intel-coverage')), note: t(q('.inv-intel-run-note')), stats: t(q('.inv-intel-stats')), notice: t(q('.inv-intel-notice')),
-      src: t(q('.inv-intel-headline .inv-intel-src')), summary: t(q('.inv-intel-body > .inv-intel-summary')), caveat: t(q('.inv-intel-caveat')),
+      src: t(q('.inv-intel-headline .inv-intel-src')), summary: t(q('.inv-diag > .inv-intel-summary')), caveat: t(q('.inv-intel-caveat')),
       supporting: all('.inv-intel-evidence .inv-intel-list > li > b').map(t),
       relations: all('.inv-intel-relation').map(r => ({ kind: r.dataset.relationship, label: t(r.querySelector('h4')), text: t(r.querySelector('p')) })),
       limits: all('.inv-intel-evidence .inv-intel-limits li').map(t), refs: all('.inv-intel-refs a').map(t),
@@ -138,7 +138,8 @@ try {
       evidence: !!q('#inv-intel-evidence'), evidenceOpen: !!q('#inv-intel-evidence')?.open,
       height: Math.round(p.getBoundingClientRect().height), run: t(document.getElementById('inv-intel-run')),
       runShown: !!document.getElementById('inv-intel-run')?.offsetParent, runDisabled: !!document.getElementById('inv-intel-run')?.disabled,
-      target: t(q('.inv-intel-target')), options: all('#inv-intel-target option').map(t),
+      target: ((c, r) => c && r ? t(c) + ' · ' + t(r).split(' · ')[0] : '')(q('#inv-intel-container')?.selectedOptions[0], q('#inv-intel-target')?.selectedOptions[0]),
+      options: all('#inv-intel-target option').map(o => o.dataset.container + ' · ' + t(o).split(' · ')[0]),
       privacy: t(q('.inv-intel-privacy')), unavailable: t(q('.inv-intel-analyze .inv-muted')),
       error: q('#inv-intel-error')?.hidden ? '' : t(q('#inv-intel-error')), progress: q('#inv-intel-progress')?.hidden ? '' : t(q('#inv-intel-progress')),
       stale: !document.getElementById('inv-intel-stale').hidden, staleText: t(document.getElementById('inv-intel-stale')),
@@ -166,13 +167,14 @@ try {
   // ── The acceptance workloads, before and after local analysis ──
   // After analysis the primary finding is the one the evidence makes most
   // specific; the Kubernetes finding it supersedes stays as supporting
-  // evidence, and no relationship is claimed beyond "possible".
+  // evidence, and no relationship is claimed beyond "possible". Impact states
+  // only what the header above does not; '' means the row is gone.
   const decision = (s, headline, next, impact, verify) => s.headline === headline && s.src === 'From logs' &&
     s.label === 'Next check' && next.test(s.next) && s.impact === impact && verify.test(s.verify) &&
     s.evidence && !s.evidenceOpen && s.relations.every(r => r.kind === 'possible');
   const expected = {
     javaIdentity: {
-      before: 'Running but failing readiness (HTTP 503)', run: 'Analyze current logs locally', target: 'app · current run',
+      before: 'Running but failing readiness (HTTP 503)', run: 'Analyze logs locally', target: 'app · Current run',
       after: s => s.coverage === 'Kubernetes + current run logs' &&
         decision(s, 'Token acquisition rejected (HTTP 401)', /^Check the identity provider's diagnostic for this failed acquire_token request to mock-identity and whether the simulated expiry is still being injected/,
           'Readiness probe HTTP 503', /^Confirm the acquire_token request to mock-identity succeeds and the container becomes Ready\.$/) &&
@@ -181,32 +183,32 @@ try {
         /Whether one caused the other is not verified/.test(s.relations[0].text) && !/rotate it only|invalid_client|detail=/.test(s.text),
     },
     java404: {
-      before: 'Running but failing readiness (HTTP 503)', run: 'Analyze current logs locally', target: 'app · current run',
+      before: 'Running but failing readiness (HTTP 503)', run: 'Analyze logs locally', target: 'app · Current run',
       after: s => decision(s, 'Outbound GET /v1/catalog returned HTTP 404', /^Compare the observed dependency route GET \/v1\/catalog for load_catalog on mock-catalog with the deployed mock-catalog API\.$/,
           'Readiness probe HTTP 503', /^Confirm the GET \/v1\/catalog request to mock-catalog succeeds and the container becomes Ready\.$/) &&
         s.supporting.includes('Running but failing readiness (HTTP 503)') && !/change the|\/v2|token/i.test(s.text),
     },
     init401: {
-      before: 'Init container setup exits with code 1', run: 'Analyze init container logs locally', target: 'setup (init) · previous run',
+      before: 'Init container setup exits with code 1', run: 'Analyze logs locally', target: 'setup (init) · Previous run',
       after: s => s.coverage === 'Kubernetes + init container logs' &&
         decision(s, 'Token acquisition rejected (HTTP 401)', /^Check the identity provider's diagnostic for this failed acquire_token request to mock-identity to identify the rejection reason\.$/,
-          'Exit code 1 · Application containers not started · CrashLoopBackOff · 31 restarts',
+          'Application containers not started',
           /the init container exits 0 so the application containers can start\.$/) &&
         s.supporting.includes('Init container setup exits with code 1') && s.supporting.includes('Application containers wait for an init container') &&
         !/Container app \(|rejection caused/.test(s.text),
     },
     initDrill: {
-      before: 'Init container setup exits with code 1', run: 'Analyze init container logs locally', target: 'setup (init) · current run',
+      before: 'Init container setup exits with code 1', run: 'Analyze logs locally', target: 'setup (init) · Current run',
       after: s => s.coverage === 'Kubernetes + init container logs' && s.headline === 'Token acquisition rejected (HTTP 401)' &&
         /simulated client secret expiry from a fault drill/.test(s.text) && /do not rotate the credential on the strength of a simulated expiry/.test(s.next) &&
         !/rotate it only/.test(s.text),
     },
     trace: {
-      before: 'Container trace exits with code 1', run: 'Analyze logs locally', target: '',
+      before: 'Container trace exits with code 1', run: 'Analyze logs locally', target: 'trace · Current run',
       after: s => s.coverage === 'Kubernetes + current run logs' && /^Current run of container trace · exited .* with code 1$/.test(s.note) &&
         s.stats === '5 lines examined, 1 signal recognized · 1 log finding' && s.outcome === 'Partial diagnosis' &&
         decision(s, 'Python TypeError at check.py:3', /^Inspect how the value used at check\.py line 3 is populated, and handle a missing \(None\) value before that operation\.$/,
-          'Exit code 1 · 4,990 restarts', /^Confirm a new run no longer reports TypeError at check\.py line 3 and the container keeps running without new restarts\.$/) &&
+          '', /^Confirm a new run no longer reports TypeError at check\.py line 3 and the container keeps running without new restarts\.$/) &&
         s.summary === 'The application used a None value where a value was required. The runtime reported it as unhandled.' &&
         s.refs.includes('TypeError at check.py:3') && s.supporting.includes('Container trace exits with code 1') &&
         // The interpreter's own words appear once, quoted as the application's reason.
@@ -214,25 +216,25 @@ try {
         !/NoneType|can only concatenate|required_value|TEST-SENTINEL|password|Traceback|probe|memory|Secret|ConfigMap|caused the exit/.test(s.text.replace(s.reason, '')),
     },
     spring: {
-      before: SPRING_BEFORE, run: 'Analyze previous logs locally', target: 'relay · previous run',
+      before: SPRING_BEFORE, run: 'Analyze logs locally', target: 'relay · Previous run',
       after: s => /^Previous run of container relay · exited .* with code 137$/.test(s.note) && s.stats === '200 lines examined, 2 signals recognized · 1 log finding' &&
         decision(s, 'Messaging entity could not be found',
           /^Compare the messaging entity the application names, example\.servicebus\.windows\.net\/orders\/subscriptions\/order-consumer, and its parent scope with the resources deployed in the intended environment/,
-          'Exit code 137 without OOMKilled · Startup probe HTTP 500 · CrashLoopBackOff · 6 restarts',
+          'Exit code 137 without OOMKilled · Startup probe HTTP 500',
           /^Confirm EntityClient initializes successfully, the startup probe passes and the container keeps running without new restarts\.$/) &&
         s.caveat === 'Not established: whether this failure caused the restarts or the startup probe failure.' &&
         s.supporting.includes(SPRING_BEFORE) && /memory exhaustion is not established/.test(s.text) &&
         !/deleted|was verified|caused the exit|probe killed|ran out of memory|memory exhaustion was|BeanCreationNotAllowed|executor|error-channel|Recommended action/.test(s.text),
     },
     unseen: {
-      before: UNSEEN_BEFORE, run: 'Analyze previous logs locally', target: 'sync · previous run',
+      before: UNSEEN_BEFORE, run: 'Analyze logs locally', target: 'sync · Previous run',
       after: s => /^12 lines examined, 1 signal recognized · 1 log finding$/.test(s.stats) &&
         decision(s, 'Node.js LedgerCursorRewoundError at cursor.js:141', /while resuming LedgerCursor at cursor\.js line 141 is set, and compare it with what that operation expects \(error code ELEDGER_CURSOR_REWOUND\)\.$/,
-          'Exit code 1 · CrashLoopBackOff · 4 restarts', /^Confirm LedgerCursor resumes successfully and the container keeps running without new restarts\.$/) &&
+          '', /^Confirm LedgerCursor resumes successfully and the container keeps running without new restarts\.$/) &&
         s.supporting.includes(UNSEEN_BEFORE) && !/rewound past retention|cursor \$\{id\}|Recommended action|@quasar/.test(s.text),
     },
     checkout: {
-      before: 'Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts', run: 'Analyze previous logs locally', target: 'nginx · previous run',
+      before: 'Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts', run: 'Analyze logs locally', target: 'nginx · Previous run',
       after: s => s.headline === 'Probable: liveness probe HTTP 404 at /this-path-does-not-exist causes the restarts' && s.src === '' &&
         s.supporting.includes('Container nginx exits with code 0 under restartPolicy Always') &&
         s.stats === '4 lines examined, 1 signal recognized · 1 log finding' && s.notice === '' && !/\/health|\/ready|outbound|dependency route|is healthy|application is running/.test(s.text),
@@ -263,14 +265,14 @@ try {
         /opscart-lab-absent-data/.test(before.text), JSON.stringify(before).slice(0, 600));
       const page = await js(`const t = e => e.textContent.replace(/\\s+/g, ' ').trim();
         return { cmd: [...document.querySelectorAll('#opscart-intelligence code')].map(t),
-          events: [...document.querySelectorAll('.inv-event-head')].map(t),
+          events: [...document.querySelectorAll('.inv-event')].map(r => [t(r.cells[0]), r.dataset.type, t(r.cells[2]), t(r.cells[3])].join('|')),
           tiles: [...document.querySelectorAll('.inv-tiles .inv-tile')].map(t),
           run: t(document.getElementById('inv-log-current') || document.body), prevHidden: document.getElementById('inv-log-previous')?.hidden,
           load: document.getElementById('inv-log-load')?.disabled };`);
       check('missing-pvc-lab: the claim check names the claim and the context, read-only',
         page.cmd.includes("kubectl describe pvc 'opscart-lab-absent-data' -n 'opscart-ai-lab' --context 'opscart'"), JSON.stringify(page.cmd));
       check('missing-pvc-lab: the scheduler event shows its series count and time, never 0× or unknown',
-        page.events.length === 1 && /^WarningFailedScheduling14× · \d+ (second|minute|hour|day)s? ago$/.test(page.events[0]), JSON.stringify(page.events));
+        page.events.length === 1 && /^Warning FailedScheduling\|Warning\|14\|\d+ (second|minute|hour|day)s? ago$/.test(page.events[0]), JSON.stringify(page.events));
       check('missing-pvc-lab: a standalone pod has no empty Blast radius card',
         page.tiles.length > 0 && page.tiles.every(x => x !== '') && page.tiles[0].startsWith('Namespace'), JSON.stringify(page.tiles));
       check('missing-pvc-lab: a never-started container offers one disabled choice and no read',
@@ -368,10 +370,27 @@ try {
   await until(settled); await sleep(60);
   check('Analyze again reads once more', (await reads('opscart', 'local')) === n0 + 1);
 
+  // ── The toolbar and the log viewer keep one selection ──
+  await open(page('opscart', 'orders', 'order-engine-v2-59df9bdc78-abcde', 'oomkilled'), 'local');
+  {
+    const n = await reads('opscart', 'local');
+    const both = () => js(`const o = document.getElementById('inv-intel-target').selectedOptions[0], $ = id => document.getElementById(id);
+      const seen = [...document.querySelectorAll('#inv-intel-target optgroup')].filter(g => !g.hidden).map(g => g.dataset.container);
+      return { toolbar: [$('inv-intel-container').value, o.dataset.container, o.dataset.run].join(), viewer: [$('inv-log-container').value, $('inv-log-source').value].join(), seen: seen.join() };`);
+    let b = await both();
+    check('toolbar and log viewer start on the same container and run', b.toolbar === 'order-engine-v2,order-engine-v2,previous' &&
+      b.viewer === 'order-engine-v2,previous' && b.seen === 'order-engine-v2', JSON.stringify(b));
+    await js(`const c = document.getElementById('inv-intel-container'); c.value = 'istio-proxy'; c.dispatchEvent(new Event('change', { bubbles: true }));`);
+    b = await both();
+    check('choosing a container in the toolbar offers its runs and selects it in the viewer', b.toolbar.startsWith('istio-proxy,istio-proxy,') &&
+      b.viewer === b.toolbar.replace('istio-proxy,', '') && b.seen === 'istio-proxy', JSON.stringify(b));
+    check('changing the selection reads no log', (await reads('opscart', 'local')) === n);
+  }
+
   // ── Out-of-order: changing the run cancels the earlier request ──
   await open(multi, 'local');
   s = await panel();
-  check('two readable runs are offered, the failed previous run first', s.options.join('|') === 'app · previous run|app · current run' &&
+  check('two readable runs are offered, the failed previous run first', s.options.join('|') === 'app · Previous run|app · Current run' &&
     s.run === 'Analyze logs locally' && await js(`return !!document.querySelector('label[for=inv-intel-target]');`), JSON.stringify(s.options));
   await control('mode?m=slow', 'local');
   await js(`document.getElementById('inv-intel-run').click(); await new Promise(r => setTimeout(r, 150));
@@ -473,9 +492,10 @@ try {
   check('Kubernetes evidence references are shown as chips', s.refs.includes('Readiness HTTP 503') && s.refs.includes('Running, not ready'), JSON.stringify(s.refs));
   await js(`[...document.querySelectorAll('.inv-intel-refs a')].find(a => a.textContent === 'Readiness HTTP 503').click();`);
   await sleep(150);
-  s = await js(`const f = document.activeElement; return { focus: f.id, top: Math.round(f.getBoundingClientRect().top), vh: innerHeight, hash: location.hash };`);
+  s = await js(`const f = document.activeElement; return { focus: f.id, top: Math.round(f.getBoundingClientRect().top), vh: innerHeight, hash: location.hash,
+    seen: f.checkVisibility(), tab: document.querySelector('.inv-evd-tab[aria-selected=true]').id, end: scrollY + innerHeight >= document.documentElement.scrollHeight - 2 };`);
   check('an evidence chip moves focus to its section without changing the URL', /^inv-(observe|events|spec)-title$/.test(s.focus) &&
-    s.top >= 0 && s.top < s.vh / 3 && s.hash === '',
+    s.seen && s.top >= 0 && (s.top < s.vh / 3 || (s.end && s.top < s.vh - 40)) && s.hash === '',
     JSON.stringify(s));
   s = await js(`let written = null;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { written = t; return Promise.resolve(); } } });
@@ -505,12 +525,12 @@ try {
       lines: document.querySelectorAll('#inv-log-output .inv-ln').length, state: $('inv-log-status').dataset.state,
       error: $('inv-log-error').hidden ? '' : t($('inv-log-error')), count: t($('inv-log-count')), note: t($('inv-log-previous-note')),
       refresh: $('inv-log-refresh').hidden ? '' : $('inv-log-refresh').getAttribute('href'),
-      jump: t(document.querySelector('[data-log-jump]')), describe: document.querySelector('.inv-observe-end .inv-copy')?.dataset.copy };`);
+      jump: t(document.querySelector('[data-log-jump]')), describe: [...document.querySelectorAll('#inv-kubectl .inv-copy')].map(b => b.dataset.copy).find(c => c.startsWith('kubectl describe pod ')) };`);
   let v = await viewer();
   s = await panel();
   check('trace-lab: the latest, ended run is the default in the viewer and the analysis', v.source === 'current' &&
     /^Current run · exited \d{4}-\d\d-\d\d .* with code 1$/.test(v.options[0][1]) && /^Previous run · exited .* with code 1$/.test(v.options[1][1]) &&
-    s.options[0] === 'trace · previous run' && s.options[1] === 'trace · current run' &&
+    s.options[0] === 'trace · Previous run' && s.options[1] === 'trace · Current run' &&
     await js(`return document.getElementById('inv-intel-target').selectedOptions[0].dataset.run;`) === 'current' &&
     v.jump === 'View current container logs ↓' && v.describe === "kubectl describe pod 'trace-lab-1796224596' -n 'opscart-ai-lab' --context 'opscart'",
     JSON.stringify([v, s.options]));
@@ -613,9 +633,9 @@ try {
     await control('reset', 'local');
     await open(page('opscart', 'orders', pod, 'oomkilled'), 'local');
     const mesh = () => js(`const t = e => e ? e.textContent.replace(/\\s+/g, ' ').trim() : '';
-      const rows = Object.fromEntries([...document.querySelectorAll('.inv-observe > .inv-rows > .inv-row, section[aria-labelledby=inv-spec-title] .inv-row')]
+      const rows = Object.fromEntries([...document.querySelectorAll('.inv-observe > .inv-rows > .inv-row, #inv-panel-spec .inv-spec .inv-row')]
         .map(r => [t(r.children[0]), t(r.children[1])]));
-      return { focus: t(document.querySelector('[title="Focus container"]')), rows, configured: t(document.querySelector('#inv-spec-title + .inv-muted')),
+      return { focus: t(document.querySelector('[title="Focus container"]')), rows, configured: t(document.querySelector('#inv-panel-spec > .inv-muted')).split('.')[0],
         container: document.getElementById('inv-log-container').value, source: document.getElementById('inv-log-source').value,
         target: document.getElementById('inv-intel-target')?.selectedOptions[0]?.dataset.container || '',
         targetRun: document.getElementById('inv-intel-target')?.selectedOptions[0]?.dataset.run || '',
@@ -623,6 +643,7 @@ try {
         commands: [...document.querySelectorAll('[data-copy]')].map(b => b.dataset.copy),
         note: t(document.querySelector('[data-focus-note]')), output: t(document.getElementById('inv-log-output')) };`);
     let m = await mesh();
+    const headline = m.headline;
     check(`mesh ${name}: header, observation and resources describe ${failing}`, m.focus === failing && m.rows['Container'] === failing &&
       m.rows['Restarts'] === '3' && m.rows['Last termination'] === 'OOMKilled · exit code 137' && m.rows['Container state'] === 'Running' &&
       (failing !== 'order-engine-v2' || (m.configured === 'Configured on order-engine-v2' && m.rows['Memory request / limit'] === '4Gi / 4Gi')) && !m.note,
@@ -642,8 +663,10 @@ try {
     await until(`document.getElementById('inv-log-status').dataset.state === 'loaded'`);
     m = await mesh();
     check(`mesh ${name}: the healthy ${well} logs load on request and nothing is reattributed`, m.output.includes(`${well} ready`) &&
-      !m.output.includes('warming order cache') && m.focus === failing && m.rows['Container'] === failing && m.target === failing &&
-      (await reads('opscart', 'local')) === 1, JSON.stringify([m.output.slice(0, 200), m.focus, m.target]));
+      !m.output.includes('warming order cache') && m.focus === failing && m.rows['Container'] === failing && m.headline === headline &&
+      (await reads('opscart', 'local')) === 1, JSON.stringify([m.output.slice(0, 200), m.focus, m.headline]));
+    check(`mesh ${name}: the analysis toolbar follows the run chosen in the log viewer`, m.target === well && m.targetRun === 'current',
+      JSON.stringify([m.target, m.targetRun]));
     if (name === 'application') {
       await js(`document.getElementById('inv-log-container').scrollIntoView({ block: 'center' });`);
       await shot('22-mesh-sidecar-logs-selected', false);
@@ -651,7 +674,8 @@ try {
     await js(`const c = document.getElementById('inv-log-container'); c.value = ${JSON.stringify(failing)}; c.dispatchEvent(new Event('change', { bubbles: true }));
       const s = document.getElementById('inv-log-source'); s.value = 'previous'; s.dispatchEvent(new Event('change', { bubbles: true }));`);
     m = await mesh();
-    check(`mesh ${name}: switching back clears the other container's lines`, !m.output.includes(`${well} ready`), m.output.slice(0, 200));
+    check(`mesh ${name}: switching back clears the other container's lines`, !m.output.includes(`${well} ready`) && m.target === failing && m.targetRun === 'previous',
+      JSON.stringify([m.output.slice(0, 200), m.target, m.targetRun]));
     await js(`document.getElementById('inv-log-load').click();`);
     await until(`document.getElementById('inv-log-status').dataset.state === 'loaded'`);
     m = await mesh();
@@ -681,7 +705,7 @@ try {
   await send('Emulation.setScriptExecutionDisabled', { value: false });
 
   // ── Responsive layout ──
-  for (const width of [1440, 1280, 768, 390]) {
+  for (const width of [1920, 1440, 1280, 1024, 768, 390]) {
     await viewport(width, 900);
     const over = [];
     for (const [name, path] of Object.entries(work)) {
@@ -696,23 +720,37 @@ try {
       const clipped = await js(`return [...document.querySelectorAll('.inv-intel-decision p, .inv-intel-decision h4')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent.slice(0, 40));`);
       if (clipped.length) over.push(`${name}: clipped ${clipped.join(',')}`);
       if (name === 'javaIdentity' || name === 'spring') {
-        // Action, impact and recovery side by side on a wide screen; the
-        // action spans the row above them on a tablet; all stacked on a phone.
+        // One labelled line each, in reading order; on a phone the label
+        // sits above its text.
         const r = await js(`const b = s => document.querySelector(s).getBoundingClientRect();
           const a = b('.inv-intel-action'), i = b('[data-kind=impact]'), v = b('[data-kind=verify]');
-          return { row: i.left >= a.right - 1 && v.left >= i.right - 1, split: i.top >= a.bottom - 1 && v.left >= i.right - 1,
-            stacked: i.top >= a.bottom - 1 && v.top >= i.bottom - 1 };`);
-        const want = width > 1100 ? r.row : width > 760 ? r.split : r.stacked;
+          const h = b('.inv-intel-action > h4'), text = b('#inv-intel-next-text');
+          return { ordered: i.top >= a.bottom - 1 && v.top >= i.bottom - 1, beside: text.left >= h.right - 1 && text.top < h.bottom, above: text.top >= h.bottom - 1 };`);
+        const want = r.ordered && (width > 760 ? r.beside : r.above);
         if (!want) over.push(`${name}: ${JSON.stringify(r)}`);
         if (name === 'spring' && width === 390) await shot('07-mobile-390-spring');
         if (name === 'javaIdentity' && width === 390) await shot('07-mobile-390');
         else if (name === 'javaIdentity' && width !== 1440) await shot(`12-java-identity-${width}`, false);
       }
     }
-    check(`layout at ${width}px: no horizontal overflow, decision ${width > 1100 ? 'in one row' : width > 760 ? 'action above impact and recovery' : 'stacked'}`,
+    check(`layout at ${width}px: no horizontal overflow, decision in order with labels ${width > 760 ? 'beside' : 'above'} their text`,
       over.length === 0, over.join(' | '));
   }
   await viewport(1440);
+
+  // ── The analyzed run is stated once ──
+  await open(work.unseen, 'local');
+  const runView = () => js(`const o = document.getElementById('inv-intel-target'), v = e => e && e.checkVisibility() ? e.innerText.trim() : '';
+    return { choice: o.selectedOptions[0].textContent, tip: o.title, gap: !document.getElementById('inv-intel-run-gap').hidden,
+      viewer: document.getElementById('inv-log-previous-note').textContent, name: document.querySelector('.inv-intel-run-note > span')?.className || '',
+      note: v(document.querySelector('.inv-intel-run-note')) };`);
+  const unread = await runView();
+  await analyze();
+  const read = await runView();
+  check('toolbar names the run; its tooltip and the diagnosis keep when it ended', unread.choice === 'Previous run' && read.choice === 'Previous run' &&
+    /^Previous run · exited .+ UTC with code 1$/.test(unread.tip) && read.tip === unread.tip && read.note.endsWith(unread.tip.replace('Previous run', '').trim()) && read.name === 'inv-sr',
+    JSON.stringify([unread, read]));
+  check('the run explanation leaves the toolbar once that run is analyzed, not the log viewer', unread.gap && !read.gap && read.viewer !== '', JSON.stringify([unread, read]));
 
   // ── Privacy and isolation ──
   s = await js(`return { store: localStorage.length + sessionStorage.length, url: location.href };`);
