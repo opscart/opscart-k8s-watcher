@@ -172,6 +172,7 @@ type previewedEvidence struct {
 	Disclosure                     aianalysis.RequestPreview
 	ID, CapturedAt, Container, Run string
 	Items                          []evidencePreviewItem
+	Mode                           aianalysis.DisclosureMode // the request was made in
 	// Attempted: an earlier Investigate submitted this snapshot; delivery is
 	// unconfirmed unless Responded: the provider endpoint answered that attempt.
 	Attempted, Responded bool
@@ -181,6 +182,7 @@ func newPreviewedEvidence(snapshot *evidenceSnapshot) *previewedEvidence {
 	shown := &previewedEvidence{
 		ID: snapshot.id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339),
 		Container: snapshot.focus.Container, Run: snapshot.focus.Run, Disclosure: snapshot.submission.disclosure,
+		Mode:      snapshot.submission.policy.disclosure,
 		Attempted: snapshot.attempted.Load(), Responded: snapshot.responded.Load(),
 	}
 	for i, item := range snapshot.submission.request.Evidence {

@@ -95,8 +95,8 @@ try {
     error: document.getElementById('inv-log-error').textContent, choices: [...document.querySelectorAll('#inv-evidence-choose button')].map(b => b.textContent),
     link: document.getElementById('inv-tab-ai').getAttribute('href') };`);
   // Approve on the AI tab and return the evidence the provider received.
-  const approve = async base => {
-    await open(base + (await view()).link);
+  const approve = async (base, link) => {
+    await open(base + (link || (await view()).link));
     const before = (await received()).calls;
     const l = loaded();
     await js(`document.getElementById('ai-generate').click();`);
@@ -119,6 +119,25 @@ try {
     check(`${name}: the identified container is sent`, sent.includes('target_container=app') && sent.includes('container=app; run=previous') && sent.includes('connection refused') && !sent.includes('listener closed'), sent);
     const strip = await js(`return document.querySelector('.inv-strip')?.textContent || '';`);
     check(`${name}: the status strip is shown`, /5 restarts/.test(strip) && /exit code 2/i.test(strip), strip);
+  }
+
+  // Both modes name themselves, show the body that is sent, and send no
+  // complete identifier. Only Balanced shows part of one.
+  for (const [name, title, shown] of [['strict', 'Strict', /server at \\"orders-db\\" \(\[IP_[A-Z2-7]{16}\]\), port 5432 failed.*user \\"\[USER_[A-Z2-7]{16}\]\\"/],
+    ['balanced', 'Balanced', /server at \\"orders-db\\" \(10\.111\.x\.x \[IP-1\]\), port 5432 failed.*user \\"dev\*\*\* \[USER-1\]\\"/]]) {
+    await open(servers[name] + page);
+    await preview();
+    v = await view();
+    check(`${name}: the Evidence page names the mode`, v.note.includes(`Disclosure mode: ${title}.`), v.note);
+    check(`${name}: the Evidence page states a reidentification risk only when there is one`, /may allow reidentification/.test(v.note) === (name === 'balanced'), v.note);
+    await open(servers[name] + v.link);
+    const review = await js(`return { mode: document.getElementById('ai-pv-mode').textContent, text: document.getElementById('ai-pv-mode-text').textContent,
+      visible: document.getElementById('ai-pv-mode-text').checkVisibility(), body: document.getElementById('ai-wire-body').textContent };`);
+    check(`${name}: the review names the mode`, review.mode === title && review.visible && /may allow reidentification/.test(review.text) === (name === 'balanced'), JSON.stringify([review.mode, review.text]));
+    sent = await approve(servers[name], v.link);
+    check(`${name}: the shown body is the sent body`, (await received()).last === review.body);
+    check(`${name}: the failure keeps its meaning`, shown.test(sent), sent);
+    check(`${name}: no complete identifier or credential is sent`, !/10\.111\.43|43\.219|devuser|marmot/.test(review.body), review.body);
   }
 
   // No container is established: whatever the list shows, no log is prepared.

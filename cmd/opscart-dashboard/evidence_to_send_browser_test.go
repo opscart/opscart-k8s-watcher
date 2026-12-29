@@ -27,7 +27,21 @@ func TestEvidenceToSendBrowser(t *testing.T) {
 	fake.mode.Store("")
 	provider := httptest.NewServer(fake)
 	defer provider.Close()
-	args := []string{"testdata/evidence_to_send_browser.mjs", chrome, t.TempDir(), provider.URL}
+	profile, err := os.MkdirTemp("", "evidence-browser-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Chrome's helpers may write for a moment after it exits.
+	t.Cleanup(func() {
+		for range 50 {
+			if os.RemoveAll(profile) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Errorf("cannot remove %s", profile)
+	})
+	args := []string{"testdata/evidence_to_send_browser.mjs", chrome, profile, provider.URL}
 	proxy := healthy(istioProxyContainerName)
 	proxy.RestartCount = 1
 	proxy.LastTerminationState.Terminated = endedRun("Completed", 0, 3*time.Hour, 2*time.Hour, "proxy-prev")
@@ -48,6 +62,17 @@ func TestEvidenceToSendBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.srv.aiProvider, h.srv.aiRuntime = p, newWarRoomAIRuntime(aianalysis.ProviderOpenAI, "fixture-model")
+		ts := httptest.NewServer(h.srv.newMux())
+		defer ts.Close()
+		args = append(args, name+"="+ts.URL)
+	}
+	// The same refused login under each disclosure mode.
+	for name, mode := range map[string]aianalysis.DisclosureMode{"strict": aianalysis.DisclosureStrict, "balanced": aianalysis.DisclosureBalanced} {
+		h, scan, _ := newChoiceHarness(t, []string{"app"}, choiceStatus("app", "waiting"))
+		h.readLog = func(*corev1.PodLogOptions) string { return stampedLog(balancedLog) }
+		scan.serviceNames = map[string][]string{"payments": {"orders-db"}}
+		h.srv.aiProvider, h.srv.aiRuntime = previewProvider(t, provider.URL+"/v1", "fixture-model"), newWarRoomAIRuntime(aianalysis.ProviderOpenAI, "fixture-model")
+		h.srv.disclosureMode = mode
 		ts := httptest.NewServer(h.srv.newMux())
 		defer ts.Close()
 		args = append(args, name+"="+ts.URL)

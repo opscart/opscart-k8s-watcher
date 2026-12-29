@@ -149,6 +149,7 @@
 .inv-ai .ai-pv-meta div {display:grid;grid-template-columns:6rem minmax(0,1fr);gap:.5rem;font-size:.9rem}
 .inv-ai .ai-pv-meta dt {color:var(--quiet)}
 .inv-ai .ai-pv-meta dd {margin:0;overflow-wrap:anywhere}
+.inv-ai .ai-review-mode {margin:0 0 .7rem;color:var(--quiet);font-size:.84rem;line-height:1.5}
 .inv-ai .ai-masked {display:flex;align-items:center;gap:.55rem;padding-top:.75rem;border-top:1px solid var(--rule);font-size:.9rem}
 .inv-ai .ai-masked svg {width:1.25rem;height:1.25rem;flex:none;color:var(--green)}
 .inv-ai .ai-warning {margin:.5rem 0 .7rem;color:var(--yellow);font-size:.84rem;overflow-wrap:anywhere}

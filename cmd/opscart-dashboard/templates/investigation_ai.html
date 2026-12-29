@@ -301,8 +301,10 @@
         <div><dt>Provider</dt><dd id="ai-pv-provider">{{with .Previewed}}{{.Disclosure.Provider}}{{end}}</dd></div>
         <div><dt>Model</dt><dd id="ai-pv-model">{{with .Previewed}}{{.Disclosure.Model}}{{end}}</dd></div>
         <div><dt>Endpoint</dt><dd id="ai-pv-destination">{{with .Previewed}}{{.Disclosure.Destination}}{{end}}</dd></div>
+        <div><dt>Disclosure mode</dt><dd id="ai-pv-mode">{{$review.Mode}}</dd></div>
         <div><dt>Captured</dt><dd id="ai-pv-captured">{{with .Previewed}}{{.CapturedAt}}{{end}}</dd></div>
       </dl>
+      <p class="ai-review-mode" id="ai-pv-mode-text">{{$review.ModeText}}</p>
       <p class="ai-warning" id="ai-pv-warning"{{if not $review.Warning}} hidden{{end}}>{{$review.Warning}}</p>
       <p class="ai-masked" id="ai-pv-masked"{{if not $review.Masked}} hidden{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4 5.5v6c0 5 3.4 8.4 8 10 4.6-1.6 8-5 8-10v-6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Cluster identity masked</p>
       <div class="ai-actions" id="ai-actions-review">{{if or .LogExcerptsAllowed .Previewed}}{{template "ai-generate-action" .}}{{end}}{{if .Previewed}}{{template "ai-preview-action" .}}{{end}}</div>
@@ -504,6 +506,8 @@ function aiPlaceActions(){
     document.getElementById('ai-pv-logs').dataset.excerpt=String(review.excerpt);
     setText('ai-pv-logs-title',review.log_title);
     setText('ai-pv-logs-text',review.log_text);
+    setText('ai-pv-mode',review.disclosure_mode);
+    setText('ai-pv-mode-text',review.disclosure_text);
     setText('ai-pv-warning',review.warning||'');
     document.getElementById('ai-pv-warning').hidden=!review.warning;
     document.getElementById('ai-pv-masked').hidden=!review.cluster_masked;

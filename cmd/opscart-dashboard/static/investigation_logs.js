@@ -441,7 +441,7 @@
         var review = payload.review;
         evidenceNote.textContent = (review.container ? 'Sanitized evidence for ' + review.container + (review.run ? ' (' + review.run + ' run)' : '') +
           (chosen ? ', the container you selected' : ', the container OpsCart identified') : 'Sanitized evidence without a container log') +
-          ', captured ' + payload.captured_at + '. ' + (review.excerpt ? '' : review.log_text + ' ') + 'AI Analysis sends exactly this evidence; nothing is sent until you choose Investigate there.';
+          ', captured ' + payload.captured_at + '. ' + 'Disclosure mode: ' + review.disclosure_mode + '. ' + (review.excerpt ? review.disclosure_text : review.log_text) + ' ' + 'AI Analysis sends exactly this evidence; nothing is sent until you choose Investigate there.';
         if (review.choose_container) offerContainers();
         evidenceNote.hidden = false;
         evidenceOut.hidden = false;

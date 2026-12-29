@@ -260,3 +260,32 @@ func TestDisclosureModeLeavesLocalEvidence(t *testing.T) {
 		t.Errorf("the local answer lost the address: %s", before)
 	}
 }
+
+// An answer that refers to a masked identifier as it was sent is accepted
+// and shown as the provider wrote it.
+func TestAnswerNamesMaskedIdentifiers(t *testing.T) {
+	const action = `Check the password of dev*** [USER-1] on the database at 10.111.x.x [IP-1]`
+	decided := ai01Decision(action)
+	sink := &ai01Provider{script: []func([]int) (int, string){func(ids []int) (int, string) {
+		status, body := decided(ids)
+		return status, strings.NewReplacer("The trace container raised TypeError at check.py line 3 because a required value was None.",
+			`The server orders-db at 10.111.x.x [IP-1] refused the password of dev*** [USER-1].`,
+			"runs past check.py line 3 without a TypeError", "connects to orders-db without this error").Replace(body)
+	}}}
+	srv, sel := ai01Server(t, sink)
+	srv.logTransmission, srv.disclosureMode = aianalysis.LogTransmissionExcerpts, aianalysis.DisclosureBalanced
+	srv.states["opscart"].scan.serviceNames = map[string][]string{traceLabNS: {"orders-db"}}
+	srv.podLogReader = kubeletLogReader(map[string][]byte{traceLatestRun: []byte(stampedLog(balancedLog))}, func(bool) {})
+	rec := aiFormPost(t, srv.handleEvidencePreview, evidencePreviewEndpoint("opscart"), url.Values{"issue": {sel}, "container": {"trace"}, "run": {"current"}}, "http://example.com")
+	var preview evidencePreviewResponse
+	if json.Unmarshal(rec.Body.Bytes(), &preview) != nil || !strings.Contains(preview.Disclosure.Body, "[USER-1]") {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	sent := aiFormPost(t, srv.handleWarRoomAIAnalysis, warRoomAIEndpoint("opscart"), url.Values{"issue": {sel}, "snapshot": {preview.SnapshotID}}, "http://example.com")
+	if sent.Code != http.StatusOK || len(sink.bodies) != 1 || sink.bodies[0] != preview.Disclosure.Body {
+		t.Fatalf("%d after %d requests: %s", sent.Code, len(sink.bodies), sent.Body.String())
+	}
+	if page := srv.renderInvestigationAI(t, sel); !strings.Contains(page, "dev*** [USER-1]") || !strings.Contains(page, "10.111.x.x [IP-1]") {
+		t.Error("the answer lost its identifiers")
+	}
+}

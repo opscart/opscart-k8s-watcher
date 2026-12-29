@@ -19,6 +19,9 @@ type evidenceReview struct {
 	LogText   string `json:"log_text"`
 	Masked    bool   `json:"cluster_masked"`
 	Warning   string `json:"warning,omitempty"` // about the destination
+	// How identifiers in this request are masked, and what that reveals.
+	Mode     string `json:"disclosure_mode"`
+	ModeText string `json:"disclosure_text"`
 	// ChooseContainer: no container was established, so none was read. The
 	// operator may name one; the page never submits its own default for it.
 	ChooseContainer bool            `json:"choose_container,omitempty"`
@@ -58,16 +61,20 @@ func evidenceGroupLabel(item evidencePreviewItem) string {
 
 // reviewPolicy is what the server's policy lets a request carry: incident
 // evidence at all, a log excerpt in it, and whether logs are read here.
-type reviewPolicy struct{ Incident, Excerpts, LogReads bool }
+type reviewPolicy struct {
+	Incident, Excerpts, LogReads bool
+	Disclosure                   aianalysis.DisclosureMode // of the previewed request
+}
 
 func (srv *server) reviewPolicy() reviewPolicy {
-	return reviewPolicy{Incident: srv.incidentEvidenceEnabled, Excerpts: srv.permitsLogExcerpts(), LogReads: srv.permitsLocalLogReads()}
+	return reviewPolicy{Incident: srv.incidentEvidenceEnabled, Excerpts: srv.permitsLogExcerpts(), LogReads: srv.permitsLocalLogReads(), Disclosure: srv.disclosureMode}
 }
 
 // newEvidenceReview reviews the items of a disclosed request.
 func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.RequestPreview, focus investigationFocus, policy reviewPolicy) evidenceReview {
 	r := evidenceReview{Container: focus.Container, Run: focus.Run,
 		Masked: strings.Contains(disclosure.Summary, "\nCluster [CLUSTER_")}
+	r.Mode, r.ModeText = reviewedMode(policy.Disclosure)
 	if first, _, _ := strings.Cut(disclosure.Summary, "\n"); strings.HasPrefix(first, "Warning") {
 		r.Warning = first
 	}
@@ -99,6 +106,14 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 	r.ChooseContainer = gap != nil && evidenceDetailFields(gap.Details)["source_unavailable"] == "no_unambiguous_container"
 	r.LogTitle, r.LogText = reviewedLogs(r.Excerpt, gap, policy)
 	return r
+}
+
+func reviewedMode(mode aianalysis.DisclosureMode) (name, text string) {
+	if mode == aianalysis.DisclosureBalanced {
+		return "Balanced", "Private IPv4 addresses keep their first two octets and operational logins up to three characters, for example 10.111.x.x [IP-1]. " +
+			"These partial identifiers reveal limited operational information and may allow reidentification. Recognized credentials are never shown in part."
+	}
+	return "Strict", "Recognized addresses, logins and host names are replaced whole with aliases. Recognized credentials are never shown in part."
 }
 
 // reviewedLogs says what the request carries from logs. A gap is worded from
@@ -159,7 +174,7 @@ func (d investigationAIPageData) Review() evidenceReview {
 		return evidenceReview{}
 	}
 	return newEvidenceReview(p.Items, p.Disclosure, investigationFocus{Container: p.Container, Run: p.Run},
-		reviewPolicy{Incident: d.IncidentEvidenceEnabled, Excerpts: d.LogExcerptsAllowed, LogReads: d.LocalLogReads})
+		reviewPolicy{Incident: d.IncidentEvidenceEnabled, Excerpts: d.LogExcerptsAllowed, LogReads: d.LocalLogReads, Disclosure: p.Mode})
 }
 
 // CitedEvidence and OtherEvidence split the evidence a result used so what

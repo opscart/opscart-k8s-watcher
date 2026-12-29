@@ -46,6 +46,27 @@ func TestEvidenceReviewGroupsItems(t *testing.T) {
 	}
 }
 
+// A review names the mode its request was made in, and says what a partial
+// identifier reveals.
+func TestEvidenceReviewNamesTheMode(t *testing.T) {
+	for mode, want := range map[aianalysis.DisclosureMode]string{aianalysis.DisclosureStrict: "Strict", aianalysis.DisclosureBalanced: "Balanced"} {
+		h := newEvidenceHarness(t, stampedLog(balancedLog))
+		h.srv.disclosureMode = mode
+		p := h.preview(t)
+		if p.Review.Mode != want || strings.Contains(p.Review.ModeText, "may allow reidentification") != (mode == aianalysis.DisclosureBalanced) {
+			t.Errorf("%s: %q %q", mode, p.Review.Mode, p.Review.ModeText)
+		}
+		snapshot, ok := h.srv.evidenceSnapshots().get(p.SnapshotID, "prod", h.selector)
+		if !ok {
+			t.Fatal("missing snapshot")
+		}
+		page := investigationAIPageData{Previewed: newPreviewedEvidence(snapshot)}
+		if got := page.Review().Mode; got != want {
+			t.Errorf("%s: the page says %q", mode, got)
+		}
+	}
+}
+
 // A missing excerpt is worded from the reason the collector recorded, and an
 // unknown reason is not guessed.
 func TestEvidenceReviewStatesLogGap(t *testing.T) {
