@@ -22,6 +22,7 @@ import (
 type Sanitizer struct {
 	labels map[string]string // identifier to label
 	counts map[string]int
+	login  func(string) bool // see Read.Login; nil recognizes none
 }
 
 // NewSanitizer returns the sanitizer of one request.
@@ -80,7 +81,7 @@ func (s *Sanitizer) logged(message string, as standing, limit int) (text string,
 	if text, changed, ok = s.masked(message); !ok {
 		return "", false, true, false
 	}
-	kept := release(text, as)
+	kept := s.release(text, as)
 	changed = changed || kept != text
 	text, truncated = cutMiddle(kept, limit)
 	return text, truncated, changed, strings.Trim(strings.NewReplacer(withheldText, "", redacted, "").Replace(text), " /.,;:|-") != ""

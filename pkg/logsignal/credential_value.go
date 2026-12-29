@@ -67,10 +67,16 @@ var credentialLabels = []credentialLabel{
 // follows its colon is the exception's message.
 var typeLabel = regexp.MustCompile(`(?:Exception|Error|Failure|Fault):\s*$`)
 
+// passwordUsed is a server's statement of whether a login came with one.
+var passwordUsed = regexp.MustCompile(`^(?:YES|NO)\)`)
+
 // fieldValue reports a field's value, as opposed to the message of an
 // exception, or the port of a host or the line of a source file with such a
 // name.
 func fieldValue(before, rest string) bool {
+	if passwordUsed.MatchString(rest) && strings.HasSuffix(before, "(using password: ") {
+		return false
+	}
 	if portOrPath.MatchString(rest) {
 		name := strings.TrimSuffix(before, ":")
 		word := name[strings.LastIndexAny(name, " \t\"'(")+1:]
@@ -112,6 +118,7 @@ func maskCredentials(text string) (masked string, withheld, open bool) {
 	logger := text[:head]
 	text, withheld = maskUserInformation(text[head:])
 	open = withheld || cutAddress.MatchString(text)
+	text = replaceSpans(text, commandCredentials(text), func(mask string) string { return mask })
 	if strings.Contains(text, "-") && strings.ContainsAny(text, "[(") {
 		// An option and its value may be items of one list, which ends where
 		// its bracket closes.

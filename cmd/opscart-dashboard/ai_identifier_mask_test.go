@@ -89,10 +89,15 @@ func TestLoginThatIsAPassword(t *testing.T) {
 	}
 }
 
-// The laboratory's S3 and S4 in Balanced mode.
+// The laboratory scenarios in Balanced mode. S1 and S5 hold nothing to mask.
 func TestBalancedLaboratoryScenarios(t *testing.T) {
 	for line, want := range map[string]string{
-		`connect ECONNREFUSED 10.108.209.224:6379`: `connect ECONNREFUSED 10.108.x.x [IP-1]:6379`,
+		`GET /this-path-does-not-exist`: `GET /this-path-does-not-exist`,
+		`HTTP 404`:                      `HTTP 404`,
+		`Liveness probe failure`:        `Liveness probe failure`,
+		`Liveness probe failed: HTTP probe failed with statuscode: 404`:                                                                         `Liveness probe failed: HTTP probe failed with statuscode: 404`,
+		`Failed to load signing certificate: /certs/tls.crt not found`:                                                                          `Failed to load signing certificate: /certs/tls.crt not found`,
+		`connect ECONNREFUSED 10.108.209.224:6379`:                                                                                              `connect ECONNREFUSED 10.108.x.x [IP-1]:6379`,
 		`psql: error: connection to server "orders-db" (10.111.43.219), port 5432 failed: FATAL: password authentication failed for user "app"`: `psql: error: connection to server "orders-db" (10.111.x.x [IP-1]), port 5432 failed: FATAL: password authentication failed for user "a** [USER-1]"`,
 	} {
 		if got := balancedLine(balancedPolicy(newIdentifierMasks(), "a"), line); got != want {

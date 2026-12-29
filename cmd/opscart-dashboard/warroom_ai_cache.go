@@ -37,7 +37,9 @@ const (
 	// v17: excerpts keep fixed diagnostic forms, routes, file names and
 	// verified Service names, replace every login they recognize, and mask
 	// identifiers by the configured disclosure mode.
-	warRoomAIContractVersion = "warroom-ai-v17"
+	// v18: arguments of a login command and repeated short credentials are
+	// masked.
+	warRoomAIContractVersion = "warroom-ai-v18"
 )
 
 type warRoomAIRuntime struct {

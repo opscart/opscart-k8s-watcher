@@ -67,7 +67,12 @@ func (h *holder) take(line string, find func(string) []Span) string {
 	if find == nil {
 		return line
 	}
-	spans := find(line)
+	return replaceSpans(line, find(line), h.hold)
+}
+
+// replaceSpans puts what with makes of each span's text in its place. One
+// that overlaps an earlier span is ignored.
+func replaceSpans(line string, spans []Span, with func(string) string) string {
 	slices.SortStableFunc(spans, func(a, b Span) int { return a.From - b.From })
 	var out strings.Builder
 	last := 0
@@ -76,7 +81,7 @@ func (h *holder) take(line string, find func(string) []Span) string {
 			continue
 		}
 		out.WriteString(line[last:s.From])
-		out.WriteString(h.hold(s.Text))
+		out.WriteString(with(s.Text))
 		last = s.To
 	}
 	return out.String() + line[last:]

@@ -56,3 +56,32 @@ func TestInventedIdentifierForms(t *testing.T) {
 		t.Errorf("refused an identifier that was sent: %s", got)
 	}
 }
+
+// Part of an identifier is evidence only with the alias it was sent beside.
+func TestPartialIdentifiersKeepTheirAlias(t *testing.T) {
+	k := maskedRequest()
+	for _, text := range []string{
+		"The server refused dev*** [USER-1].", `The server refused user "dev***" [USER-1].`, "The server refused [USER-1] (dev***) at 10.111.x.x.", "Neither dev*** [USER-1], a** [USER-2] nor [USER_AB3CDEFGH5JKLMNO] could log in.",
+		"The login [USER-1] was refused.", "The **server** refused **dev*** [USER-1]**.", "The server refused the login **twice**.",
+	} {
+		if k.misnames(text) {
+			t.Errorf("refused %q", text)
+		}
+	}
+	for _, text := range []string{
+		"The server refused mar*** [USER-1].", "The server refused a** [USER-1].", "The server refused dev*** [USER-2].", "The server refused [USER-1] (a**).", "The server refused adm***.",
+		"The server refused devu*** [USER-1].", "The server refused de*** [USER-1].", "The server at 10.112.x.x [IP-1] refused the login.", "The server at 10.111.x.x [IP-2] refused the login.",
+		"The server at 10.111.43.x [IP-1] refused the login.", "The server refused dev*** [USER_AB3CDEFGH5JKLMNO].", `The server refused "a**" [USER-1].`,
+	} {
+		if k.unsafeFinding(text) != reasonInvented {
+			t.Errorf("finding accepted %q: %q", text, k.unsafeFinding(text))
+		}
+		if k.unsafeAdvice("Check whether "+text, false) == "" {
+			t.Errorf("advice accepted %q", text)
+		}
+		r := AnalysisResponse{Summary: text}
+		if safeAnalysis(k.req, &r) {
+			t.Errorf("scan analysis accepted %q", text)
+		}
+	}
+}

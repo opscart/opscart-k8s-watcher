@@ -10,96 +10,127 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
-// excerptSecrets are the credential values the log read for one excerpt
-// labels anywhere, in lower case. Each is removed from the whole excerpt,
-// also where nothing labels it. They live as long as the excerpt is built.
-type excerptSecrets []string
-
-// commandSecrets are credentials given to a command by position.
-var commandSecrets = []*regexp.Regexp{
-	regexp.MustCompile(`\bAUTH\s+["']?([^\s"',;<]+)["']?(?:\s+["']?([^\s"',;<]+))?`),
-	regexp.MustCompile(`\bredis-cli\b.*?\s(?:-a|--pass)[\s=]+["']?([^\s"']+)`),
-	regexp.MustCompile(`\bmysql\w*\b.*?\s-p["']?([^\s"']+)`),
+// excerptSecret is a credential value in lower case. A weak one, such as a
+// short number, is also text that a failure needs; see weakPlace.
+type excerptSecret struct {
+	value string
+	weak  bool
 }
+
+// excerptSecrets are the credentials the log read for one excerpt gives
+// anywhere. Each is removed from the whole excerpt, also where nothing
+// labels it. They live as long as the excerpt is built.
+type excerptSecrets []excerptSecret
 
 // policyLabel is a mask or alias, whose own letters are no text of the log.
 var policyLabel = regexp.MustCompile(`\[(?:[A-Z][A-Z_ ]*(?:[_-][A-Z0-9]+)?|(?:object|arguments|environment|address|encoded value|private key) (?:omitted|withheld)|redacted)\]`)
 
 func findExcerptSecrets(data []byte) excerptSecrets {
 	var out excerptSecrets
-	add := func(value string) {
-		if value = asciiLower(value); len(value) >= 3 && !slices.Contains(out, value) {
-			out = append(out, value)
+	at := map[string]int{}
+	add := func(value string, weak bool) {
+		value = asciiLower(value)
+		if len(value) < 2 {
+			return // stands everywhere
 		}
+		if i, known := at[value]; known {
+			out[i].weak = out[i].weak && weak
+			return
+		}
+		at[value] = len(out)
+		out = append(out, excerptSecret{value, weak})
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		values := logsignal.CredentialValues(line)
-		for _, re := range commandSecrets {
-			for _, m := range re.FindAllStringSubmatch(line, 8) {
-				for _, v := range m[1:] {
-					values = append(values, logsignal.CredentialValues("password="+v)...)
-				}
+		for _, c := range logsignal.CredentialValues(line) {
+			add(c.Value, c.Weak)
+			if decoded, err := url.PathUnescape(c.Value); err == nil {
+				add(decoded, c.Weak)
 			}
-		}
-		for _, v := range values {
-			add(v)
-			if decoded, err := url.PathUnescape(v); err == nil {
-				add(decoded)
-			}
-			add(url.PathEscape(v))
+			add(url.PathEscape(c.Value), c.Weak)
 			// The user:password of basic authorization.
-			if decoded, err := base64.StdEncoding.DecodeString(v); err == nil {
+			if decoded, err := base64.StdEncoding.DecodeString(c.Value); err == nil {
 				if _, password, ok := strings.Cut(string(decoded), ":"); ok {
-					add(password)
+					for _, p := range logsignal.CredentialValues("password=" + password) {
+						add(p.Value, p.Weak)
+					}
 				}
 			}
 		}
 	}
 	// Longest first: one value may hold another.
-	slices.SortStableFunc(out, func(a, b string) int { return len(b) - len(a) })
+	slices.SortStableFunc(out, func(a, b excerptSecret) int { return len(b.value) - len(a.value) })
 	return out
 }
 
-func (s excerptSecrets) has(value string) bool { return slices.Contains(s, asciiLower(value)) }
+func (s excerptSecrets) has(value string) bool {
+	value = asciiLower(value)
+	return slices.ContainsFunc(s, func(e excerptSecret) bool { return e.value == value })
+}
 
-// redact masks every value in text that already passed the general rules. A
-// short one must stand on its own; a longer one is masked inside words too.
+// redact masks every value in text that already passed the general rules.
 func (s excerptSecrets) redact(text string) string {
-	if len(s) == 0 {
+	for _, e := range s {
+		text = e.redact(text)
+	}
+	return text
+}
+
+// redact masks a value of at least six bytes also inside words. A shorter
+// one must stand on its own, and a weak one where a value would.
+func (e excerptSecret) redact(text string) string {
+	lower := asciiLower(text)
+	if !strings.Contains(lower, e.value) {
 		return text
+	}
+	kept := policyLabel.FindAllStringIndex(text, -1)
+	if e.weak {
+		for _, code := range logsignal.DiagnosticCodes(text) {
+			kept = append(kept, []int{code.From, code.To})
+		}
 	}
 	var out strings.Builder
 	last := 0
-	for _, at := range append(policyLabel.FindAllStringIndex(text, -1), []int{len(text), len(text)}) {
-		out.WriteString(s.redactWords(text[last:at[0]]))
-		out.WriteString(text[at[0]:at[1]])
-		last = at[1]
+	for from := 0; ; {
+		i := strings.Index(lower[from:], e.value)
+		if i < 0 {
+			break
+		}
+		i += from
+		end := i + len(e.value)
+		inside := slices.ContainsFunc(kept, func(span []int) bool { return i < span[1] && span[0] < end })
+		joined := i > 0 && wordByte(lower[i-1]) || end < len(lower) && wordByte(lower[end])
+		if inside || joined && (e.weak || len(e.value) < 6) || e.weak && !weakPlace(e.value, lower[:i], lower[end:]) {
+			from = i + 1
+			continue
+		}
+		out.WriteString(text[last:i] + "[REDACTED]")
+		last, from = end, end
 	}
-	return out.String()
+	return out.String() + text[last:]
 }
 
-func (s excerptSecrets) redactWords(text string) string {
-	for _, value := range s {
-		lower := asciiLower(text)
-		var out strings.Builder
-		last := 0
-		for from := 0; ; {
-			i := strings.Index(lower[from:], value)
-			if i < 0 {
-				break
-			}
-			i += from
-			end := i + len(value)
-			if len(value) < 6 && (i > 0 && wordByte(lower[i-1]) || end < len(lower) && wordByte(lower[end])) {
-				from = i + 1
-				continue
-			}
-			out.WriteString(text[last:i] + "[REDACTED]")
-			last, from = end, end
-		}
-		text = out.String() + text[last:]
+var (
+	// countedBefore and countedAfter mark a number that a failure states:
+	// a port, status, line, exit code, count, duration, date or version.
+	countedBefore = regexp.MustCompile(`(?:\b(?:ports?|lines?|codes?|status|statuscode|exit|exited|http(?:/\d(?:\.\d)?)?|errno|error|errors|returned|returns|pid|uid|gid|sqlstate|attempts?|retry|retries|after|version|revision|generation|partition|offset|column|row|signal|active|idle|total|waiting|max|min|size|count|limit)["']?[\s=:#(]*|[\d\w.)\]]:|\d[-.,]|\bv)$`)
+	countedAfter  = regexp.MustCompile(`^(?:[.,:-]\d|%|\s?(?:ns|ms|s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?|days?|bytes?|[kmgt]i?b?|retries|attempts?|times|connections?|replicas?|nodes?|pods?|containers?|restarts?|errors?|failures?|rows?|lines?|of)\b|\s\([0-9a-z]{5}\))`)
+	segmentEnd    = regexp.MustCompile(`^(?:[/?#"'\s,;)]|[.:](?:\s|$)|$)`)
+)
+
+// weakPlace reports a place where a weak value is one: a whole segment of a
+// path, all of a quoted text or, for a number that counts nothing and a pair
+// of letters that is no word, anywhere.
+func weakPlace(value, before, after string) bool {
+	if strings.HasSuffix(before, "/") && segmentEnd.MatchString(after) {
+		return true
 	}
-	return text
+	if n := len(before); n > 0 && after != "" && strings.IndexByte("\"'", before[n-1]) >= 0 && after[0] == before[n-1] {
+		return true
+	}
+	if strings.Trim(value, "0123456789") == "" {
+		return !countedBefore.MatchString(before) && !countedAfter.MatchString(after)
+	}
+	return len(value) < 3 && !logsignal.PlainWord(value)
 }
 
 // asciiLower keeps every byte at its place, which strings.ToLower does not.

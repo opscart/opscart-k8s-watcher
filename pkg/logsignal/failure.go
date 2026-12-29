@@ -521,7 +521,7 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 		subject = f.awaited()
 	}
 	reason := s.reportedReason(f.message(), f.wrapper, f.exception, f.standing())
-	f.releaseFields(&host, &entity)
+	f.releaseFields(s, &host, &entity)
 	named := namedResource(reason.Text)
 	if lib := sharedFile.FindString(reason.Text); lib != "" && cond == investigation.ConditionNotFound {
 		named = lib
@@ -558,10 +558,10 @@ func (f failure) detail(s *Sanitizer) investigation.Detail {
 // releaseFields drops from the values derived from the report's messages
 // whatever release does not keep in those messages, so that no field shows
 // what the reason withholds.
-func (f *failure) releaseFields(host, entity *string) {
+func (f *failure) releaseFields(s *Sanitizer, host, entity *string) {
 	var kept strings.Builder
 	for _, text := range append([]string{f.selected, f.stated, f.wrapper}, f.context...) {
-		kept.WriteString(release(oneLine(text), f.standing()) + "\n")
+		kept.WriteString(s.release(oneLine(text), f.standing()) + "\n")
 	}
 	said := kept.String()
 	if !vouched(*host, said) {

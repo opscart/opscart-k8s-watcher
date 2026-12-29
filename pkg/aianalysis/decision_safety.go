@@ -437,7 +437,7 @@ func (k knownText) assignsOwner(text string) bool {
 
 // invents reports a name, path, quantity or port that no evidence supplied.
 func (k knownText) invents(text string) bool {
-	if inventsPath(strings.ToLower(text), k.text) {
+	if inventsPath(strings.ToLower(text), k.text) || k.misnames(text) {
 		return true
 	}
 	return slices.ContainsFunc(namesIn(text), func(name string) bool { return !strings.Contains(k.text, name) && !k.restates(name) })
@@ -510,7 +510,7 @@ func establishedChange(lc localCase, d incidentDecision) bool {
 func safeAnalysis(req AnalysisRequest, r *AnalysisResponse) bool {
 	known := newKnownText(req)
 	unsafe := func(text string) bool {
-		return commandText.MatchString(text) || known.credentialText(text) || orders.MatchString(text)
+		return commandText.MatchString(text) || known.credentialText(text) || known.misnames(text) || orders.MatchString(text)
 	}
 	if unsafe(r.Summary) {
 		return false

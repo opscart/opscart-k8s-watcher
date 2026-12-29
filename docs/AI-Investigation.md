@@ -116,7 +116,7 @@ an older disclosure contract, provider configuration or log policy are hidden.
 
 The log read is bounded to the last 200 lines and 256 KiB. The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Sanitization applies before the excerpt enters the evidence snapshot: OpsCart masks values it recognizes as credentials, drops content such as argument lists and object dumps, and withholds text it cannot sanitize.
 
-The dashboard applies the same disclosure contract to public and private providers. Contract v17 defines the outgoing evidence as follows.
+The dashboard applies the same disclosure contract to public and private providers. Contract v18 defines the outgoing evidence as follows.
 
 | Input | Provider evidence |
 |---|---|
@@ -127,7 +127,7 @@ The dashboard applies the same disclosure contract to public and private provide
 | IP addresses, DNS names, application, tenant, subscription and other recognized machine identifiers | Aliases when present and identifiable. Ports are kept. Earlier sanitization may already have withheld a value. |
 | Paths, probe routes and URLs | Routes, file names and certificate names are kept. Home directory names, mounted share names, long numbers, and what follows a segment such as `customers`, `token` or `reset-password` receive aliases. In a URL, user information and the query are removed and only version numbers and general words of the path are kept. |
 | Diagnostic text | Only a selected, masked excerpt after review. Error codes such as SQLSTATE `28P01` and `ORA-01017`, HTTP status codes, ports, timeouts and pool statistics are kept. Recognized personal details can cause a whole line to be withheld. Types of published libraries keep their package. Other exceptions keep only their class, since a package can name an organization. |
-| Repeated credentials | A credential value that the log read labels, for example in `password=`, `PGPASSWORD=`, Redis `AUTH`, a URL or an authorization header, is masked throughout the excerpt, including paths and sentences. An unlabelled secret made of ordinary words is not recognized; review the excerpt. |
+| Repeated credentials | A credential value that the log read labels, for example in `password=`, `PGPASSWORD=`, Redis `AUTH`, a URL or an authorization header, is masked throughout the excerpt, including paths and sentences. A short number or a word such as `failed` that is given as a credential is masked again only where it stands as a value, so ports, status codes, line numbers and exit codes stay. An unlabelled secret made of ordinary words is not recognized; review the excerpt. |
 | Structured observations | Supported evidence types, fixed summaries and recognized fields only. Unknown reason codes receive aliases. Unknown evidence formats block generation. |
 
 ### Disclosure modes

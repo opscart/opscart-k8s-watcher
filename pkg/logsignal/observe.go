@@ -42,6 +42,10 @@ type Read struct {
 	// Identities relates the segments of one investigation; nil relates
 	// nothing outside this read.
 	Identities *Identities
+	// Login says whether a name that a service refused is a program's login
+	// and not possibly a person's. Without it no such name is shown beside
+	// a word for a credential.
+	Login func(name string) bool
 }
 
 // StartupState is what Kubernetes reports of the startup of the very run a read
@@ -182,6 +186,7 @@ func (e *Examination) Present(ctx context.Context, cited []int) (out Reading, id
 	r, x := e.read, &e.x
 	shown := e.choose(cited)
 	sanitizer := NewSanitizer()
+	sanitizer.login = r.Login
 	if e.requests.records == 0 {
 		out.Output = sanitizer.excerpt(x.output)
 	}

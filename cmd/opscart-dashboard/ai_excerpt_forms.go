@@ -17,46 +17,25 @@ const programName = `psql|pg_dump|pg_restore|pg_isready|redis-cli|redis|mysql|my
 // aliasForm is an identifier's alias, see externalPolicy.alias.
 var aliasForm = regexp.MustCompile(`\[[A-Z]+_[A-Z2-7]{16}\]`)
 
-// fixedForms keep group 1 as it is printed. Every pattern admits only values
-// of a closed set or of a published code format, so an application cannot
-// have chosen one.
-var fixedForms = []struct {
-	re    *regexp.Regexp
-	valid func(string) bool
-}{
-	{regexp.MustCompile(`\b(SQL ?(?i:state)[:=]? ?[\[(]?[0-9A-Z]{5}\b[\])]?)`), func(s string) bool {
-		s = strings.TrimRight(s, "])")
-		return sqlState.MatchString(s[len(s)-5:])
-	}},
-	{regexp.MustCompile(`\bERROR (\d{4} \([0-9A-Z]{5}\))`), func(s string) bool { return sqlState.MatchString(s[6:11]) }},
-	// States no other text spells, printed without their label.
-	{regexp.MustCompile(`\b(28P01|3D000|3F000|42P01|42P07|40P01|55P03|57P0[123]|22P02|25P02|08P01|XX000)\b`), nil},
-	{regexp.MustCompile(`\b((?:ORA|TNS|PLS|DRCP)-\d{5})\b`), nil},
-	{regexp.MustCompile(`(?:Exception|Error) (\(0x8[0-9A-Fa-f]{7}\))`), nil}, // HRESULT
-	{regexp.MustCompile(`(?i)\b(?:http(?:/\d(?:\.\d)?)?(?: status)?(?: code)?|status(?: code)?|(?:endpoint|server|api|upstream|gateway) returned|responded with)[ :=]+([45]\d\d)\b`), nil},
-	{regexp.MustCompile(`(?i)\b((?:readiness|liveness|startup) probe)\b`), nil},
-	// The kubelet's own words, and Redis's about a missing password.
-	{regexp.MustCompile(`(?i)\b(HTTP probe failed with statuscode: [1-5]\d\d)\b`), nil},
-	{regexp.MustCompile(`(AUTH <password> called without any password configured for the default user)`), nil},
-	{regexp.MustCompile(`(\(using password: (?:YES|NO)\))`), nil},
-	{regexp.MustCompile(`(invalid username/password; logon denied|WRONGPASS invalid username-password pair or user is disabled|NOAUTH Authentication required|Check that the hostname and port are correct)`), nil},
+// fixedForms are, besides logsignal.DiagnosticCodes, the forms that name a
+// product or the kubelet. Group 1 stays as it is printed. Every pattern
+// admits only values of a closed set, so an application cannot have chosen
+// one.
+var fixedForms = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b((?:readiness|liveness|startup) probe)\b`),
+	regexp.MustCompile(`(?i)\b(HTTP probe failed with statuscode: [1-5]\d\d)\b`),
 	// The mounted service account credential by its fixed path, where the line
 	// ends or says why it could not be read, and nothing else.
-	{regexp.MustCompile(`(/(?:var/)?run/secrets/kubernetes\.io/serviceaccount/(?:token|ca\.crt|namespace)["']?(?:: (?i:permission denied|no such file or directory|is a directory))?)[.,;)]? *$`), nil},
+	regexp.MustCompile(`(/(?:var/)?run/secrets/kubernetes\.io/serviceaccount/(?:token|ca\.crt|namespace)["']?(?:: (?i:permission denied|no such file or directory|is a directory))?)[.,;)]? *$`),
 	// A client or component that prints its name before what it says.
-	{regexp.MustCompile(`^(?:(?:\[[^\]]*\]|\d[\d:.,TZ+-]*|(?i:trace|debug|info|warn|warning|error|fatal|critical)) +)*(` + programName + `): `), nil},
+	regexp.MustCompile(`^(?:(?:\[[^\]]*\]|\d[\d:.,TZ+-]*|(?i:trace|debug|info|warn|warning|error|fatal|critical)) +)*(` + programName + `): `),
 }
 
-// sqlState is a state of a class the standard or a common server defines.
-var sqlState = regexp.MustCompile(`^(?:0[0-3]|08|0[9ABFLPZ]|2[0-8]|2[BDF]|3[489]|3[BDF]|4[0245]|5[34578]|72|F0|H[VY]|IM|P0|S0|XX)(?:\d\d[0-9A-Z]|[PS]\d\d)$`)
-
 func fixedDiagnostics(line string) []logsignal.Span {
-	var out []logsignal.Span
-	for _, f := range fixedForms {
-		for _, at := range f.re.FindAllStringSubmatchIndex(line, -1) {
-			if text := line[at[2]:at[3]]; f.valid == nil || f.valid(text) {
-				out = append(out, logsignal.Span{From: at[2], To: at[3], Text: text})
-			}
+	out := logsignal.DiagnosticCodes(line)
+	for _, re := range fixedForms {
+		for _, at := range re.FindAllStringSubmatchIndex(line, -1) {
+			out = append(out, logsignal.Span{From: at[2], To: at[3], Text: line[at[2]:at[3]]})
 		}
 	}
 	return out
@@ -72,16 +51,13 @@ func disclosedForms(line string) []logsignal.Span {
 	return out
 }
 
-// namedForms are the places where a message names a login or a host; group 1
-// is the name. The first form that finds a name decides what it is.
+// namedForms are the places where a message names a user or a host, besides
+// logsignal.RefusedLogins; group 1 is the name. The first form that finds a
+// name decides what it is.
 var namedForms = []struct {
 	kind string
 	re   *regexp.Regexp
 }{
-	{"LOGIN", regexp.MustCompile(`(?i)\b(?:authentication|login|logon|access|connection|permission) (?:has )?(?:failed|denied|rejected|refused) for (?:the )?(?:user|role|login) ["']([^"'\s@\[]{1,64})["']`)},
-	{"LOGIN", regexp.MustCompile(`(?i)\bno pg_hba\.conf entry for [^,]{1,80}, user ["']([^"'\s@\[]{1,64})["']`)},
-	{"LOGIN", regexp.MustCompile(`(?i)\brole ["']([^"'\s@\[]{1,64})["'] (?:does not exist|is not permitted to log ?in)`)},
-	{"LOGIN", regexp.MustCompile(`(?i)(?:^|[;\s"'])(?:host|server|data source|address)=[^;]+;(?:[^;]+;){0,8}?\s*(?:username|user id|uid|user)=([^;"'\s@\[]{1,64})(?:;|$)`)},
 	{"USER", regexp.MustCompile(`(?i)\b(?:user|username|login) ["']([^"'\s@\[]{1,64})["']`)},
 	{"HOST", regexp.MustCompile(`(?i)\b(?:server(?: at)?|host(?: name)?) ["']([^"'\s@\[]{1,253})["']`)},
 	{"HOST", regexp.MustCompile(`(?i)\b(?:connect(?:ing|ion|ed)? to|dial tcp|dial udp|reach|lookup) ([a-z0-9][\w.-]{0,252}):\d{1,5}\b`)},
@@ -113,6 +89,11 @@ func (p externalPolicy) named(line string) []logsignal.Span {
 			add(at[0], at[1], p.address(url))
 		}
 	}
+	for _, login := range logsignal.RefusedLogins(line) {
+		if _, err := netip.ParseAddr(login.Text); err != nil {
+			add(login.From, login.To, p.user(login.Text, true))
+		}
+	}
 	for _, f := range namedForms {
 		for _, at := range f.re.FindAllStringSubmatchIndex(line, -1) {
 			value := line[at[2]:at[3]]
@@ -121,7 +102,7 @@ func (p externalPolicy) named(line string) []logsignal.Span {
 			case f.kind == "HOST":
 				add(at[2], at[3], p.host(value))
 			default:
-				add(at[2], at[3], p.user(value, f.kind == "LOGIN"))
+				add(at[2], at[3], p.user(value, false))
 			}
 		}
 	}

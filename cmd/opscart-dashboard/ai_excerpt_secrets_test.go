@@ -100,3 +100,55 @@ func TestRoutesHideCredentialsAndPeople(t *testing.T) {
 		}
 	}
 }
+
+// A credential is masked where it is given, whatever it looks like.
+func TestCredentialMaskedWhereItIsGiven(t *testing.T) {
+	for _, value := range []string{"7", "ab", "1234", "4821", "28901", "404", "to", "failed", "error", "admin", "login", "hidden"} {
+		for _, label := range []string{`ERROR rejected password=%s`, `ERROR rejected password="%s"`, `ERROR rejected, password: "%s"`, `ERROR rejected PGPASSWORD=%s`, `ERROR rejected for postgres://app:%s@orders-db:5432/x`,
+			`ERROR rejected Host=orders-db;Username=app;Password=%s`, `ERROR rejected {"password":"%s"}`, `ERROR rejected redis-cli -a %s`, `ERROR rejected AUTH "%s"`} {
+			line := strings.Replace(label, "%s", value, 1)
+			_, tail, _ := strings.Cut(sentLog(testPolicy("orders-db"), line), "rejected")
+			if containsWord(tail, value) {
+				t.Errorf("%s\nsent %s", line, tail)
+			}
+		}
+	}
+}
+
+// A short number or word given as a credential is masked again where a value
+// stands, and the numbers and words a failure is told with stay.
+func TestWeakCredentialRepeated(t *testing.T) {
+	for _, tc := range []struct{ value, line, want string }{
+		{"4821", "ERROR request 4821 failed", "ERROR request [REDACTED] failed"},
+		{"482", "ERROR request 482 failed", "ERROR request [REDACTED] failed"},
+		{"482", "ERROR GET /reports/482/items returned status 404", "ERROR GET /reports/[REDACTED]/items returned status 404"},
+		{"404", "ERROR GET /reports/404 returned status 404", "ERROR GET /reports/[REDACTED] returned status 404"},
+		{"5432", "ERROR connection to orders-db:5432 refused", "ERROR connection to orders-db:5432 refused"},
+		{"5432", "ERROR connection failed, port 5432", "ERROR connection failed, port 5432"},
+		{"137", "ERROR process exited with exit code 137", "ERROR process exited with exit code 137"},
+		{"42", "ERROR operation failed at line 42", "ERROR operation failed at line 42"},
+		{"28000", "ERROR 1045 (28000): Access denied", "ERROR 1045 (28000): Access denied"},
+		{"500", "ERROR request timed out after 500ms", "ERROR request timed out after 500ms"},
+		{"10", "ERROR connection is not available (total=10, active=10, idle=0)", "ERROR connection is not available (total=10, active=10, idle=0)"},
+		{"failed", "ERROR GET /failed returned status 404", "ERROR GET /[REDACTED] returned status 404"},
+		{"failed", "ERROR connection failed", "ERROR connection failed"},
+		{"error", "ERROR error in operation", "ERROR error in operation"},
+		{"login", "ERROR login failed", "ERROR login failed"},
+	} {
+		for _, label := range []string{"password=%s", `password="%s"`, "PGPASSWORD=%s"} {
+			log := "ERROR rejected " + strings.Replace(label, "%s", tc.value, 1) + "\n" + tc.line
+			if got := sentLog(testPolicy("orders-db"), log); !strings.Contains(got, "\n"+tc.want) {
+				t.Errorf("%s\nsent %s\nwant %s", log, got, tc.want)
+			}
+		}
+	}
+	for _, label := range []string{"pin=4821", "pin is 4821", "OTP: 4821", "password: 4821", "verification code 4821", "redis AUTH 4821"} {
+		if got := sentLog(testPolicy(), "ERROR rejected "+label+"\nERROR request 4821 failed"); strings.Contains(got, "4821") {
+			t.Errorf("%s: sent %s", label, got)
+		}
+	}
+	// A count beside a similar word is no credential.
+	if got := sentLog(testPolicy(), "ERROR rejected, tokens=500\nERROR GET /reports/500 failed"); !strings.Contains(got, "/reports/500") {
+		t.Errorf("sent %s", got)
+	}
+}

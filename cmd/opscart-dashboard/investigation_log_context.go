@@ -26,7 +26,7 @@ const (
 
 // logContext describes read to the log reader.
 func logContext(ev kubernetesEvidence, read localLogRead, target investigation.Target, id string) logsignal.Read {
-	r := logsignal.Read{Target: target, Evidence: id, CollectedAt: read.collectedAt, Truncated: read.truncated,
+	r := logsignal.Read{Login: operationalLogin, Target: target, Evidence: id, CollectedAt: read.collectedAt, Truncated: read.truncated,
 		Ending: runEnding(ev, read), PodIP: ev.pod.Status.PodIP, MetricsPath: defaultMetricsPath}
 	if path := ev.pod.Annotations["prometheus.io/path"]; strings.HasPrefix(path, "/") {
 		r.MetricsPath, _, _ = strings.Cut(path, "?")
