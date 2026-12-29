@@ -106,11 +106,11 @@ func TestIsolatedErrorsOfAReadyContainer(t *testing.T) {
 // laboratory are the scenarios this repository's tests define, by what their
 // containers log, with what a provider has to receive in either mode.
 var laboratory = []struct{ name, log, strict, balanced string }{
-	{"S1", "INFO starting\nERROR Liveness probe failure: GET /this-path-does-not-exist returned HTTP 404\nexited with code 1", "GET /this-path-does-not-exist returned HTTP 404", "GET /this-path-does-not-exist returned HTTP 404"},
-	{"S3", "INFO starting\nError: connect ECONNREFUSED 10.108.209.224:6379\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1555:16)\nexited with code 1", "connect ECONNREFUSED [IP_", "connect ECONNREFUSED 10.108.x.x [IP-1]:6379"},
-	{"S4", "Starting orders worker\npsql: error: connection to server at \"orders-db\" (10.111.43.219), port 5432 failed: FATAL:  password authentication failed for user \"devuser\"\nexited with code 2",
+	{"probe route 404", "INFO starting\nERROR Liveness probe failure: GET /this-path-does-not-exist returned HTTP 404\nexited with code 1", "GET /this-path-does-not-exist returned HTTP 404", "GET /this-path-does-not-exist returned HTTP 404"},
+	{"redis refused", "INFO starting\nError: connect ECONNREFUSED 10.108.209.224:6379\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1555:16)\nexited with code 1", "connect ECONNREFUSED [IP_", "connect ECONNREFUSED 10.108.x.x [IP-1]:6379"},
+	{"S4 postgres login", "Starting orders worker\npsql: error: connection to server at \"orders-db\" (10.111.43.219), port 5432 failed: FATAL:  password authentication failed for user \"devuser\"\nexited with code 2",
 		"port 5432 failed: FATAL:  password authentication failed for user \"[USER_", "(10.111.x.x [IP-1]), port 5432 failed: FATAL:  password authentication failed for user \"dev*** [USER-1]\""},
-	{"S5", "Starting signer\nFailed to load signing certificate: /certs/tls.crt not found\nexited with code 1", "Failed to load signing certificate: /certs/tls.crt not found", "Failed to load signing certificate: /certs/tls.crt not found"},
+	{"certificate missing", "Starting signer\nFailed to load signing certificate: /certs/tls.crt not found\nexited with code 1", "Failed to load signing certificate: /certs/tls.crt not found", "Failed to load signing certificate: /certs/tls.crt not found"},
 }
 
 // What a provider receives is what was previewed: the failure of the scenario
