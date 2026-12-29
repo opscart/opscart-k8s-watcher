@@ -116,7 +116,14 @@ an older disclosure contract, provider configuration or log policy are hidden.
 
 The log read is bounded to the last 200 lines and 256 KiB. The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Sanitization applies before the excerpt enters the evidence snapshot: OpsCart masks values it recognizes as credentials, drops content such as argument lists and object dumps, and withholds text it cannot sanitize.
 
-The dashboard applies the same disclosure contract to public and private providers. Contract v18 defines the outgoing evidence as follows.
+How the excerpt is chosen:
+
+- The local analysis examines the same log bytes and points to the failure it would cite. That failure goes first when the excerpt reaches its limits. When nothing separates several failures, all of them stay eligible and none is preferred. Only line positions come from the local analysis, never its text.
+- An exit status accompanies a failure and never takes its place. When the log holds nothing else, the evidence is marked `observed=exit_status_only` and the review says that it does not explain the failure.
+- Failures that the log shows as handled or followed by a matching success are left out (`observed=failures_followed_by_success_or_handled`).
+- In a container that is running and ready, an isolated error is left out (`observed=only_isolated_failures_in_ready_container`) unless it kept being reported, or the container ended with an error or failed a probe within the last hour. Choose the container and run on the Evidence page to preview it anyway.
+
+The dashboard applies the same disclosure contract to public and private providers. Contract v19 defines the outgoing evidence as follows.
 
 | Input | Provider evidence |
 |---|---|

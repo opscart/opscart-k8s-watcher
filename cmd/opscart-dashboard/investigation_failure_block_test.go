@@ -113,13 +113,13 @@ func TestSelectFailureBlocks(t *testing.T) {
 		}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertBlocks(t, selectFailureBlocks([]byte(stamped(tc.lines...))), tc.want)
+			assertBlocks(t, selectFailureBlocks([]byte(stamped(tc.lines...)), logFailures{}), tc.want)
 		})
 	}
 }
 
 func TestSelectFailureBlocksBoundsLongLines(t *testing.T) {
-	got := selectFailureBlocks([]byte(stamped("ERROR " + strings.Repeat("x", 600))))
+	got := selectFailureBlocks([]byte(stamped("ERROR "+strings.Repeat("x", 600))), logFailures{})
 	if len(got.Blocks) != 1 || !got.Blocks[0].Truncated || len(got.Blocks[0].Lines[0]) > maxBlockLineBytes+len(failureBlockTailEnd) {
 		t.Fatalf("selection = %d blocks, truncated=%v", len(got.Blocks), len(got.Blocks) == 1 && got.Blocks[0].Truncated)
 	}
@@ -129,6 +129,9 @@ func TestSelectFailureBlocksBoundsLongLines(t *testing.T) {
 // preview both show. Neither file may reach the provider, the incident store or logs.
 func TestFailureBlockSelectionBoundaries(t *testing.T) {
 	allowedUsers := map[string]bool{"investigation_failure_block.go": true, "failure_context.go": true}
+	for _, file := range []string{"investigation_failure_choice.go", "investigation_failure_reports.go", "investigation_npm_block.go"} {
+		allowedUsers[file] = true
+	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -157,11 +160,11 @@ func TestFailureBlockSelectionBoundaries(t *testing.T) {
 
 func TestSelectFailureBlocksExcludesPEMRegions(t *testing.T) {
 	inside := []string{"-----BEGIN PRIVATE KEY-----", "ERROR inside secret failure", "Caused by: example.InsideException: x", "-----END PRIVATE KEY-----"}
-	got := selectFailureBlocks([]byte(stamped(append(append([]string{}, inside...), "ERROR outside failure")...)))
+	got := selectFailureBlocks([]byte(stamped(append(append([]string{}, inside...), "ERROR outside failure")...)), logFailures{})
 	assertBlocks(t, got, failureSelection{Blocks: []failureBlock{block(0, "ERROR outside failure")}})
 	if got.Blocks[0].Start != 4 {
 		t.Errorf("outside block starts at line %d, want 4", got.Blocks[0].Start)
 	}
-	unterminated := selectFailureBlocks([]byte(stamped("ERROR before", "-----BEGIN PRIVATE KEY-----", "ERROR after the key starts")))
+	unterminated := selectFailureBlocks([]byte(stamped("ERROR before", "-----BEGIN PRIVATE KEY-----", "ERROR after the key starts")), logFailures{})
 	assertBlocks(t, unterminated, failureSelection{Blocks: []failureBlock{block(0, "ERROR before")}})
 }

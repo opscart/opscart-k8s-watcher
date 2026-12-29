@@ -80,6 +80,7 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 	}
 	grouped := map[string]*evidenceGroup{}
 	var gap *evidencePreviewItem
+	outcomeOnly := false
 	for i, item := range items {
 		label := evidenceGroupLabel(item)
 		g := grouped[label]
@@ -89,6 +90,9 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 		}
 		g.Items, g.Indexes = append(g.Items, item), append(g.Indexes, item.Index)
 		r.Excerpt = r.Excerpt || g.Excerpt
+		if head, _, _ := strings.Cut(item.Details, "\n"); g.Excerpt && evidenceDetailFields(head)["observed"] == "exit_status_only" {
+			outcomeOnly = true
+		}
 		if item.Summary == containerLogAvailability && gap == nil {
 			gap = &items[i]
 		}
@@ -105,6 +109,9 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 	}
 	r.ChooseContainer = gap != nil && evidenceDetailFields(gap.Details)["source_unavailable"] == "no_unambiguous_container"
 	r.LogTitle, r.LogText = reviewedLogs(r.Excerpt, gap, policy)
+	if outcomeOnly {
+		r.LogText = "It says only how the process ended. The log read holds no failure that explains why. " + r.LogText
+	}
 	return r
 }
 
@@ -143,6 +150,10 @@ func logGapReason(fields map[string]string) string {
 	switch fields["observed"] {
 	case "empty_log_stream":
 		return "The selected run produced no log output."
+	case "failures_followed_by_success_or_handled":
+		return "The log was read. Each failure in it was followed by a matching success or was handled, so none is included."
+	case "only_isolated_failures_in_ready_container":
+		return "The container is ready and has not failed recently. Its log holds only isolated errors, which are included only if you choose the container and run under Container logs on the Evidence tab."
 	case "no_shareable_diagnostic_excerpt":
 		return "The log was read, but OpsCart found no diagnostic excerpt in it that it can share."
 	}

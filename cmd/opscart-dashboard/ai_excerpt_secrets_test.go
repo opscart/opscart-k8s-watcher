@@ -7,7 +7,7 @@ import (
 
 // sentLog is what a provider receives of a whole log.
 func sentLog(p externalPolicy, log string) string {
-	text := p.failureContext([]byte(log)).Text
+	text := p.failureContext([]byte(log), logFailures{}).Text
 	p.protectIdentifiers(text)
 	return p.excerpt(text)
 }

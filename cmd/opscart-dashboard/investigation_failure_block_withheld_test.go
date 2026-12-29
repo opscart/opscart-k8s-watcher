@@ -45,7 +45,7 @@ func TestSelectFailureBlocksWithheldFixtures(t *testing.T) {
 		}, failureSelection{}, "one block: the panic location line and its message"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertBlocks(t, selectFailureBlocks([]byte(stamped(tc.lines...))), tc.want)
+			assertBlocks(t, selectFailureBlocks([]byte(stamped(tc.lines...)), logFailures{}), tc.want)
 		})
 	}
 }

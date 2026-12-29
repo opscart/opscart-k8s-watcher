@@ -74,6 +74,8 @@ func TestEvidenceReviewStatesLogGap(t *testing.T) {
 	for _, tc := range []struct{ details, want string }{
 		{"observed=empty_log_stream", "produced no log output"},
 		{"observed=no_shareable_diagnostic_excerpt", "no diagnostic excerpt in it that it can share"},
+		{"observed=failures_followed_by_success_or_handled", "followed by a matching success or was handled"},
+		{"observed=only_isolated_failures_in_ready_container", "only if you choose the container and run"},
 		{"source_unavailable=log_reads_disabled", "reads are disabled"},
 		{"source_unavailable=access_denied", "denied OpsCart access"},
 		{"source_unavailable=timed_out", "could not be collected"},
@@ -112,5 +114,16 @@ func TestEvidenceReviewDestinationNotes(t *testing.T) {
 	r := newEvidenceReview(nil, aianalysis.RequestPreview{Summary: "Warning — plain HTTP\nCluster east · Namespace shop"}, investigationFocus{}, allowExcerpts)
 	if r.Masked || r.Warning != "Warning — plain HTTP" {
 		t.Fatalf("review %+v", r)
+	}
+}
+
+// An excerpt of an exit status is not offered as an account of the failure.
+func TestEvidenceReviewNamesAnOutcomeOnlyExcerpt(t *testing.T) {
+	for observed, want := range map[string]bool{"": false, "; observed=exit_status_only": true} {
+		items := []evidencePreviewItem{reviewItem(1, aianalysis.EvidenceLogExcerpt, "Selected sanitized container log excerpt", "container=app; run=previous; observed_restart_count=5"+observed+"\nexited with code 2")}
+		r := newEvidenceReview(items, aianalysis.RequestPreview{}, investigationFocus{}, reviewPolicy{Incident: true, Excerpts: true, LogReads: true})
+		if got := strings.Contains(r.LogText, "holds no failure that explains why"); got != want || !r.Excerpt {
+			t.Errorf("%q: %q", observed, r.LogText)
+		}
 	}
 }

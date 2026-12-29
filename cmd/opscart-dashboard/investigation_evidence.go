@@ -73,7 +73,7 @@ func (srv *server) collectInvestigationEvidenceFor(ctx context.Context, cluster 
 	return items, focusErr
 }
 
-func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus, renderExcerpt func([]byte) failureContext, focusErr *error) []aianalysis.EvidenceItem {
+func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus, renderExcerpt func([]byte, logFailures) failureContext, focusErr *error) []aianalysis.EvidenceItem {
 	if logSharingExcluded(focus.Container) {
 		*focusErr = errFocusContainerExcluded
 		return nil
@@ -101,7 +101,7 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 	if replaced {
 		return []aianalysis.EvidenceItem{{Type: aianalysis.EvidenceObservation, Summary: "Live pod", Details: "source_unavailable=pod_replaced_since_scan"}}
 	}
-	items := investigationEvents(ctx, client, pod.Namespace, "Pod", pod.Name, string(pod.UID), 4)
+	items, events := investigationEvents(ctx, client, pod.Namespace, "Pod", pod.Name, string(pod.UID), 4)
 	for _, condition := range pod.Status.Conditions {
 		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse {
 			items = append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Pod scheduling", Details: "scheduled=false; reason=" + warRoomAIReason(condition.Reason)})
@@ -183,11 +183,20 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 	if len(data) == 0 {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=empty_log_stream", ContainerOutput: true})
 	}
-	excerpt := renderExcerpt(data).Text
-	if excerpt == "" {
-		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=no_shareable_diagnostic_excerpt", ContainerOutput: true})
+	read := localLogRead{container: target.Name, containerID: loggedContainerID(status, opts.Previous), data: data,
+		truncated: int64(len(data)) >= investigationLogMaxBytes, collectedAt: time.Now()}
+	known, err := locateFailures(ctx, kubernetesEvidence{pod: pod, events: events}, read, focus != investigationFocus{})
+	if err != nil {
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=" + unavailableReason(err), ContainerOutput: true})
 	}
-	return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceLogExcerpt, Summary: "Selected sanitized container log excerpt", Details: identity + "\n" + excerpt, ContainerOutput: true})
+	excerpt := renderExcerpt(data, known)
+	if excerpt.Text == "" {
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=" + excerpt.absence(), ContainerOutput: true})
+	}
+	if excerpt.OutcomeOnly {
+		identity += "; observed=exit_status_only"
+	}
+	return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceLogExcerpt, Summary: "Selected sanitized container log excerpt", Details: identity + "\n" + excerpt.Text, ContainerOutput: true})
 }
 
 func investigationGap(summary string, err error) aianalysis.EvidenceItem {
@@ -361,7 +370,8 @@ func investigationVolumeEvidence(ctx context.Context, client kubernetes.Interfac
 		}
 		items = append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceConfiguration, Summary: summary, Details: details})
 		if pvc.Status.Phase != corev1.ClaimBound {
-			items = append(items, investigationEvents(ctx, client, pod.Namespace, "PersistentVolumeClaim", pvc.Name, string(pvc.UID), 1)...)
+			events, _ := investigationEvents(ctx, client, pod.Namespace, "PersistentVolumeClaim", pvc.Name, string(pvc.UID), 1)
+			items = append(items, events...)
 		}
 	}
 	return items
@@ -369,14 +379,14 @@ func investigationVolumeEvidence(ctx context.Context, client kubernetes.Interfac
 
 var probeHTTPStatus = regexp.MustCompile(`(?i)\b(readiness|liveness|startup) probe failed: http probe failed with statuscode: ([1-5][0-9]{2})\b`)
 
-func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, kind, name, uid string, max int) []aianalysis.EvidenceItem {
+func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, kind, name, uid string, max int) ([]aianalysis.EvidenceItem, []corev1.Event) {
 	selector := fields.Set{"involvedObject.kind": kind, "involvedObject.name": name}
 	if uid != "" {
 		selector["involvedObject.uid"] = uid
 	}
 	list, err := client.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: selector.AsSelector().String(), Limit: 100})
 	if err != nil {
-		return []aianalysis.EvidenceItem{investigationGap(kind+" events", err)}
+		return []aianalysis.EvidenceItem{investigationGap(kind+" events", err)}, nil
 	}
 	sort.SliceStable(list.Items, func(i, j int) bool {
 		a, _ := warRoomAIEventObservedAt(&list.Items[i])
@@ -417,5 +427,5 @@ func investigationEvents(ctx context.Context, client kubernetes.Interface, ns, k
 			break
 		}
 	}
-	return items
+	return items, list.Items
 }

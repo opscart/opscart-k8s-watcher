@@ -122,9 +122,9 @@ func labelKind(label string) string {
 	}
 }
 
-func (p externalPolicy) failureContext(data []byte) failureContext {
+func (p externalPolicy) failureContext(data []byte, known logFailures) failureContext {
 	p.secrets = findExcerptSecrets(data)
-	return selectedFailureContext(data, p.rendering())
+	return selectedFailureContext(data, known, p.rendering())
 }
 
 func (p externalPolicy) rendering() excerptRendering {

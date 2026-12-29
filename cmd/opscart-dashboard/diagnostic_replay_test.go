@@ -206,12 +206,12 @@ func replayAnalysis(t *testing.T, c replayCase, lines []string, mode string, win
 		}
 		if reads == 3 && window == 0 {
 			// Record only source positions and withholding categories, never raw lines.
-			for _, block := range selectFailureBlocks(b).Blocks {
+			for _, block := range selectFailureBlocks(b, logFailures{}).Blocks {
 				for _, pos := range block.Positions {
 					r.SelectedLines = append(r.SelectedLines, len(data)-len(tail)+pos+1)
 				}
 			}
-			excerpt := failureContextExcerpt(b)
+			excerpt := failureContextExcerpt(b, logFailures{})
 			r.ExcerptTruncated, r.Withheld = excerpt.Truncated, excerpt.Withheld
 		}
 		if reads == 1 {

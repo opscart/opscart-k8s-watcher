@@ -225,7 +225,7 @@ func TestExternalCloudPathRequest(t *testing.T) {
 			}
 			srv.logTransmission = aianalysis.LogTransmissionOff
 			before := local()
-			contextText := failureContextExcerpt([]byte(log)).Text
+			contextText := failureContextExcerpt([]byte(log), logFailures{}).Text
 			srv.logTransmission = aianalysis.LogTransmissionExcerpts
 			form := url.Values{"issue": {sel}, "container": {"trace"}, "run": {"current"}}
 			rec := aiFormPost(t, srv.handleEvidencePreview, evidencePreviewEndpoint("opscart"), form, "http://example.com")
@@ -254,7 +254,7 @@ func TestExternalCloudPathRequest(t *testing.T) {
 					t.Errorf("disclosed %s", id)
 				}
 			}
-			if local() != before || failureContextExcerpt([]byte(log)).Text != contextText {
+			if local() != before || failureContextExcerpt([]byte(log), logFailures{}).Text != contextText {
 				t.Error("local evidence changed")
 			}
 		})
@@ -531,7 +531,7 @@ func TestLocalDiagnosticsAndExternalDisclosure(t *testing.T) {
 	}
 	// The local panel summarizes the frame. The credential-protected source
 	// context retains its qualified method, basename and line.
-	contextText := failureContextExcerpt([]byte(log)).Text
+	contextText := failureContextExcerpt([]byte(log), logFailures{}).Text
 	if !strings.Contains(contextText, frame) {
 		t.Fatal("qualified frame lost before external disclosure")
 	}
@@ -569,7 +569,7 @@ func TestLocalDiagnosticsAndExternalDisclosure(t *testing.T) {
 		}
 	}
 	after, afterPanel := local()
-	if before != after || panel != afterPanel || failureContextExcerpt([]byte(log)).Text != contextText {
+	if before != after || panel != afterPanel || failureContextExcerpt([]byte(log), logFailures{}).Text != contextText {
 		t.Error("local analysis changed after preview and transmission")
 	}
 	raw := decodeViewer(t, h.viewer("current", executionToken(traceLabUID, traceLatestRun)))
@@ -593,7 +593,7 @@ func TestLocalExcerptDoesNotUseProviderAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := failureContextExcerpt([]byte(data)).Text
+	local := failureContextExcerpt([]byte(data), logFailures{}).Text
 	items, err := h.srv.collectInvestigationEvidenceFor(t.Context(), "prod", scan, base, investigationFocus{})
 	if err != nil {
 		t.Fatal(err)

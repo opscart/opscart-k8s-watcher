@@ -25,17 +25,32 @@ type failureContext struct {
 	Text      string
 	Withheld  []string // reasons any fragment was withheld, deduplicated
 	Truncated bool
+	// OutcomeOnly: it says how the process ended and no failure of the application.
+	OutcomeOnly bool
+	// Settled and Isolated say why an empty excerpt left failures out.
+	Settled, Isolated bool
 }
 
 type contextLine struct {
-	text      string
-	essential bool // initiating error, innermost cause, frame, outcome
+	text string
+	keep lineWorth
 }
+
+// lineWorth is the order in which lines go when the excerpt is too long, the
+// least first.
+type lineWorth int
+
+const (
+	worthOutcome lineWorth = iota // how the process ended
+	worthDetail                   // a cause or frame between the first and the innermost
+	worthFailure                  // the initiating error, its innermost cause and their frames
+	worthLead                     // the same of the failure the local engine cites
+)
 
 // failureContextExcerpt turns the bounded read into the sanitized excerpt, or an
 // empty context when nothing shareable was found.
-func failureContextExcerpt(data []byte) failureContext {
-	return selectedFailureContext(data, excerptRendering{identifiers: logsignal.NewSanitizer().Identifiers})
+func failureContextExcerpt(data []byte, known logFailures) failureContext {
+	return selectedFailureContext(data, known, excerptRendering{identifiers: logsignal.NewSanitizer().Identifiers})
 }
 
 // excerptRendering is what a disclosure policy adds to the general rules:
@@ -50,13 +65,13 @@ type excerptRendering struct {
 	secrets excerptSecrets
 }
 
-func selectedFailureContext(data []byte, render excerptRendering) failureContext {
+func selectedFailureContext(data []byte, known logFailures, render excerptRendering) failureContext {
 	if len(data) > int(investigationLogMaxBytes) {
 		return failureContext{}
 	}
-	selection := selectFailureBlocks(data)
+	selection := selectFailureBlocks(data, known)
 	source := strings.Split(string(data), "\n")
-	var out failureContext
+	out := failureContext{OutcomeOnly: selection.outcomeOnly(), Settled: selection.Settled > 0, Isolated: selection.Isolated > 0}
 	reasons := map[string]bool{}
 	note := func(found []string) {
 		for _, reason := range found {
@@ -89,6 +104,17 @@ func selectedFailureContext(data []byte, render excerptRendering) failureContext
 	return out
 }
 
+// absence says why the log yields no excerpt.
+func (c failureContext) absence() string {
+	switch {
+	case c.Isolated:
+		return "only_isolated_failures_in_ready_container"
+	case c.Settled:
+		return "failures_followed_by_success_or_handled"
+	}
+	return "no_shareable_diagnostic_excerpt"
+}
+
 func blockContext(block failureBlock, source []string, rules *logsignal.ExcerptRules, secrets excerptSecrets, note func([]string)) []contextLine {
 	var lines []contextLine
 	seen := map[string]bool{}
@@ -99,16 +125,26 @@ func blockContext(block failureBlock, source []string, rules *logsignal.ExcerptR
 			continue // a cause repeated verbatim adds nothing
 		}
 		seen[text] = true
-		essential := i == 0 || i == last || terminationEnd.MatchString(raw)
-		lines = append(lines, contextLine{text, essential})
+		worth, whole := worthDetail, worthFailure
+		if block.Lead {
+			whole = worthLead
+		}
+		outcome := block.Outcome || i > 0 && terminationEnd.MatchString(raw)
+		switch {
+		case outcome:
+			worth = worthOutcome
+		case i == 0 || i == last || i == last-1 && terminationEnd.MatchString(block.Lines[last]):
+			worth = whole
+		}
+		lines = append(lines, contextLine{text, worth})
 		if frame := block.After[i]; frame != "" {
 			if at := logsignal.ExcerptFrame(frame); at != "" {
-				lines = append(lines, contextLine{"  " + at, i == 0 || i == last})
+				lines = append(lines, contextLine{"  " + at, worth})
 			}
 		}
 	}
 	if block.Truncated {
-		lines = append(lines, contextLine{"[line truncated]", true})
+		lines = append(lines, contextLine{"[line truncated]", worthFailure})
 	}
 	return lines
 }
@@ -172,7 +208,7 @@ func exceptionSegment(source []string, from, end int) []string {
 }
 
 // fitContext applies the byte budget: long lines are cut with an explicit marker,
-// then non-essential lines go (oldest first), then the oldest essential ones.
+// then lines go by their worth, the oldest of the least first.
 func fitContext(lines []contextLine, out *failureContext) []contextLine {
 	for i := range lines {
 		if len(lines[i].text) > maxContextLineBytes {
@@ -208,11 +244,12 @@ func fitContext(lines []contextLine, out *failureContext) []contextLine {
 			}
 		}
 	}
-	drop(func(line contextLine) bool { return !line.essential })
-	drop(func(contextLine) bool { return true })
+	for worth := worthOutcome; worth <= worthLead; worth++ {
+		drop(func(line contextLine) bool { return line.keep == worth })
+	}
 	if omitted > 0 {
 		out.Truncated = true
-		lines = append(lines, contextLine{fmt.Sprintf("[truncated: %d lines omitted]", omitted), true})
+		lines = append(lines, contextLine{fmt.Sprintf("[truncated: %d lines omitted]", omitted), worthLead})
 	}
 	return lines
 }

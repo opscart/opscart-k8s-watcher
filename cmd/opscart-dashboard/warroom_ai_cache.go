@@ -39,7 +39,9 @@ const (
 	// identifiers by the configured disclosure mode.
 	// v18: arguments of a login command and repeated short credentials are
 	// masked.
-	warRoomAIContractVersion = "warroom-ai-v18"
+	// v19: excerpts select the failure the local engine cites first, and say
+	// when they hold an exit status only.
+	warRoomAIContractVersion = "warroom-ai-v19"
 )
 
 type warRoomAIRuntime struct {

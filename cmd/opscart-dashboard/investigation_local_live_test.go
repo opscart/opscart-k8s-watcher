@@ -492,7 +492,7 @@ func reportReadings(t *testing.T, reads []localLogRead, d localLogDiagnosis, c *
 		if len(categories) == 0 {
 			categories = []string{"none"}
 		}
-		excerpt := failureContextExcerpt(r.data)
+		excerpt := failureContextExcerpt(r.data, logFailures{})
 		kinds := map[string]int32{}
 		for _, o := range reading.Observations {
 			label := fmt.Sprintf("status_%d", o.Status)
@@ -508,7 +508,7 @@ func reportReadings(t *testing.T, reads []localLogRead, d localLogDiagnosis, c *
 			r.container, r.recency, shortID(r.containerID), len(r.data), reading.Lines, r.truncated)
 		t.Logf("    categories: %s", strings.Join(categories, ", "))
 		t.Logf("    failure blocks=%d excerpt_bytes=%d withheld=%s excerpt_truncated=%v",
-			len(selectFailureBlocks(r.data).Blocks), len(excerpt.Text), withheldList(excerpt.Withheld), excerpt.Truncated)
+			len(selectFailureBlocks(r.data, logFailures{}).Blocks), len(excerpt.Text), withheldList(excerpt.Withheld), excerpt.Truncated)
 		t.Logf("    observations=%d (%s) omitted=%d undated=%d", len(reading.Observations), countList(kinds), reading.Omitted, reading.Undated)
 	}
 }

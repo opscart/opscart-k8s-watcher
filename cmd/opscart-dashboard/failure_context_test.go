@@ -65,7 +65,7 @@ func TestFailureContextKeepsTheFailureAndRedactsCredentials(t *testing.T) {
 		}, []string{"login failed: password=[WITHHELD]", "[withheld: credential_boundary_unclear]"}, []string{"FAKE unterminated", "more words"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := failureContextExcerpt([]byte(stamped(tc.lines...)))
+			got := failureContextExcerpt([]byte(stamped(tc.lines...)), logFailures{})
 			for _, want := range tc.present {
 				if !strings.Contains(got.Text, want) {
 					t.Errorf("excerpt lacks %q:\n%s", want, got.Text)
@@ -95,7 +95,7 @@ func TestFailureContextTruncationIsExplicit(t *testing.T) {
 			fmt.Sprintf("ERROR unrelated chatter %d", i),
 		)
 	}
-	got := failureContextExcerpt([]byte(stamped(lines...)))
+	got := failureContextExcerpt([]byte(stamped(lines...)), logFailures{})
 	if len(got.Text) > maxFailureContextBytes+len("[truncated: 99 lines omitted]")+1 {
 		t.Errorf("excerpt is %d bytes", len(got.Text))
 	}
@@ -107,18 +107,18 @@ func TestFailureContextTruncationIsExplicit(t *testing.T) {
 		t.Errorf("innermost cause was lost:\n%s", got.Text)
 	}
 
-	long := failureContextExcerpt([]byte(stamped("ERROR " + strings.Repeat("diagnostic words ", 60))))
+	long := failureContextExcerpt([]byte(stamped("ERROR "+strings.Repeat("diagnostic words ", 60))), logFailures{})
 	if !strings.Contains(long.Text, "…[line truncated]") || !long.Truncated {
 		t.Errorf("an over-long line was cut silently: %q", long.Text)
 	}
 }
 
 func TestFailureContextKeepsStructuredRequestFailures(t *testing.T) {
-	got := failureContextExcerpt([]byte(stamped("ERROR operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired")))
+	got := failureContextExcerpt([]byte(stamped("ERROR operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired")), logFailures{})
 	if want := "operation=acquire_token dependency=mock-identity status=401 detail=invalid_client: simulated client secret expired"; got.Text != want {
 		t.Errorf("excerpt = %q, want %q", got.Text, want)
 	}
-	if got := failureContextExcerpt([]byte(stamped("ERROR operation=acquire_token dependency=mock-identity status=401 token=FAKE-TOKEN-1"))); strings.Contains(got.Text, "FAKE-TOKEN-1") {
+	if got := failureContextExcerpt([]byte(stamped("ERROR operation=acquire_token dependency=mock-identity status=401 token=FAKE-TOKEN-1")), logFailures{}); strings.Contains(got.Text, "FAKE-TOKEN-1") {
 		t.Errorf("credential survived: %q", got.Text)
 	}
 }
