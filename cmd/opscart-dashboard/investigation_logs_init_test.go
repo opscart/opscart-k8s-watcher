@@ -271,7 +271,8 @@ func TestCurrentObservationUsesTheSelectedInitContainersOwnStatus(t *testing.T) 
 
 func TestSelectionChangesDiscardThePreviewInThePage(t *testing.T) {
 	// The invalidation is page script, so check the contract it implements: the
-	// preview and the AI Analysis link are cleared on either selection change.
+	// preview and the AI Analysis link are cleared on either selection change,
+	// and the selection is submitted only once the operator changed it.
 	html := newInitBlockedHarness(t).evidencePage(t)
 	if !strings.Contains(html, `<script defer src="/static/investigation_logs.js"></script>`) {
 		t.Fatal("the Evidence page does not load the log viewer script")
@@ -281,11 +282,14 @@ func TestSelectionChangesDiscardThePreviewInThePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"container.addEventListener('change',clearEvidence)",
-		"source.addEventListener('change',clearEvidence)",
+		"container.addEventListener('change', function () { containerChosen = true; clearEvidence(); })",
+		"source.addEventListener('change', function () { runChosen = true; clearEvidence(); })",
 		"aiTab.setAttribute('href',aiTabBase)",
 		"'snapshot='+encodeURIComponent(payload.snapshot_id)",
-		"body:new URLSearchParams({issue:previewBtn.dataset.selector,container:container.value,run:source.value})",
+		"var form = { issue: previewBtn.dataset.selector };",
+		"if (chosen) form.container = container.value;",
+		"if (chosen || runChosen) form.run = source.value;",
+		"body:new URLSearchParams(form)",
 	} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("page script lacks %q", want)

@@ -110,7 +110,7 @@ func resolveAILogSignalsTarget(scan *clusterScan, cluster string, db store.Store
 	if !targetKnown {
 		return selection, "", errAILogSignalsTargetUnknown
 	}
-	if target.name == istioProxyContainerName {
+	if logSharingExcluded(target.name) {
 		return selection, "", errAILogSignalsIstioProxyRejected
 	}
 	restarts, err := strconv.ParseInt(target.restartCount, 10, 32)
@@ -409,7 +409,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 			break
 		}
 	}
-	if containerName == istioProxyContainerName {
+	if logSharingExcluded(containerName) {
 		log.Printf("[%s] ai log signals: rejected reason=%s", displayName(cluster), aiReasonIstioProxyRejected)
 		writeWarRoomAIErrorWithReason(w, http.StatusUnprocessableEntity, aiReasonIstioProxyRejected, "the sidecar proxy container is not eligible for log-derived signals")
 		return

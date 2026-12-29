@@ -20,15 +20,17 @@ import (
 
 // investigationFocus is the operator's explicit choice on the Evidence page: which
 // container's log, and its current or previous run. The zero value keeps the
-// automatic container and run selection.
+// automatic container and run selection. A container the page merely shows by
+// default is not a choice, and the page does not submit it.
 type investigationFocus struct {
 	Container string
 	Run       string // "", "current" or "previous"
 }
 
 var (
-	errFocusContainerUnknown = errors.New("container not found in the pod")
-	errFocusRunUnavailable   = errors.New("previous run unavailable for the container")
+	errFocusContainerUnknown  = errors.New("container not found in the pod")
+	errFocusContainerExcluded = errors.New("container logs are excluded from AI evidence")
+	errFocusRunUnavailable    = errors.New("previous run unavailable for the container")
 )
 
 // focusedLogTarget finds a named container, init or regular, with its own status.
@@ -72,6 +74,10 @@ func (srv *server) collectInvestigationEvidenceFor(ctx context.Context, cluster 
 }
 
 func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus, renderExcerpt func([]byte) failureContext, focusErr *error) []aianalysis.EvidenceItem {
+	if logSharingExcluded(focus.Container) {
+		*focusErr = errFocusContainerExcluded
+		return nil
+	}
 	issue := capture.Selection.Issue
 	kind := store.CanonicalIssueType(issue.Type)
 	if issue.IsNode || (!logSignalsSupportedIssueType(issue) && kind != store.IssuePodStartupBlocked) {
@@ -131,6 +137,10 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 	items = append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceConfiguration, Summary: "Target container configuration", Details: config})
 	if !srv.permitsLogExcerpts() {
 		return items
+	}
+	// A native sidecar that blocks startup can be the automatic target.
+	if logSharingExcluded(target.Name) {
+		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "container=" + target.Name + "; source_unavailable=container_excluded", ContainerOutput: true})
 	}
 	if status == nil {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=container_status_not_observed", ContainerOutput: true})
@@ -244,7 +254,7 @@ func investigationTarget(pod *corev1.Pod, issue warRoomIssue) (*corev1.Container
 	}
 	for i := range pod.Spec.Containers {
 		c := &pod.Spec.Containers[i]
-		if c.Name != name || c.Name == istioProxyContainerName {
+		if c.Name != name || logSharingExcluded(c.Name) {
 			continue
 		}
 		for j := range pod.Status.ContainerStatuses {

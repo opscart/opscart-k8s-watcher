@@ -113,6 +113,10 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 	case errors.Is(err, errFocusContainerUnknown):
 		writeWarRoomAIError(w, http.StatusNotFound, "container not found")
 		return
+	case errors.Is(err, errFocusContainerExcluded):
+		writeWarRoomAIErrorWithReason(w, http.StatusForbidden, "container_excluded",
+			"Logs of this infrastructure container are not shared with an AI provider. You can still load them here.")
+		return
 	case errors.Is(err, errFocusRunUnavailable):
 		writeWarRoomAIError(w, http.StatusConflict, "previous logs are unavailable for this container")
 		return

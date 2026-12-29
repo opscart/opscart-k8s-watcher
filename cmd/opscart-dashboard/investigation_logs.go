@@ -30,11 +30,12 @@ type kubeClientFactory func(string, *apiCounters) (kubernetes.Interface, error)
 type podLogReaderFunc func(context.Context, kubernetes.Interface, string, string, *corev1.PodLogOptions) ([]byte, error)
 
 type investigationLogContainer struct {
-	Name              string
-	Init              bool
-	Restarts          int32
-	PreviousAvailable bool
-	Selected          bool
+	Name               string
+	Init               bool
+	Restarts           int32
+	PreviousAvailable  bool
+	Selected           bool
+	LogSharingExcluded bool // its log is never AI evidence, only viewed locally
 	// Runs are the executions Kubernetes can return now, previous first;
 	// DefaultRun is the one that best investigates the latest failure, ""
 	// when the container has no readable run.
@@ -58,7 +59,7 @@ func (c investigationLogContainer) Run(name string) *containerRun {
 // cannot disagree about which containers exist or which runs they have.
 func podLogContainers(pod *corev1.Pod) []investigationLogContainer {
 	entry := func(name string, init bool, statuses []corev1.ContainerStatus) investigationLogContainer {
-		c := investigationLogContainer{Name: name, Init: init}
+		c := investigationLogContainer{Name: name, Init: init, LogSharingExcluded: logSharingExcluded(name)}
 		if status := containerStatusNamed(statuses, name); status != nil {
 			c.Restarts = status.RestartCount
 			c.Runs, c.DefaultRun = containerRuns(string(pod.UID), status), preferredRun(status)

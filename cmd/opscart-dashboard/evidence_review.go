@@ -12,14 +12,17 @@ import (
 // items by kind. It is derived from the sanitized request alone and changes
 // nothing in it.
 type evidenceReview struct {
-	Container string          `json:"container,omitempty"`
-	Run       string          `json:"run,omitempty"`
-	Excerpt   bool            `json:"excerpt"`
-	LogTitle  string          `json:"log_title"`
-	LogText   string          `json:"log_text"`
-	Masked    bool            `json:"cluster_masked"`
-	Warning   string          `json:"warning,omitempty"` // about the destination
-	Groups    []evidenceGroup `json:"groups"`
+	Container string `json:"container,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Excerpt   bool   `json:"excerpt"`
+	LogTitle  string `json:"log_title"`
+	LogText   string `json:"log_text"`
+	Masked    bool   `json:"cluster_masked"`
+	Warning   string `json:"warning,omitempty"` // about the destination
+	// ChooseContainer: no container was established, so none was read. The
+	// operator may name one; the page never submits its own default for it.
+	ChooseContainer bool            `json:"choose_container,omitempty"`
+	Groups          []evidenceGroup `json:"groups"`
 }
 
 type evidenceGroup struct {
@@ -93,6 +96,7 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 			r.Groups = append(r.Groups, *g)
 		}
 	}
+	r.ChooseContainer = gap != nil && evidenceDetailFields(gap.Details)["source_unavailable"] == "no_unambiguous_container"
 	r.LogTitle, r.LogText = reviewedLogs(r.Excerpt, gap, policy)
 	return r
 }
@@ -138,7 +142,11 @@ func logGapReason(fields map[string]string) string {
 		return "Kubernetes no longer retains a log for the selected run."
 	case "current_run_not_running", "no_observed_container_run":
 		return "The container has no run with a log to read."
-	case "run_unknown", "container_status_not_observed", "no_unambiguous_container":
+	case "container_excluded":
+		return "Logs of this infrastructure container are not shared with an AI provider."
+	case "no_unambiguous_container":
+		return "OpsCart could not determine which container to read. Choose one under Container logs on the Evidence tab."
+	case "run_unknown", "container_status_not_observed":
 		return "OpsCart could not determine which container run to read."
 	}
 	return ""

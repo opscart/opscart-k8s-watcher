@@ -351,13 +351,16 @@
 
   // "Evidence to send": a sanitized preview for AI Analysis. Any change to the
   // selection discards the preview, so AI Analysis can never be handed
-  // evidence collected for a different container or run.
+  // evidence collected for a different container or run. The container and run
+  // are submitted only once the operator changed them: what this page shows by
+  // default never decides whose log is prepared for a provider.
   var previewBtn = $('inv-evidence-preview');
   var evidenceOut = $('inv-evidence-output');
   var evidenceNote = $('inv-evidence-note');
   var aiTab = $('inv-tab-ai');
   var aiTabBase = aiTab ? aiTab.getAttribute('href') : '';
   var evidenceVersion = 0;
+  var containerChosen = false, runChosen = false;
   function clearEvidence() {
     evidenceVersion++;
     if (!previewBtn) return;
@@ -366,20 +369,50 @@
     evidenceNote.hidden = true;
     if (aiTab) aiTab.setAttribute('href',aiTabBase);
   }
+  // offerContainers lets the operator name a container when OpsCart could not
+  // establish one, including the one the list already shows.
+  function offerContainers() {
+    var box = document.createElement('div');
+    box.className = 'inv-evidence-item';
+    box.id = 'inv-evidence-choose';
+    var title = document.createElement('h3');
+    title.textContent = 'Choose the container to include';
+    box.appendChild(title);
+    Array.prototype.forEach.call(container.options, function (option) {
+      if (option.dataset.notShared) return;
+      var pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'inv-tool';
+      pick.textContent = option.value;
+      pick.addEventListener('click', function () {
+        container.value = option.value;
+        container.dispatchEvent(new Event('change'));
+        previewBtn.focus();
+        previewBtn.click();
+      });
+      box.appendChild(pick);
+      box.appendChild(document.createTextNode(' '));
+    });
+    evidenceOut.insertBefore(box, evidenceOut.firstChild);
+  }
   if (previewBtn) {
-    container.addEventListener('change',clearEvidence);
-    source.addEventListener('change',clearEvidence);
+    container.addEventListener('change', function () { containerChosen = true; clearEvidence(); });
+    source.addEventListener('change', function () { runChosen = true; clearEvidence(); });
     previewBtn.addEventListener('click', async function () {
       clearEvidence(); clearLogs();
       var version = evidenceVersion;
       previewBtn.disabled = true;
       var label = previewBtn.textContent;
       previewBtn.textContent = 'Collecting…';
+      var chosen = containerChosen;
+      var form = { issue: previewBtn.dataset.selector };
+      if (chosen) form.container = container.value;
+      if (chosen || runChosen) form.run = source.value;
       try {
         var response = await fetch(previewBtn.dataset.endpoint, {
           method: 'POST', credentials: 'same-origin', cache: 'no-store',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-          body:new URLSearchParams({issue:previewBtn.dataset.selector,container:container.value,run:source.value}).toString()
+          body:new URLSearchParams(form).toString()
         });
         var payload = await response.json();
         if (version !== evidenceVersion) return;
@@ -405,8 +438,11 @@
           var body = document.createElement('pre'); body.textContent = item.details; card.appendChild(body);
           evidenceOut.appendChild(card);
         });
-        evidenceNote.textContent = 'Sanitized evidence for ' + payload.container + ' (' + payload.run + ' run), captured ' +
-          payload.captured_at + '. AI Analysis sends exactly this evidence; nothing is sent until you choose Investigate there.';
+        var review = payload.review;
+        evidenceNote.textContent = (review.container ? 'Sanitized evidence for ' + review.container + (review.run ? ' (' + review.run + ' run)' : '') +
+          (chosen ? ', the container you selected' : ', the container OpsCart identified') : 'Sanitized evidence without a container log') +
+          ', captured ' + payload.captured_at + '. ' + (review.excerpt ? '' : review.log_text + ' ') + 'AI Analysis sends exactly this evidence; nothing is sent until you choose Investigate there.';
+        if (review.choose_container) offerContainers();
         evidenceNote.hidden = false;
         evidenceOut.hidden = false;
         if (aiTab) aiTab.setAttribute('href', aiTabBase + (aiTabBase.indexOf('?') === -1 ? '?' : '&') + 'snapshot='+encodeURIComponent(payload.snapshot_id));

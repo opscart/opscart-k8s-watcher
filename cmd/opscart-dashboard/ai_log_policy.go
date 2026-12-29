@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 )
@@ -26,6 +27,19 @@ func (srv *server) permitsLogExcerpts() bool {
 	return srv.logsEnabled && srv.incidentEvidenceEnabled && srv.logTransmission == aianalysis.LogTransmissionExcerpts
 }
 
+// logSharingExcluded reports a container whose log never leaves the process,
+// even when the operator selects it. Local log viewing and local diagnosis do
+// not consult it, and its Kubernetes state is not log content.
+func logSharingExcluded(container string) bool {
+	return container == istioProxyContainerName
+}
+
+// excerptContainer is the container a log excerpt names in its first line.
+func excerptContainer(item aianalysis.EvidenceItem) string {
+	identity, _, _ := strings.Cut(item.Details, "\n")
+	return evidenceDetailFields(identity)["container"]
+}
+
 func (srv *server) permitsAIRequest(req aianalysis.AnalysisRequest) bool {
 	for _, item := range req.Evidence {
 		switch {
@@ -34,6 +48,8 @@ func (srv *server) permitsAIRequest(req aianalysis.AnalysisRequest) bool {
 		case item.Type == aianalysis.EvidenceLogSignals && (!srv.permitsLogSignals() || req.IncidentInvestigation || !validSignalRecord(item)):
 			return false
 		case item.Type == aianalysis.EvidenceLogExcerpt && (!srv.permitsLogExcerpts() || !req.IncidentInvestigation):
+			return false
+		case item.Type == aianalysis.EvidenceLogExcerpt && logSharingExcluded(excerptContainer(item)):
 			return false
 		// Older in-memory evidence can lack the local provenance marker.
 		case item.Type == aianalysis.EvidenceObservation && item.Summary == "Container log availability" && !srv.permitsLogExcerpts():
