@@ -249,6 +249,9 @@ func (f Fact) in(texts []string) bool {
 	return f.stated(strings.Join(texts, "\n")) == len(f)
 }
 
+// StatedIn reports whether text states every term of the fact.
+func (f Fact) StatedIn(text string) bool { return f.in([]string{text}) }
+
 // stated counts the terms text states.
 func (f Fact) stated(text string) int {
 	n := 0
