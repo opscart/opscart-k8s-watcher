@@ -91,6 +91,8 @@ type StalePod struct {
 	Severity         string // shared pod classifier severity; empty means legacy critical
 	Reason           string // data-driven explanation
 	Score            float64
+	// Attribution is set for every ZOMBIE finding.
+	Attribution *ContainerAttribution
 }
 
 // ----------------------------------------------------------------

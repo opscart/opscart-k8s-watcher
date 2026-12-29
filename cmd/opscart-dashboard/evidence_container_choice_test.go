@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
+	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -53,7 +54,9 @@ func newChoiceHarness(t *testing.T, names []string, statuses ...corev1.Container
 	return h, scan, pod
 }
 
+// publishChoicePod scans the pod: the real classification and its evidence.
 func publishChoicePod(scan *clusterScan, pod *corev1.Pod) {
+	scan.wasteAudit = analyzer.AnalyzeWaste(analyzer.WasteSnapshot{Pods: []corev1.Pod{*pod}}, 7, kubeNow)
 	scan.aiPodEvidence = buildWarRoomAIPodEvidenceIndex([]*corev1.Pod{pod}, nil, true, true, scan.report.Timestamp)
 }
 
@@ -84,7 +87,8 @@ func TestProxyLogIsNeverAIEvidence(t *testing.T) {
 // A native sidecar that blocks startup is the automatic target. Its state is
 // evidence; its log is not read.
 func TestBlockingNativeSidecarLogIsNotRead(t *testing.T) {
-	h, _, pod := newChoiceHarness(t, []string{"app"}, waitingStatus("app", "PodInitializing", 0, nil))
+	h, _, pod := newChoiceHarness(t, []string{"app"}, choiceStatus("app", "waiting"))
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{waitingStatus("app", "PodInitializing", 0, nil)}
 	always := corev1.ContainerRestartPolicyAlways
 	pod.Spec.InitContainers = []corev1.Container{{Name: istioProxyContainerName, RestartPolicy: &always}}
 	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{choiceStatus(istioProxyContainerName, "waiting")}
@@ -149,6 +153,10 @@ func TestUnchosenContainerIsNeverGuessed(t *testing.T) {
 		{"single", []string{"app"}, []corev1.ContainerStatus{choiceStatus("app", "running")}, "app"},
 		{"proxy first, app waiting", []string{istioProxyContainerName, "app"}, []corev1.ContainerStatus{healthy(istioProxyContainerName), choiceStatus("app", "waiting")}, "app"},
 		{"app first, app waiting", []string{"app", istioProxyContainerName}, []corev1.ContainerStatus{choiceStatus("app", "waiting"), healthy(istioProxyContainerName)}, "app"},
+		{"proxy first, app running between failures", []string{istioProxyContainerName, "app"}, []corev1.ContainerStatus{healthy(istioProxyContainerName), choiceStatus("app", "running")}, "app"},
+		{"app first, app terminated", []string{"app", istioProxyContainerName}, []corev1.ContainerStatus{choiceStatus("app", "terminated"), healthy(istioProxyContainerName)}, "app"},
+		{"two failing in different states", []string{"app", "worker"}, []corev1.ContainerStatus{choiceStatus("app", "running"), choiceStatus("worker", "waiting")}, ""},
+		{"app and proxy failing", []string{istioProxyContainerName, "app"}, []corev1.ContainerStatus{choiceStatus(istioProxyContainerName, "running"), choiceStatus("app", "waiting")}, ""},
 		{"two failing", []string{"app", "worker"}, []corev1.ContainerStatus{choiceStatus("app", "waiting"), choiceStatus("worker", "waiting")}, ""},
 		{"two failing, reversed", []string{"worker", "app"}, []corev1.ContainerStatus{choiceStatus("worker", "waiting"), choiceStatus("app", "waiting")}, ""},
 		{"proxy failing", []string{istioProxyContainerName, "app"}, []corev1.ContainerStatus{choiceStatus(istioProxyContainerName, "waiting"), healthy("app")}, ""},

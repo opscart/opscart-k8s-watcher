@@ -106,14 +106,20 @@ try {
     return JSON.stringify(JSON.parse(JSON.parse(after.last).input).evidence);
   };
 
-  // The finding names a container by evidence: the untouched page sends its log.
-  await open(servers.identified + page);
-  await preview();
-  let v = await view();
-  check('an untouched page submits no container or run', Object.keys(posted()).join() === 'issue', JSON.stringify(posted()));
-  check('the preview names the identified container', /for app \(previous run\), the container OpsCart identified/.test(v.note) && !v.choices.length, JSON.stringify(v));
-  let sent = await approve(servers.identified);
-  check('the identified container is sent', sent.includes('container=app; run=previous') && sent.includes('connection refused') && !sent.includes('listener closed'), sent);
+  // The scan attributes the finding to app: the untouched page sends its log,
+  // whether app waits or runs between two failures.
+  let v, sent;
+  for (const name of ['waiting', 'running']) {
+    await open(servers[name] + page);
+    await preview();
+    v = await view();
+    check(`${name}: an untouched page submits no container or run`, Object.keys(posted()).join() === 'issue', JSON.stringify(posted()));
+    check(`${name}: the preview names the identified container`, /for app \(previous run\), the container OpsCart identified/.test(v.note) && !v.choices.length, JSON.stringify(v));
+    sent = await approve(servers[name]);
+    check(`${name}: the identified container is sent`, sent.includes('target_container=app') && sent.includes('container=app; run=previous') && sent.includes('connection refused') && !sent.includes('listener closed'), sent);
+    const strip = await js(`return document.querySelector('.inv-strip')?.textContent || '';`);
+    check(`${name}: the status strip is shown`, /5 restarts/.test(strip) && /exit code 2/i.test(strip), strip);
+  }
 
   // No container is established: whatever the list shows, no log is prepared.
   for (const [name, shown] of [['proxyfirst', 'istio-proxy'], ['appfirst', 'app']]) {
@@ -122,7 +128,7 @@ try {
     await preview();
     v = await view();
     check(`${name}: the list default is not submitted`, v.shown === shown && Object.keys(posted()).join() === 'issue', JSON.stringify([v.shown, posted()]));
-    check(`${name}: no container log, and only shareable containers are offered`, /without a container log/.test(v.note) && v.choices.join() === 'app', JSON.stringify(v));
+    check(`${name}: no container log, and only shareable containers are offered`, /without a container log/.test(v.note) && v.choices.join() === 'app,worker', JSON.stringify(v));
     // An explicit choice, including of the container already shown.
     await js(`document.querySelector('#inv-evidence-choose button').click();`);
     await until(`/the container you selected/.test(document.getElementById('inv-evidence-note').textContent)`);

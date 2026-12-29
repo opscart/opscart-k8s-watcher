@@ -59,6 +59,9 @@ type warRoomIssue struct {
 	Container         string    `json:"container,omitempty"`
 	WorkloadKind      string    `json:"workload_kind,omitempty"`
 	WorkloadName      string    `json:"workload_name,omitempty"`
+	// Attribution names the containers a pod finding was classified from. It is
+	// kept apart from Container, which is part of the issue's identity and links.
+	Attribution *analyzer.ContainerAttribution `json:"-"`
 	// Ownership and OwnershipGap record how WorkloadKind/WorkloadName were
 	// established (applyPodIdentity). Internal: not part of the JSON API.
 	Ownership          ownership.Evidence `json:"-"`
@@ -118,6 +121,7 @@ func collectWarRoomIssues(scan *clusterScan, limit int) []warRoomIssue {
 					KubectlCmd:      kubectlCmdForIssue(itype, pod.Name, pod.Namespace),
 					RestartCount:    int(pod.RestartCount),
 					Classification:  classificationForIssue(itype),
+					Attribution:     pod.Attribution,
 				})
 			}
 		}

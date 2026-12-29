@@ -88,7 +88,7 @@ func scanStatusFacts(scan *clusterScan, issue warRoomIssue) []statusFact {
 	if !ok {
 		return nil
 	}
-	c, known, _ := warRoomAITargetContainer(pod.containers, issue)
+	c, known, _ := warRoomAITargetContainer(pod.uid, pod.containers, issue)
 	if !known {
 		return nil
 	}
@@ -97,7 +97,9 @@ func scanStatusFacts(scan *clusterScan, issue warRoomIssue) []statusFact {
 	if n, err := strconv.Atoi(c.restartCount); err == nil {
 		facts = append(facts, restartFact(int32(n), "Restarts of container "+c.name+scanned))
 	}
-	if _, err := strconv.Atoi(c.lastTerminationExitCode); err == nil {
+	if c.currentExitCode != "" {
+		facts = append(facts, exitFact("Exit code", c.currentExitCode, "Latest run of container "+c.name+scanned))
+	} else if _, err := strconv.Atoi(c.lastTerminationExitCode); err == nil {
 		facts = append(facts, exitFact("Last exit code", c.lastTerminationExitCode, "Last termination of container "+c.name+scanned))
 	}
 	switch c.ready {

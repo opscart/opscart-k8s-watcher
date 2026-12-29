@@ -42,6 +42,7 @@ type warRoomAIContainerEvidence struct {
 	waitingReason           string
 	lastTerminationReason   string
 	lastTerminationExitCode string
+	currentExitCode         string // of a terminated current run; shown locally, never sent
 	restartCount            string
 	cpuRequest              string
 	memoryRequest           string
@@ -180,6 +181,9 @@ func buildWarRoomAIContainerEvidence(pod *corev1.Pod) []warRoomAIContainerEviden
 			} else {
 				evidence.waitingReason = "not_applicable"
 			}
+			if terminated := status.State.Terminated; terminated != nil {
+				evidence.currentExitCode = strconv.FormatInt(int64(terminated.ExitCode), 10)
+			}
 			if terminated := status.LastTerminationState.Terminated; terminated != nil {
 				evidence.lastTerminationReason = warRoomAIReason(terminated.Reason)
 				evidence.lastTerminationExitCode = strconv.FormatInt(int64(terminated.ExitCode), 10)
@@ -210,7 +214,7 @@ func appendWarRoomAIPodEvidence(set *warRoomAIEvidenceSet, index *warRoomAIPodEv
 		return
 	}
 
-	target, targetKnown, matching := warRoomAITargetContainer(pod.containers, issue)
+	target, targetKnown, matching := warRoomAITargetContainer(pod.uid, pod.containers, issue)
 	podDetails := fmt.Sprintf("pod_phase=%s; observed_container_count=%d", pod.phase, len(pod.containers))
 	if targetKnown {
 		podDetails += "; target_container=" + target.name
@@ -274,15 +278,36 @@ func appendWarRoomAIPodEvidence(set *warRoomAIEvidenceSet, index *warRoomAIPodEv
 	}
 }
 
-func warRoomAITargetContainer(containers []warRoomAIContainerEvidence, issue warRoomIssue) (warRoomAIContainerEvidence, bool, int) {
-	if issue.Container != "" {
+// warRoomAITargetContainer is the one container a finding is about: the one
+// the issue names, or else the one its classification attributed it to. AI
+// evidence, automatic log selection, log signals and the status strip all ask
+// here. podUID and containers describe the pod the caller is looking at; the
+// attribution of another pod instance, a container that pod does not have and
+// a finding of several containers all leave the target unknown. The count is
+// how many containers qualified.
+func warRoomAITargetContainer(podUID string, containers []warRoomAIContainerEvidence, issue warRoomIssue) (warRoomAIContainerEvidence, bool, int) {
+	named := func(name string) (warRoomAIContainerEvidence, bool, int) {
 		for _, container := range containers {
-			if container.name == issue.Container {
+			if container.name == name {
 				return container, true, 1
 			}
 		}
 		return warRoomAIContainerEvidence{}, false, 0
 	}
+	if issue.Container != "" {
+		return named(issue.Container)
+	}
+	if a := issue.Attribution; a != nil {
+		switch {
+		case string(a.PodUID) != podUID:
+			return warRoomAIContainerEvidence{}, false, 0
+		case len(a.Containers) == 1:
+			return named(a.Containers[0])
+		}
+		return warRoomAIContainerEvidence{}, false, len(a.Containers)
+	}
+
+	// A finding the analyzer did not classify carries no attribution.
 
 	canonicalType := store.CanonicalIssueType(issue.Type)
 	if canonicalType == store.IssueHighRestartCount {

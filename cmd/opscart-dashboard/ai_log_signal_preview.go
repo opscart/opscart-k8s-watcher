@@ -106,7 +106,7 @@ func resolveAILogSignalsTarget(scan *clusterScan, cluster string, db store.Store
 	if !ok {
 		return selection, "", errAILogSignalsTargetUnknown
 	}
-	target, targetKnown, _ := warRoomAITargetContainer(pod.containers, selection.Issue)
+	target, targetKnown, _ := warRoomAITargetContainer(pod.uid, pod.containers, selection.Issue)
 	if !targetKnown {
 		return selection, "", errAILogSignalsTargetUnknown
 	}

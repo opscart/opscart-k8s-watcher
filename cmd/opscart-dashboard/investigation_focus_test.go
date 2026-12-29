@@ -235,7 +235,7 @@ func TestAIEvidenceTargetsIncidentContainer(t *testing.T) {
 	proxyOOM := meshPod([]corev1.Container{meshContainer("istio-proxy"), meshContainer("order-engine-v2")},
 		recovered("istio-proxy", 1, "OOMKilled", 137), healthy("order-engine-v2"))
 
-	target, known, _ := warRoomAITargetContainer(buildWarRoomAIContainerEvidence(appOOM), issue)
+	target, known, _ := warRoomAITargetContainer(string(appOOM.UID), buildWarRoomAIContainerEvidence(appOOM), issue)
 	if !known || target.name != "order-engine-v2" || target.name != selectInvestigationFocus(appOOM, issue.Type, "", nil).Container {
 		t.Fatalf("AI target %q known=%v", target.name, known)
 	}

@@ -93,11 +93,13 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 	if err != nil {
 		return []aianalysis.EvidenceItem{investigationGap("Live pod", err)}
 	}
+	replaced := issue.Attribution != nil && issue.Attribution.PodUID != pod.UID
 	if scan != nil && scan.aiPodEvidence != nil {
 		snapshot := scan.aiPodEvidence.pods[issue.Namespace+"/"+issue.Resource]
-		if snapshot.uid != "" && snapshot.uid != string(pod.UID) {
-			return []aianalysis.EvidenceItem{{Type: aianalysis.EvidenceObservation, Summary: "Live pod", Details: "source_unavailable=pod_replaced_since_scan"}}
-		}
+		replaced = replaced || snapshot.uid != "" && snapshot.uid != string(pod.UID)
+	}
+	if replaced {
+		return []aianalysis.EvidenceItem{{Type: aianalysis.EvidenceObservation, Summary: "Live pod", Details: "source_unavailable=pod_replaced_since_scan"}}
 	}
 	items := investigationEvents(ctx, client, pod.Namespace, "Pod", pod.Name, string(pod.UID), 4)
 	for _, condition := range pod.Status.Conditions {
@@ -247,7 +249,7 @@ func investigationTarget(pod *corev1.Pod, issue warRoomIssue) (*corev1.Container
 		name = pod.Spec.Containers[0].Name
 	}
 	if name == "" {
-		evidence, known, _ := warRoomAITargetContainer(buildWarRoomAIContainerEvidence(pod), issue)
+		evidence, known, _ := warRoomAITargetContainer(string(pod.UID), buildWarRoomAIContainerEvidence(pod), issue)
 		if known {
 			name = evidence.name
 		}

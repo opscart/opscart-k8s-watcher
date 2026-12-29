@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // TestEvidenceToSendBrowser drives Evidence to send, approval and the
@@ -30,14 +31,17 @@ func TestEvidenceToSendBrowser(t *testing.T) {
 	proxy := healthy(istioProxyContainerName)
 	proxy.RestartCount = 1
 	proxy.LastTerminationState.Terminated = endedRun("Completed", 0, 3*time.Hour, 2*time.Hour, "proxy-prev")
-	for name, tc := range map[string]struct{ first, state string }{
-		"identified": {istioProxyContainerName, "waiting"}, "proxyfirst": {istioProxyContainerName, "running"}, "appfirst": {"app", "running"},
+	app, worker := choiceStatus("app", "running"), choiceStatus("worker", "running")
+	for name, tc := range map[string]struct {
+		names    []string
+		statuses []corev1.ContainerStatus
+	}{
+		"waiting":    {[]string{istioProxyContainerName, "app"}, []corev1.ContainerStatus{proxy, choiceStatus("app", "waiting")}},
+		"running":    {[]string{istioProxyContainerName, "app"}, []corev1.ContainerStatus{proxy, app}},
+		"proxyfirst": {[]string{istioProxyContainerName, "app", "worker"}, []corev1.ContainerStatus{proxy, app, worker}},
+		"appfirst":   {[]string{"app", "worker", istioProxyContainerName}, []corev1.ContainerStatus{app, worker, proxy}},
 	} {
-		names := []string{"app", istioProxyContainerName}
-		if tc.first == istioProxyContainerName {
-			names = []string{istioProxyContainerName, "app"}
-		}
-		h, _, _ := newChoiceHarness(t, names, choiceStatus("app", tc.state), proxy)
+		h, _, _ := newChoiceHarness(t, tc.names, tc.statuses...)
 		p, err := aianalysis.NewAIProvider(aianalysis.Config{Enabled: true, Provider: aianalysis.ProviderOpenAI, APIKey: "FAKE-API-KEY",
 			AllowLoopbackHTTP: true, Model: "fixture-model", BaseURL: provider.URL + "/v1", Timeout: invProviderTimeout})
 		if err != nil {

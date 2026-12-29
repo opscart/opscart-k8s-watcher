@@ -20,15 +20,23 @@ import (
 // Each namespace index is built once from the same Warning events used by
 // both snapshot analysis and the direct Kubernetes fallback.
 type podWarningIndex struct {
-	probeFailures  map[string]bool
-	volumeFailures map[types.UID]string
+	probeFailures   map[string]bool
+	probeContainers map[types.UID]map[string]bool // containers those events name
+	volumeFailures  map[types.UID]string
 }
 
 func indexPodWarnings(events []corev1.Event) podWarningIndex {
-	index := podWarningIndex{probeFailurePodsFromEvents(events), make(map[types.UID]string)}
+	index := podWarningIndex{probeFailurePodsFromEvents(events), make(map[types.UID]map[string]bool), make(map[types.UID]string)}
 	for _, ev := range events {
 		if ev.Type != corev1.EventTypeWarning || ev.InvolvedObject.Kind != "Pod" || ev.InvolvedObject.UID == "" {
 			continue
+		}
+		if name := eventContainer(ev); name != "" && reportsProbeFailure(ev) {
+			uid := ev.InvolvedObject.UID
+			if index.probeContainers[uid] == nil {
+				index.probeContainers[uid] = make(map[string]bool)
+			}
+			index.probeContainers[uid][name] = true
 		}
 		switch ev.Reason {
 		case "FailedAttachVolume", "FailedMount":
@@ -52,6 +60,11 @@ func (w *WasteAuditor) warningsByNamespace(namespace string) (podWarningIndex, e
 	return indexPodWarnings(events.Items), nil
 }
 
+func reportsProbeFailure(ev corev1.Event) bool {
+	lower := strings.ToLower(ev.Message)
+	return strings.Contains(lower, "probe failed") || strings.Contains(lower, "probe, will be restarted")
+}
+
 func probeFailurePodsFromEvents(events []corev1.Event) map[string]bool {
 	result := make(map[string]bool)
 	for _, ev := range events {
@@ -61,8 +74,7 @@ func probeFailurePodsFromEvents(events []corev1.Event) map[string]bool {
 		if ev.Type != corev1.EventTypeWarning {
 			continue
 		}
-		lower := strings.ToLower(ev.Message)
-		if strings.Contains(lower, "probe failed") || strings.Contains(lower, "probe, will be restarted") {
+		if reportsProbeFailure(ev) {
 			result[ev.InvolvedObject.Name] = true
 		}
 	}
@@ -73,11 +85,12 @@ func probeFailurePodsFromEvents(events []corev1.Event) map[string]bool {
 // same raw issue vocabulary produced by pkg/scanner, then delegates the
 // priority decision to the shared classifier. Evidence collection remains in
 // the analyzer for now; sharing that snapshot collector is a separate change.
-func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent bool, now time.Time) (StalePod, bool) {
+func classifyStalePodFailure(pod corev1.Pod, ageDays int, warnings podWarningIndex, now time.Time) (StalePod, bool) {
 	issues := make([]models.EmergencyIssue, 0, len(pod.Status.ContainerStatuses)*2)
 	var totalRestarts int32
 	var notReady, notReadyProbed int
 	hasDirectFailure, looping := false, false
+	hasProbeFailureEvent := warnings.probeFailures[pod.Name]
 
 	newIssue := func(cs corev1.ContainerStatus, severity, reason, message string) models.EmergencyIssue {
 		return models.EmergencyIssue{
@@ -203,14 +216,20 @@ func classifyStalePodFailure(pod corev1.Pod, ageDays int, hasProbeFailureEvent b
 	if hasProbeFailureEvent {
 		observations = append(observations, "A warning Event matched probe-failure text for this Pod name.")
 	}
+	status := dashboardPodStatus(classified.Reason)
+	containers := attributedContainers(status, issues)
+	if status == "ProbeFailure" { // its signals describe the pod, not a container
+		containers = probeFailingContainers(pod, warnings.probeContainers[pod.UID], now)
+	}
 	return StalePod{
+		Attribution:      newContainerAttribution(pod.UID, containers),
 		ObservedEvidence: strings.Join(observations, " "),
 		Name:             pod.Name,
 		Namespace:        pod.Namespace,
 		Kind:             StalePodZombie,
 		AgeDays:          ageDays,
 		RestartCount:     totalRestarts,
-		Status:           dashboardPodStatus(classified.Reason),
+		Status:           status,
 		Severity:         classified.Severity,
 		Reason:           classified.Message,
 		Score:            float64(ageDays)*0.4 + float64(totalRestarts)*0.3,
@@ -338,7 +357,7 @@ func evaluateStalePod(pod corev1.Pod, ageDays int, warnings podWarningIndex, min
 	// through pkg/classify. classifyStalePodFailure deliberately inspects
 	// every container before deciding; API container order cannot choose
 	// the winning issue. Age is not a gate for an active malfunction.
-	if stale, ok := classifyStalePodFailure(pod, ageDays, warnings.probeFailures[pod.Name], now); ok {
+	if stale, ok := classifyStalePodFailure(pod, ageDays, warnings, now); ok {
 		return stale, true
 	}
 	if stale, ok := classifyPodStartup(pod, ageDays, warnings.volumeFailures[pod.UID]); ok {

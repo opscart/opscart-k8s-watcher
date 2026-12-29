@@ -16,6 +16,7 @@ func classifyPodStartup(pod corev1.Pod, age int, volumeWarning string) (StalePod
 	finding := StalePod{
 		Name: pod.Name, Namespace: pod.Namespace, AgeDays: age, Kind: StalePodZombie,
 		Severity: "high", Status: "PodStartupBlocked",
+		Attribution: newContainerAttribution(pod.UID, nil),
 	}
 	for _, c := range pod.Status.Conditions {
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
@@ -30,6 +31,7 @@ func classifyPodStartup(pod corev1.Pod, age int, volumeWarning string) (StalePod
 		role     string
 		statuses []corev1.ContainerStatus
 	}{{"init", pod.Status.InitContainerStatuses}, {"application", pod.Status.ContainerStatuses}} {
+		var blocked []string
 		for _, cs := range group.statuses {
 			processObserved = processObserved || cs.State.Running != nil || cs.State.Terminated != nil || cs.RestartCount > 0
 			reason := ""
@@ -46,12 +48,18 @@ func classifyPodStartup(pod corev1.Pod, age int, volumeWarning string) (StalePod
 			if term := cs.State.Terminated; group.role == "init" && term != nil && term.ExitCode != 0 {
 				reason = fmt.Sprintf("exit code %d", term.ExitCode)
 			}
-			if reason != "" {
+			if reason == "" {
+				continue
+			}
+			if blocked = append(blocked, cs.Name); len(blocked) == 1 {
 				finding.RestartCount = cs.RestartCount
 				finding.Reason = fmt.Sprintf("Pending pod: %s container %s reports %s.", group.role, cs.Name, reason)
 				finding.ObservedEvidence = finding.Reason
-				return finding, true
 			}
+		}
+		if len(blocked) > 0 {
+			finding.Attribution = newContainerAttribution(pod.UID, blocked)
+			return finding, true
 		}
 	}
 	if !processObserved && volumeWarning != "" {
