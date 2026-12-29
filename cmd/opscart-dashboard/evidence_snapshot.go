@@ -22,15 +22,11 @@ const (
 type evidenceSnapshot struct {
 	id, cluster, selector string
 	captured              time.Time
-	baseHash              string
-	focus                 investigationFocus // the container and run the operator selected
+	hash                  string
+	focus                 investigationFocus
 	podUID                string
-	disclosure            aianalysis.RequestPreview
-	incident              bool
-	logTransmission       aianalysis.LogTransmission
 	baseRequest           aianalysis.AnalysisRequest
-	stableBase            []aianalysis.EvidenceItem
-	collected             []aianalysis.EvidenceItem // pod state, events and the log excerpt
+	submission            aiSubmission
 	// attempted is set when Investigate is about to send this snapshot to the
 	// provider. Whether that request was delivered cannot be established
 	// afterwards, so a restored preview of it is never shown as unsent.
@@ -43,12 +39,7 @@ type evidenceSnapshot struct {
 // A preview belongs to one incident episode and its published pod identity.
 // Preserve the original request fields even when the same issue is rescanned.
 func (s *evidenceSnapshot) matches(scan *clusterScan, capture warRoomAICapture) bool {
-	old, next := s.baseRequest, capture.Request
-	return old.FirstDetected.Equal(next.FirstDetected) && old.ReopenCount == next.ReopenCount &&
-		old.ResourceKind == next.ResourceKind && old.ResourceName == next.ResourceName &&
-		old.Namespace == next.Namespace && old.IssueType == next.IssueType &&
-		old.Severity == next.Severity && old.Cluster == next.Cluster &&
-		s.podUID == previewPodUID(scan, capture)
+	return samePublishedEvidence(s.baseRequest, capture.Request) && s.podUID == previewPodUID(scan, capture)
 }
 
 func previewPodUID(scan *clusterScan, capture warRoomAICapture) string {
@@ -57,11 +48,6 @@ func previewPodUID(scan *clusterScan, capture warRoomAICapture) string {
 		return ""
 	}
 	return scan.aiPodEvidence.pods[issue.Namespace+"/"+issue.Resource].uid
-}
-
-// evidence returns the items in citation order.
-func (s *evidenceSnapshot) evidence() []aianalysis.EvidenceItem {
-	return mergeIncidentEvidence(s.baseRequest.Evidence, s.collected)
 }
 
 type evidenceSnapshotStore struct {

@@ -129,7 +129,7 @@ func TestTraceLabAIResponseLifecycle(t *testing.T) {
 	log.SetOutput(&logs)
 	defer log.SetOutput(previous)
 
-	first := warRoomAIPost(t, handler, "/api/warroom/ai-analysis?cluster=opscart", selector, "http://example.com", true)
+	first := approvedInvestigation(t, handler, "/api/warroom/ai-analysis?cluster=opscart", selector)
 	if first.Code != http.StatusOK {
 		t.Fatalf("first %d %s", first.Code, first.Body.String())
 	}
@@ -150,7 +150,7 @@ func TestTraceLabAIResponseLifecycle(t *testing.T) {
 		{"provider_http_rejection", "rate or quota limit (HTTP 429)."},
 		{"invalid_structured_output", "was cut off before it was complete."},
 	} {
-		w := warRoomAIPost(t, handler, "/api/warroom/ai-analysis?cluster=opscart&regenerate=1", selector, "http://example.com", true)
+		w := approvedInvestigation(t, handler, "/api/warroom/ai-analysis?cluster=opscart&regenerate=1", selector)
 		var got warRoomAIAPIResponse
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
@@ -226,7 +226,7 @@ func TestClassifyAIFailure(t *testing.T) {
 func TestUnsafeAIAdviceIsNotShown(t *testing.T) {
 	provider := &ai01Provider{script: []func([]int) (int, string){ai01Decision("Run kubectl delete namespace " + traceLabNS + " and redeploy.")}}
 	srv, selector := ai01Server(t, provider)
-	resp := warRoomAIPost(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=opscart", selector, "http://example.com", true)
+	resp := approvedInvestigation(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=opscart", selector)
 	kept, ok := srv.aiRuntime.cache.latest("opscart", selector)
 	if resp.Code != http.StatusOK || !ok {
 		t.Fatalf("%d %s", resp.Code, resp.Body.String())
@@ -263,7 +263,7 @@ func TestSupportedRemediationIsLabelled(t *testing.T) {
 		}}}
 		srv, selector := ai01Server(t, provider)
 		srv.podLogReader = kubeletLogReader(map[string][]byte{traceLatestRun: tc.log}, func(bool) {})
-		if w := warRoomAIPost(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=opscart", selector, "http://example.com", true); w.Code != http.StatusOK {
+		if w := approvedInvestigation(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=opscart", selector); w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
 		}
 		page := srv.renderInvestigationAI(t, selector)

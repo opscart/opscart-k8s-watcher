@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"net/url"
+
 	"strings"
 	"testing"
 
@@ -26,7 +26,7 @@ func firstInvestigationExcerpt(t *testing.T, previous bool, raw string) aianalys
 	return aianalysis.EvidenceItem{}
 }
 
-// firstInvestigationRequest runs the operator's first one-click request against
+// firstInvestigationRequest runs the operator's first approved request against
 // a pod whose current or previous container log is raw, and returns the complete
 // request the fake provider received.
 func firstInvestigationRequest(t *testing.T, previous bool, raw string) aianalysis.AnalysisRequest {
@@ -59,7 +59,7 @@ func firstInvestigationRequest(t *testing.T, previous bool, raw string) aianalys
 	if len(selections) != 1 {
 		t.Fatalf("active selections: %d", len(selections))
 	}
-	r := aiFormPost(t, srv.handleWarRoomAIAnalysis, "/api/warroom/ai-analysis?cluster=prod", url.Values{"issue": {selections[0].Selector}}, "http://example.com")
+	r := approvedInvestigation(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=prod", selections[0].Selector)
 	if r.Code != 200 || provider.calls != 1 {
 		t.Fatalf("first investigation HTTP %d: %s", r.Code, r.Body.String())
 	}
@@ -145,12 +145,12 @@ func TestFirstInvestigationJavaDiagnosticSecondSDKWithSensitiveText(t *testing.T
 		item := firstInvestigationExcerpt(t, previous, stamped(lines...))
 		_, body, _ := strings.Cut(item.Details, "\n")
 		assertDiagnosticOnce(t, body, "1042", "PAY_ERR_TOKEN_REJECTED")
-		for _, want := range []string{"Unable to create SessionFactory", "tenant=acme", "token=[WITHHELD]", "Boot failed password=[REDACTED]", "UncheckedIOException: disk unavailable"} {
+		for _, want := range []string{"Unable to create SessionFactory", "tenant=[ID_", "token=[WITHHELD]", "Boot failed password=[REDACTED]", "UncheckedIOException: disk unavailable"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("previous=%v excerpt lacks %q: %q", previous, want, body)
 			}
 		}
-		for _, leaked := range []string{"hunter2", "sk-live", "eyJ"} {
+		for _, leaked := range []string{"tenant=acme", "hunter2", "sk-live", "eyJ"} {
 			if strings.Contains(item.Details, leaked) {
 				t.Errorf("excerpt leaked %q", leaked)
 			}
@@ -261,7 +261,7 @@ func TestFirstInvestigationNativeBlockSecondSDK(t *testing.T) {
 		item := firstInvestigationExcerpt(t, previous, stamped(lines...))
 		_, body, _ := strings.Cut(item.Details, "\n")
 		assertDiagnosticOnce(t, body, "1042", "PAY_ERR_TOKEN_REJECTED")
-		if !strings.Contains(body, "PaymentGatewayException: Unable to instantiate SessionFactory for tenant=acme [status_code=1042 error=PAY_ERR_TOKEN_REJECTED]") {
+		if !strings.Contains(body, "PaymentGatewayException: Unable to instantiate SessionFactory for tenant=[ID_") || strings.Contains(body, "acme") || !strings.Contains(body, "] [status_code=1042 error=PAY_ERR_TOKEN_REJECTED]") {
 			t.Errorf("previous=%v the status is not on the exception that owns it: %q", previous, body)
 		}
 	}

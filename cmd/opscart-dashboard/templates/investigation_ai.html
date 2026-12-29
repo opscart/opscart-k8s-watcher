@@ -104,13 +104,13 @@
   <section class="oc-panel ai-before" aria-labelledby="ai-before-title">
     <p class="inv-eyebrow">Before {{if .IncidentEvidenceEnabled}}investigation{{else}}generation{{end}}</p>
     <h2 id="ai-before-title">Review what leaves the cluster</h2>
-    <p>{{if .IncidentEvidenceEnabled}}Investigate{{else}}Generate{{end}} sends the request to the configured provider{{if .RuntimeProvider}}, <strong>{{.RuntimeProvider}}</strong> with model <strong>{{.RuntimeModel}}</strong>{{end}}. Nothing is sent until you choose it. Preview evidence is optional: it prepares the exact request locally, shows the destination and full body, and makes no provider call.</p>
+    <p>{{if .IncidentEvidenceEnabled}}Investigate{{else}}Generate{{end}} sends the request to the configured provider{{if .RuntimeProvider}}, <strong>{{.RuntimeProvider}}</strong> with model <strong>{{.RuntimeModel}}</strong>{{end}}. Nothing is sent until you choose it. {{if .LogExcerptsAllowed}}Preview evidence first. Review the full request and choose Investigate to approve sending it.{{else}}You can preview the destination and full request before sending.{{end}} Preview makes no provider call.</p>
     <p>{{template "ai-log-policy" .}}</p>
     <div class="ai-actions">{{template "ai-actions" .}}</div>
     {{if and .CurrentEvidence (not .Previewed)}}
     <details class="ai-current" id="ai-current-evidence">
       <summary>Scan evidence prepared locally ({{len .CurrentEvidence}} items)</summary>
-      <p class="ai-ev-note">Prepared from the latest scan and incident history — not yet sent or analyzed.{{if .IncidentEvidenceEnabled}} Investigate adds the pod state, events and any permitted log evidence it collects; preview to see the complete request.{{end}}</p>
+      <p class="ai-ev-note">Local identifiers are shown here. Preview evidence to see the exact request with external masking applied.</p>
       <div class="ai-ev-list">{{range .CurrentEvidenceRows}}<div class="ai-ev-row"><div class="ai-ev-label">{{.Heading}}</div><pre class="ai-ev-value">{{.Details}}</pre></div>{{end}}</div>
     </details>
     {{end}}
@@ -222,6 +222,10 @@
         <div class="ai-preview-signals-title">Unclassified error-like patterns observed locally</div>
         <ul class="ai-preview-signals" id="ai-preview-observed-list"></ul>
       </div>
+      <pre class="ai-ev-value" id="ai-refine-summary"></pre>
+      <details id="ai-refine-request"><summary>Full refinement request including instructions</summary>
+        <pre class="ai-ev-value" id="ai-refine-body" tabindex="0"></pre>
+      </details>
       <div class="ai-preview-actions">
         <button class="ai-secondary-btn" id="ai-preview-return" type="button" hidden>Return to War Room</button>
         <button class="ai-secondary-btn" id="ai-preview-cancel" type="button">Cancel</button>
@@ -236,18 +240,18 @@
 {{define "ai-actions"}}
 {{if and .CanInvestigateDeeper (not .IncidentEvidenceEnabled)}}<button class="ai-secondary-btn ai-investigate-btn" id="ai-investigate-deeper" type="button" data-preview-endpoint="{{.LogSignalsPreviewEndpoint}}" data-refine-endpoint="{{.RefineEndpoint}}" data-selector="{{.Selector}}" data-back-url="{{.BackURL}}" data-refine-timeout-ms="{{.AITimeoutMillis}}">Investigate deeper</button>{{end}}
 {{if .CanGenerate}}<button class="ai-secondary-btn" id="ai-preview-evidence" type="button" data-endpoint="{{.EvidencePreviewEndpoint}}" data-selector="{{.Selector}}">{{if .Result}}Preview next investigation{{else}}Preview evidence{{end}}</button>
-<button class="ai-generate-btn" id="ai-generate" type="button" data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}"{{if .Previewed}} data-snapshot="{{.Previewed.ID}}"{{end}} data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
+<button class="ai-generate-btn" id="ai-generate" type="button" data-review="{{.LogExcerptsAllowed}}"{{if and .LogExcerptsAllowed (not .Previewed)}} disabled{{end}} data-incident="{{.IncidentEvidenceEnabled}}" data-endpoint="{{.Endpoint}}" data-selector="{{.Selector}}"{{if .Previewed}} data-snapshot="{{.Previewed.ID}}"{{end}} data-regenerate="{{if .Regenerate}}1{{else}}0{{end}}">{{if .IncidentEvidenceEnabled}}{{if .Regenerate}}Investigate again{{else}}Investigate{{end}}{{else if .Regenerate}}Regenerate{{else}}Generate{{end}}</button>{{end}}
 {{end}}
 
 {{/* What the effective server policy lets the first request carry from logs. */}}
-{{define "ai-log-policy"}}{{if not .IncidentEvidenceEnabled}}No container log content is sent: Generate sends the published scan and incident history.{{else if .LogExcerptsAllowed}}Log sharing allows one sanitized excerpt from the selected container run when one is available. Credential redaction applies before the excerpt is captured; hosts, identifiers and personal data in application messages can remain.{{else}}No container log content is sent: AI log sharing for incident evidence is off by server policy.{{template "ai-local-logs" .}}{{end}}{{end}}
+{{define "ai-log-policy"}}{{if not .IncidentEvidenceEnabled}}No container log content is sent: Generate sends the published scan and incident history.{{else if .LogExcerptsAllowed}}Log sharing allows one sanitized excerpt from the selected container run when one is available. Review the excerpt for sensitive data that automatic masking may miss.{{else}}No container log content is sent: AI log sharing for incident evidence is off by server policy.{{template "ai-local-logs" .}}{{end}}{{end}}
 
 {{/* Whether this server reads container logs at all, independent of AI log sharing. */}}
 {{define "ai-local-logs"}}{{if .LocalLogReads}} Container logs can still be read on demand on the Evidence tab.{{else}} Container log reads are also disabled on this server.{{end}}{{end}}
 
 {{/* What a previewed request carries from logs. The page
      script's describeLogs() uses the same wording. */}}
-{{define "ai-preview-logs"}}{{if .Previewed.ExcerptIncluded}}Includes a sanitized container log excerpt. Credential redaction was applied before it was captured; hosts, identifiers and personal data in application messages can remain.{{else if not .IncidentEvidenceEnabled}}No container log content is included. This request carries the published scan and incident history.{{else if .LogExcerptsAllowed}}No container log excerpt is included.{{with .Previewed.LogGapRef}} Item [{{.}}] records why.{{end}}{{else}}No container log content is included. AI log sharing for incident evidence is off by server policy.{{end}}{{end}}
+{{define "ai-preview-logs"}}{{if .Previewed.ExcerptIncluded}}Includes a sanitized container log excerpt. Review the masked content for sensitive data before approving.{{else if not .IncidentEvidenceEnabled}}No container log content is included. This request carries the published scan and incident history.{{else if .LogExcerptsAllowed}}No container log excerpt is included.{{with .Previewed.LogGapRef}} Item [{{.}}] records why.{{end}}{{else}}No container log content is included. AI log sharing for incident evidence is off by server policy.{{end}}{{end}}
 
 {{/* A previewed request's delivery state. "Not sent" only for a snapshot no
      Investigate has submitted; once one has, delivery stays unconfirmed. */}}
@@ -386,7 +390,7 @@ function aiReplaceSnapshot(id){
       attempt.textContent='';
       if(expired){
         // An expired or changed preview is never submitted again: the
-        // operator previews again or investigates without one.
+        // operator must preview again before sending excerpts.
         delete button.dataset.snapshot;
         aiReplaceSnapshot('');
         var panel=document.getElementById('ai-evidence-preview');
@@ -407,7 +411,7 @@ function aiReplaceSnapshot(id){
       }
       error.hidden=false;
       busy=false;
-      button.disabled=false;
+      button.disabled=button.dataset.review==='true'&&!button.dataset.snapshot;
       if(preview)preview.disabled=false;
       if(deeper)deeper.disabled=false;
       button.textContent=originalLabel;
@@ -432,7 +436,7 @@ function aiReplaceSnapshot(id){
       if(item.type==='log_excerpt')excerpt=true;
       if(!gap&&item.summary==='Container log availability')gap=item.index;
     });
-    if(excerpt)return 'Includes a sanitized container log excerpt. Credential redaction was applied before it was captured; hosts, identifiers and personal data in application messages can remain.';
+    if(excerpt)return 'Includes a sanitized container log excerpt. Review the masked content for sensitive data before approving.';
     if(panel.dataset.incident!=='true')return 'No container log content is included. This request carries the published scan and incident history.';
     if(panel.dataset.excerpts==='true')return 'No container log excerpt is included.'+(gap?' Item ['+gap+'] records why.':'');
     return 'No container log content is included. AI log sharing for incident evidence is off by server policy.';
@@ -491,10 +495,10 @@ function aiReplaceSnapshot(id){
       panel.scrollIntoView({block:'start'});
     }).catch(function(err){
       // Say what Investigate would now send: the earlier preview is gone.
-      errorBox.textContent=(err.message||'Evidence preview failed.')+' No preview is attached; '+generateBtn.textContent.trim()+' captures current evidence when you choose it.';
+      errorBox.textContent=(err.message||'Evidence preview failed.')+' No preview is attached. Preview again to review the request.';
       errorBox.hidden=false;
     }).finally(function(){
-      generateBtn.disabled=false;
+      generateBtn.disabled=generateBtn.dataset.review==='true'&&!generateBtn.dataset.snapshot;
       previewBtn.disabled=false;
       previewBtn.textContent=label;
     });
@@ -641,6 +645,8 @@ function aiReplaceSnapshot(id){
 
   function resetDialog(){
     previewID=null;
+    document.getElementById('ai-refine-summary').textContent='';
+    document.getElementById('ai-refine-body').textContent='';
     list.hidden=true;clearChildren(list);
     actionableSection.hidden=true;clearChildren(actionableList);
     observedSection.hidden=true;clearChildren(observedList);
@@ -683,6 +689,10 @@ function aiReplaceSnapshot(id){
   }
 
   function renderPreview(payload){
+    if(!payload.disclosure||!payload.disclosure.body)throw new Error('The exact request is unavailable. Preview again.');
+    document.getElementById('ai-refine-summary').textContent=payload.disclosure.summary;
+    document.getElementById('ai-refine-body').textContent=payload.disclosure.body;
+    document.getElementById('ai-refine-request').open=false;
     var signals=payload.signals||[];
     var items=[
       payload.source==='current_container'?'Current container logs':'Previous logs from the selected failing container',

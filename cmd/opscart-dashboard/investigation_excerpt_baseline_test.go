@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,9 +14,8 @@ import (
 // log_excerpt evidence item -> fake provider. All logs here are synthetic.
 // Each want is the outbound excerpt, including what is dropped as unrelated.
 
-// Credentials and unrelated personal data. Diagnostic endpoints, hostnames and
-// resource identifiers inside a failure's own message are kept by design.
-var seededSensitive = []string{"SEED-PW-1", "sk-live-SEED123", "alice@example.org", "db.internal.example", "SEED-SECRET", "SEED-TOKEN"}
+// Credentials and unrelated personal data. Network identities are aliased.
+var seededSensitive = []string{"SEED-PW-1", "sk-live-SEED123", "alice@example.org", "db.internal.example", "10.1.2.3", "SEED-SECRET", "SEED-TOKEN"}
 
 func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 	const wrapper = "org.example.boot.BeanCreationException: Error creating bean 'veClient' from /etc/app/ve.xml password=SEED-PW-1; nested exception is example.sdk.VeException: Failed to instantiate LibraryContext object"
@@ -30,20 +30,20 @@ func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 			wrapper, springFrame, veWithAllFacts, veFrame, nativeHeaderLn, nativeFrame, "", veNative,
 			"WARN  c.e.app.Pool : retry token=sk-live-SEED123 host=db.internal.example",
 			"ERROR operation=load_profile dependency=profile-api direction=outbound status=503 secret=SEED-SECRET",
-		}, "org.example.boot.BeanCreationException: Error creating bean 'veClient' from /etc/app/ve.xml password=[REDACTED]; nested exception is example.sdk.VeException: Failed to instantiate LibraryContext object\n" +
-			"  at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.initializeBean(AbstractAutowireCapableBeanFactory.java:1786)\n" +
-			"Caused by: example.sdk.VeException: Failed to instantiate LibraryContext object, status code: 571; description: VE_ERROR_CANNOT_VERIFY_CERT\n" +
-			"  at com.acme.ve.LibraryContext.init(LibraryContext.java:88)\n" +
-			"Caused by: example.sdk.VeExceptionNative: C API error stack: /opt/example/lib/libve.so frame 3\n" +
-			"  at example.sdk.VeExceptionNative.<init>(VeExceptionNative.java:23)\n" +
+		}, "BeanCreationException: Error creating bean 'veClient' from /etc/app/[HOST] password=[REDACTED]; nested exception is VeException: Failed to instantiate LibraryContext object\n" +
+			"  at [HOST](AbstractAutowireCapableBeanFactory.java:1786)\n" +
+			"Caused by: VeException: Failed to instantiate LibraryContext object, status code: 571; description: VE_ERROR_CANNOT_VERIFY_CERT\n" +
+			"  at [HOST](LibraryContext.java:88)\n" +
+			"Caused by: [HOST]: C API error stack: /opt/example/lib/[HOST] frame 3\n" +
+			"  at [HOST].<init>(VeExceptionNative.java:23)\n" +
 			"operation=load_profile direction=outbound dependency=profile-api status=503"},
-		// The launcher message, its class name and the nested cause all survive.
+		// The nested cause survives with the same alias as the launcher message.
 		{"missing Java main class", []string{
 			"INFO  password=SEED-PW-1 launching",
 			"Error: Could not find or load main class com.example.missing.Main",
 			"Caused by: java.lang.ClassNotFoundException: com.example.missing.Main",
 			"ERROR operation=heartbeat status=500 token=SEED-TOKEN",
-		}, "Error: Could not find or load main class com.example.missing.Main\nCaused by: java.lang.ClassNotFoundException: com.example.missing.Main\noperation=heartbeat status=500"},
+		}, "Error: Could not find or load main class [HOST]\nCaused by: ClassNotFoundException: [HOST]\noperation=heartbeat status=500"},
 		// The traceback's failing frame (without directories) and the exception message
 		// survive; the password in the message does not.
 		{"python traceback", []string{
@@ -51,22 +51,22 @@ func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 			`  File "/app/main.py", line 10, in <module>`,
 			"ValueError: could not connect to db password=SEED-PW-1",
 		}, "Traceback (most recent call last):\n  File \"main.py\", line 10, in <module>\nValueError: could not connect to db password=[REDACTED]"},
-		// The endpoint survives. The reason after the unquoted password does not,
+		// The port survives. The reason after the unquoted password does not,
 		// since nothing says where that password ends; nor does the stack.
 		{"go panic", []string{
 			"panic: dial 10.1.2.3:5432 password=SEED-PW-1: connection refused",
 			"goroutine 1 [running]:",
 			"main.main()",
-		}, "panic: dial 10.1.2.3:5432 password=[WITHHELD]\n[withheld: credential_boundary_unclear]"},
+		}, "panic: dial [IP]:5432 password=[WITHHELD]\n[withheld: credential_boundary_unclear]"},
 		// Nothing but routine records: no excerpt is sent, only an availability note.
 		{"routine records only", []string{"INFO started", "INFO ready"}, ""},
-		// A logfmt failure and a Node error keep their endpoints; the structured
+		// A logfmt failure and a Node error keep their ports; the structured
 		// failure keeps only its fixed fields, never the password.
 		{"go and node failures", []string{
 			`time=2026-11-30T10:15:00Z level=error msg="dial tcp 10.1.2.3:5432: connect: connection refused" operation=connect_db dependency=orders-db status=503`,
 			"Error: connect ECONNREFUSED 10.1.2.3:5432",
 			"ERROR operation=connect_db direction=outbound dependency=orders-db status=503 password=SEED-PW-1",
-		}, "time=2026-11-30T10:15:00Z level=error msg=\"dial tcp 10.1.2.3:5432: connect: connection refused\" operation=connect_db dependency=orders-db status=503\nError: connect ECONNREFUSED 10.1.2.3:5432\noperation=connect_db direction=outbound dependency=orders-db status=503"},
+		}, "time=2026-11-30T10:15:00Z level=error msg=\"dial tcp [IP]:5432: connect: connection refused\" operation=connect_db dependency=orders-db status=503\nError: connect ECONNREFUSED [IP]:5432\noperation=connect_db direction=outbound dependency=orders-db status=503"},
 	} {
 		for _, previous := range []bool{false, true} {
 			run := "run=current"
@@ -102,7 +102,8 @@ func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 					t.Fatalf("no log excerpt in %s", encoded)
 				}
 				header, body, _ := strings.Cut(excerpt.Details, "\n")
-				if !strings.Contains(header, run) || body != tc.want || len(body) > maxFailureContextBytes {
+				normalized := regexp.MustCompile(`\[(HOST|IP)_[A-Z2-7]{16}\]`).ReplaceAllString(body, "[$1]")
+				if !strings.Contains(header, run) || normalized != tc.want || len(body) > maxFailureContextBytes {
 					t.Errorf("header=%q\nexcerpt=%q\nwant   =%q", header, body, tc.want)
 				}
 				t.Logf("outbound excerpt:\n%s", excerpt.Details)

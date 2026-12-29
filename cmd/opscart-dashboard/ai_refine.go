@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log"
 	"mime"
 	"net/http"
@@ -42,7 +44,7 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 	if !srv.requireReportingClusterForAI(w, cluster) {
 		return
 	}
-	if !srv.permitsLogSignals() {
+	if srv.incidentEvidenceEnabled || !srv.permitsLogSignals() {
 		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
 		return
 	}
@@ -116,7 +118,7 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 	}
 	if gap {
 		entry, ok := srv.aiRuntime.cache.latest(cluster, selector)
-		if !ok || entry.resolvedPodUID != previewEntry.Target.podUID || entry.RuntimeKey != srv.aiRuntime.key() || !srv.permitsCachedAI(entry) || entry.BaseEvidenceHash != capture.Hash ||
+		if !ok || entry.resolvedPodUID != previewEntry.Target.podUID || entry.RuntimeKey != srv.aiRuntime.key() || !srv.permitsCachedAI(entry) || entry.BaseEvidenceHash != capture.Hash || !samePublishedEvidence(entry.BaseCapture.Request, capture.Request) ||
 			entry.IssueIdentity != selection.Identity || entry.ResolvedNamespace != previewEntry.Target.Namespace ||
 			entry.ResolvedPodName != previewEntry.Target.PodName || entry.ResolvedContainerName != previewEntry.Target.ContainerName {
 			writeWarRoomAIErrorWithReason(w, http.StatusGone, aiReasonAnalysisContextExpired, "This investigation context expired. Return to War Room and reopen the current issue.")
@@ -125,7 +127,7 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 	} else {
 		_, currentContainer, targetErr := resolveAILogSignalsTarget(scan, cluster, srv.db, selector)
 		current, captureErr := captureWarRoomAIEvidence(scan, cluster, srv.db, selection)
-		if targetErr != nil || currentContainer != previewEntry.Target.ContainerName || captureErr != nil || current.Hash != capture.Hash || current.Selection.Identity != capture.Selection.Identity {
+		if targetErr != nil || currentContainer != previewEntry.Target.ContainerName || captureErr != nil || !samePublishedEvidence(current.Request, capture.Request) || current.Hash != capture.Hash || current.Selection.Identity != capture.Selection.Identity {
 			writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonIssueChanged, "the issue changed since the preview was captured; request a new preview")
 			return
 		}
@@ -136,24 +138,23 @@ func (srv *server) handleAIRefine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	submission, err := srv.prepareAI(refined)
+	if err != nil || submission.policy != previewEntry.Submission.policy || submission.disclosure != previewEntry.Submission.disclosure {
+		writeWarRoomAIErrorWithReason(w, http.StatusConflict, aiReasonIssueChanged, "The disclosure changed. Request a new preview.")
+		return
+	}
 	if entry, found, current := srv.aiRuntime.cache.get(cluster, selector, refined.Hash, srv.aiRuntime.key()); found && current && entry.resolvedPodUID == previewEntry.Target.podUID && srv.permitsCachedAI(entry) {
 		log.Printf("[%s] ai refinement: completed cache_hit=true", displayName(cluster))
 		writeWarRoomAIJSON(w, http.StatusOK, warRoomAIAPIResponse{Status: "cached", Message: "The current refined analysis is already available."})
 		return
 	}
 
-	// Concurrent or closely-retried identical refinements (same selector,
-	// same stable refined-evidence hash) must share one provider call
-	// rather than each independently racing to call it. aiRefineGroup keys
-	// in-flight work by exactly that pair; a different selector or a
-	// different evidence hash never joins an unrelated call. See
-	// performAIRefine for the shared unit of work itself — it never
-	// touches r (this specific request), so any single waiter's context
-	// canceling only stops that waiter from watching, never the shared
-	// call or any other waiter.
+	// Only join work for the same approved body, provider route and target.
+	// A stable result hash alone can span different exact signal counts.
 	resolvedTarget := previewEntry.Target
-	resultChan := srv.aiRefineGroup.DoChan(aiRefineSingleFlightKey(cluster, selector, refined.Hash+"\x00"+resolvedTarget.podUID), func() (any, error) {
-		return srv.performAIRefine(cluster, selector, selection.Identity, capture, refined, resolvedTarget), nil
+	key := aiRefineSingleFlightKey(cluster, selector, resolvedTarget.podUID, submission)
+	resultChan := srv.aiRefineGroup.DoChan(key, func() (any, error) {
+		return srv.performAIRefine(cluster, selector, selection.Identity, capture, refined, resolvedTarget, previewEntry.Submission), nil
 	})
 	select {
 	case <-r.Context().Done():
@@ -180,11 +181,9 @@ type aiRefineOutcome struct {
 	delivery   string
 }
 
-// aiRefineSingleFlightKey identifies one unit of shareable refine work.
-// Two requests join the same in-flight call only when both the selector
-// and the refined hash including the local target UID match exactly.
-func aiRefineSingleFlightKey(cluster, selector, evidenceHash string) string {
-	return cluster + "\x00" + selector + "\x00" + evidenceHash
+func aiRefineSingleFlightKey(cluster, selector, uid string, s aiSubmission) string {
+	digest := sha256.Sum256([]byte(s.disclosure.Body))
+	return cluster + "\x00" + selector + "\x00" + uid + "\x00" + hex.EncodeToString(s.policy.destination[:]) + hex.EncodeToString(digest[:])
 }
 
 // performAIRefine is the shared unit of work behind aiRefineGroup: exactly
@@ -225,7 +224,7 @@ type aiRefineResolvedTarget struct {
 	IssueType     string
 }
 
-func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base warRoomAICapture, refined warRoomAICapture, resolvedTarget aiRefineResolvedTarget) aiRefineOutcome {
+func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base warRoomAICapture, refined warRoomAICapture, resolvedTarget aiRefineResolvedTarget, submission aiSubmission) aiRefineOutcome {
 	if !srv.aiOperationCooldown.allow(cluster, selector, "refine") {
 		log.Printf("[%s] ai refinement: rejected reason=%s", displayName(cluster), aiReasonCooldown)
 		return aiRefineOutcome{httpStatus: http.StatusTooManyRequests, status: "error", message: "please wait before requesting another refinement", reason: aiReasonCooldown}
@@ -239,7 +238,7 @@ func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base
 	log.Printf("[%s] ai refinement: started", displayName(cluster))
 	sharedCtx, cancel := context.WithTimeout(context.Background(), srv.aiTimeout)
 	defer cancel()
-	response, err := srv.analyzeWithPolicy(sharedCtx, refined.Request)
+	response, err := srv.analyzeWithPolicy(sharedCtx, submission, &submission.disclosure)
 	if err != nil {
 		f := classifyAIFailure(err)
 		logAIFailure(cluster, "ai refinement", f, err)
@@ -253,10 +252,10 @@ func (srv *server) performAIRefine(cluster, selector, issueIdentity string, base
 	entry := warRoomAICacheEntry{
 		ClusterKey: cluster, Selector: selector, EvidenceHash: refined.Hash, BaseEvidenceHash: base.Hash,
 		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: issueIdentity,
-		IncidentEvidence: refined.Request.IncidentInvestigation,
-		Provider:         srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
+		Policy: submission.policy, IncidentEvidence: refined.Request.IncidentInvestigation,
+		Provider: srv.aiRuntime.providerName, Model: srv.aiRuntime.model,
 		EvidenceCaptured: refined.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(), Response: *response,
-		Evidence: refined.Request.Evidence, Refined: true,
+		Evidence: submission.request.Evidence, Refined: true,
 		BaseCapture:       base,
 		resolvedPodUID:    resolvedTarget.podUID,
 		ResolvedNamespace: resolvedTarget.Namespace, ResolvedPodName: resolvedTarget.PodName,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"sync"
 	"time"
 
@@ -32,17 +33,21 @@ const (
 	// v9: incident investigation uses the one-click evidence and proposed repair contract.
 	// v14: response schemas state every field limit, and incident decision
 	// limits are finding 600, action 400 and verify 400 bytes.
-	warRoomAIContractVersion = "warroom-ai-v15"
+	// v16 binds results to the external disclosure policy and provider route.
+	warRoomAIContractVersion = "warroom-ai-v16"
 )
 
 type warRoomAIRuntime struct {
+	aliasKey     [32]byte
 	providerName string
 	model        string
 	cache        *warRoomAICache
 }
 
 func newWarRoomAIRuntime(providerName, model string) *warRoomAIRuntime {
-	return &warRoomAIRuntime{
+	var key [32]byte
+	rand.Read(key[:])
+	return &warRoomAIRuntime{aliasKey: key,
 		providerName: providerName,
 		model:        model,
 		cache:        newWarRoomAICache(warRoomAICacheCapacity, warRoomAICacheTTL, time.Now),
@@ -57,6 +62,7 @@ func (runtime *warRoomAIRuntime) key() string {
 }
 
 type warRoomAICacheEntry struct {
+	Policy     aiPolicy
 	ClusterKey string
 	Selector   string
 	// EvidenceHash is the full analysis-identity hash: the stable evidence

@@ -98,9 +98,8 @@ type investigationAIPageData struct {
 
 	// GenerationEvidence is the exact sanitized evidence a cached result was
 	// generated from (GENERATED/STALE) — never rebuilt from the current
-	// scan. CurrentEvidence is the freshly captured sanitized evidence
-	// available for a not-yet-generated analysis; the template only ever
-	// renders one of the two, and clearly labels which it is showing.
+	// scan. CurrentEvidence keeps the local operational identifiers.
+	// Only the preview and the record of what was sent use external aliases.
 	GenerationEvidence []aianalysis.EvidenceItem
 	// GenerationSnapshot is the previewed snapshot the result was generated from.
 	GenerationSnapshot string
@@ -237,8 +236,12 @@ func (srv *server) handleInvestigationAIPage(w http.ResponseWriter, r *http.Requ
 		// not offered again as a preview; nor is one captured before that result
 		// (a URL left over from an earlier preview), so it cannot become the next
 		// request. Submission still validates any snapshot on its own.
-		if snapshot, found := srv.evidenceSnapshots().get(id, cluster, selector); found && id != data.GenerationSnapshot && (data.Result == nil || snapshot.captured.After(data.resultGenerated)) && snapshot.logTransmission == srv.logTransmission && srv.permitsAIRequest(aianalysis.AnalysisRequest{IncidentInvestigation: snapshot.incident, Evidence: snapshot.evidence()}) {
-			data.Previewed = newPreviewedEvidence(snapshot)
+		if snapshot, found := srv.evidenceSnapshots().get(id, cluster, selector); found && id != data.GenerationSnapshot && (data.Result == nil || snapshot.captured.After(data.resultGenerated)) && srv.currentSubmission(snapshot.submission) {
+			if selection, err := findWarRoomAISelection(scan, cluster, srv.db, selector); err == nil {
+				if capture, err := captureWarRoomAIEvidence(scan, cluster, srv.db, selection); err == nil && snapshot.matches(scan, capture) {
+					data.Previewed = newPreviewedEvidence(snapshot)
+				}
+			}
 		}
 	}
 	renderInvestigationAI(w, data)

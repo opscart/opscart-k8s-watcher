@@ -152,8 +152,9 @@ never start an AI provider request, and the local diagnosis is not added to one.
 - **`signals`** sends fixed categories and counts, only through the separate **Investigate deeper** refinement, which is
   available when incident evidence is off.
 - **`excerpts`** with incident evidence on can add one sanitized log excerpt to the request.
-- **Preview evidence** shows the destination, model and full request body, and makes no provider call. It is optional, so
-  choosing **Investigate** or **Generate** directly also sends a request.
+- **Preview evidence** shows the destination, model and full request body, and makes no provider call. Structured-only generation
+  can run directly. Incident investigations with excerpt sharing enabled require a preview and explicit approval.
+  Signal refinement also shows the complete request before you confirm.
 
 > [!IMPORTANT]
 > Sanitization is best effort. It does not guarantee that every credential, identifier or personal detail is removed.

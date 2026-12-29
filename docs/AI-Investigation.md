@@ -14,6 +14,16 @@ AI Analysis is an optional second opinion on an active finding. It is separate f
 
 Local log analysis does not itself start an AI provider request, and the local diagnosis and the reported reason it shows are not added to one. An AI request selects its own evidence.
 
+The Evidence page, OpsCart Intelligence, supporting evidence and CLI use the local
+diagnostic policy. Enabling AI or changing the log transmission setting does not
+change their treatment of operational identifiers. Local derived diagnostics
+continue to protect recognized credential values. The raw log viewer keeps its
+existing access controls.
+
+**Scan evidence prepared locally** also uses local identifiers. The provider
+preview shows a separate copy with external masking applied. **Evidence used for
+this result** keeps that same provider copy so the citations remain accurate.
+
 ## Settings
 
 | Environment variable | Helm value | Default | Effect |
@@ -33,11 +43,11 @@ With `OPSCART_LOGS_ENABLED=true`:
 |---|---|---|
 | `off` | **Generate** sends the published scan and incident history. No log-derived data. | **Investigate** adds live incident evidence. No log-derived data. |
 | `signals` | As `off`. After an analysis, **Investigate deeper** can send log signals. | As `off`. Signals are not sent and **Investigate deeper** is hidden. |
-| `excerpts` | As `signals`. No excerpt is sent. | **Investigate** can add one sanitized excerpt from one container run. **Investigate deeper** is hidden. |
+| `excerpts` | As `signals`. No excerpt is sent. | **Preview evidence** collects up to one sanitized excerpt from one container run. **Investigate** approves the preview. **Investigate deeper** is hidden. |
 
 With `OPSCART_LOGS_ENABLED=false`, no combination reads or sends logs.
 
-**Signals** are fixed categories, such as a connection refusal or an uncaught exception, with counts and inspection metadata. They contain no log lines. **Investigate deeper** reads the logs and shows the detected signals first, without a provider call. **Refine analysis** then sends them with the existing evidence. An unclassified error marker alone is not enough to refine.
+**Signals** are fixed categories, such as a connection refusal or an uncaught exception, with counts and inspection metadata. They contain no log lines. **Investigate deeper** reads the logs and shows the detected signals first, without a provider call. **Refine analysis** approves the exact request shown in the dialog. Only actionable categories, their counts and fixed inspection metadata accompany the existing evidence. Local unclassified markers and the number of lines inspected are excluded. An unclassified error marker alone is not enough to refine.
 
 **Excerpts** contain sanitized text from the log.
 
@@ -72,27 +82,61 @@ URL path and authorization headers stay private. Preview makes no provider call.
 With incident evidence disabled, preview uses the published scan and incident
 history without fetching live logs.
 
-The preview is optional. Generate or Investigate can still run directly.
-When you submit a preview, an expired snapshot, changed incident episode, changed
-published pod UID or changed provider request requires another preview. A cached
-result may be reused without transmission. This preview covers initial analysis
-and regeneration. The separate log-signal refinement flow has its own controls.
+Structured-only generation and regeneration can run directly. When incident
+excerpts are enabled, preview first, even if no excerpt is available. Review
+the request, then choose **Investigate** or **Investigate again** to approve
+it. The server rejects a direct submission in this mode before reading logs.
+A browser can select an issue and an allowed container run. It cannot supply
+free text or substitute its own evidence.
+
+Initial previews last up to 15 minutes and signal previews up to 5 minutes.
+Eviction or a dashboard restart clears them. Both workflows check the incident
+episode, published pod UID, evidence, disclosure settings, provider route,
+model and exact request body before sending.
+
+A background scan that only advances the age of an unchanged warning event
+keeps the preview valid. The approved request retains the age at capture.
+A new event occurrence, changed count (including a published restart count)
+or other change to the published evidence requires a new preview. Approval
+does not reread logs or substitute a newer container run.
+
+A current cached result may be reused without transmission. Result freshness
+still uses stable evidence, so increments in volatile counters alone may reuse a
+result. **Evidence used for this result** shows what produced it. Results from
+an older disclosure contract, provider configuration or log policy are hidden.
 
 ## Inspect and send incident evidence
 
 1. Open **Evidence → Container logs**. Select the application or init container and choose **Current run** or **Previous run**. Previous logs depend on a prior container run still being available.
 2. Use **Load logs** to inspect the unsanitized Kubernetes response in the dashboard. When excerpt transmission is enabled, use **Evidence to send** to see the sanitized snapshot, including pod state, relevant events, and the selected log excerpt when available. With sharing off, the AI preview contains non-log evidence only. Previewing makes no AI request.
-3. Open **AI Analysis** and choose **Investigate** to send the previewed snapshot. OpsCart reuses that snapshot even if the container restarts. If the snapshot expires, capture another preview. You can also start an investigation directly and let OpsCart select the container and run.
+3. Open **AI Analysis** and choose **Investigate** to approve the previewed snapshot. If a container restarts before the next scan, a valid snapshot still sends only the captured run. Once the scan reports the restart, preview again. You can also select **Preview evidence** on the AI tab to let OpsCart choose the container and run.
 4. Read the **Finding**, **Next check** or **Remediation**, and **Verify**. Use **Evidence used for this result** to inspect the numbered observations and see which ones the result cites. A later preview is identified separately from the evidence used for the displayed finding.
 
 ## What the provider receives
 
 The log read is bounded to the last 200 lines and 256 KiB. The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Sanitization applies before the excerpt enters the evidence snapshot: OpsCart masks values it recognizes as credentials, drops content such as argument lists and object dumps, and withholds text it cannot sanitize.
 
-> [!IMPORTANT]
-> Sanitization is best effort and does not guarantee complete credential removal. A secret made of ordinary words, or in a form OpsCart does not recognize, can remain. Hostnames, resource identifiers and personal information can also remain visible. An operator must still review the outgoing evidence against the disclosure policy for the configured provider.
+The dashboard applies the same disclosure contract to public and private providers. Contract v16 changes the outgoing evidence as follows.
 
-Every request identifies the cluster, namespace, workload and finding, even when it carries no log-derived data. Incident evidence can also name the ConfigMaps, Secrets and volume claims the container refers to. It does not include their contents or environment variable values.
+| Input | Provider evidence |
+|---|---|
+| Cluster, node and Secret references | Investigation-scoped aliases. Secret data, environment values and authorization headers are excluded from the evidence. |
+| Namespace, workload, pod, container, ConfigMap and volume references | Server-resolved, simple Kubernetes names may be sent. Dotted, opaque, sensitive or ambiguous names receive aliases. |
+| IP addresses, DNS names, application, tenant, subscription and other recognized machine identifiers | Aliases when present and identifiable. URL paths and queries in recognized URLs are removed. Earlier sanitization may already have withheld a value. |
+| Diagnostic text | Only a selected, masked excerpt after review. Recognized personal details can cause a whole line to be withheld. Dotted package or logger names can look like hostnames. The projection can retain just the exception class and source basename. |
+| Structured observations | Supported evidence types, fixed summaries and recognized fields only. Unknown reason codes and nonstandard probe paths receive aliases. Unknown evidence formats block generation. |
+
+Aliases are consistent for a given identity and category within the selected issue
+episode during the dashboard process lifetime. Reopening the issue or restarting
+the dashboard changes the aliases. A container restart alone does not.
+The dashboard validates citations against the numbered evidence supplied to the
+provider. These changes leave local diagnosis, raw log access and stored incident
+history unchanged.
+
+> [!IMPORTANT]
+> Review the exact request before approving it. Automatic detection can miss private
+> information in ordinary words, unusual identifiers or resource names. If the text
+> is unsafe, do not approve it. Keep log transmission off when excerpts cannot be reviewed.
 
 Raw log reads are transient. The dashboard holds sanitized preview snapshots temporarily in memory. If the container never started, previous logs are unavailable, or the bounded read yields no shareable excerpt, the investigation can still use pod state and events. For example, a scheduling event and an unavailable volume claim can explain why a pod is Pending before any application logs exist.
 

@@ -125,3 +125,25 @@ func TestEvidencePreviewScanRejectsLogSelection(t *testing.T) {
 		t.Fatal("unexpected scan-only log access")
 	}
 }
+
+// approvedInvestigation exercises both authenticated requests through the mux.
+func approvedInvestigation(t *testing.T, handler http.Handler, target, selector string) *httptest.ResponseRecorder {
+	t.Helper()
+	post := func(endpoint string, form url.Values) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+		request.SetBasicAuth("operator", "test-password")
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.Header.Set("Origin", "http://example.com")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, request)
+		return rec
+	}
+	form := url.Values{"issue": {selector}}
+	preview := post(strings.Replace(target, "ai-analysis", "ai-evidence-preview", 1), form)
+	var result evidencePreviewResponse
+	if preview.Code != 200 || json.Unmarshal(preview.Body.Bytes(), &result) != nil || result.SnapshotID == "" {
+		t.Fatalf("preview failed: %d %s", preview.Code, preview.Body.String())
+	}
+	form.Set("snapshot", result.SnapshotID)
+	return post(target, form)
+}

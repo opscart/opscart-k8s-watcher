@@ -79,3 +79,18 @@ func TestInspectionCommandsDeduplicatesAtRender(t *testing.T) {
 		t.Fatalf("duplicate commands not removed:\n%s", buf.String())
 	}
 }
+
+func TestEmergencyLocalDiagnosticIdentifiers(t *testing.T) {
+	const message = "org.example.broker.DestinationNotFoundException at org.example.broker.Client.resolve(Client.java:210) on broker.example.test:5672 (192.0.2.40)"
+	issues := []enrichedIssue{{EmergencyIssue: models.EmergencyIssue{
+		Severity: "critical", Resource: "pod", Namespace: "payments", Name: "trace-lab-1796224596",
+		Container: "trace", Reason: "CrashLoopBackOff", Message: message,
+	}}}
+	var buf bytes.Buffer
+	printEmergencyIssuesEnrichedWithNextSteps(&buf, issues, "prod-west", true)
+	for _, want := range []string{"payments/trace-lab-1796224596", message, "kubectl --context prod-west logs trace-lab-1796224596 -n payments -c trace --previous"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("local output missing %q: %s", want, buf.String())
+		}
+	}
+}

@@ -1,0 +1,211 @@
+package main
+
+import (
+	"net/netip"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
+)
+
+// Excerpts have already passed failure selection, credential removal and
+// logsignal's outbound vocabulary. Protect network and application identities
+// here, across all selected lines, including structured records and frames.
+var (
+	diagnosticSuffix = regexp.MustCompile(` \[status_code=[0-9]{1,5} error=[A-Z][A-Z0-9_]{1,79}\]$`)
+	personalData     = regexp.MustCompile(`(?i)\b(?:full[_ -]?name|first[_ -]?name|last[_ -]?name|ssn|social security|phone|address|dob|date of birth|passport|card[_ -]?number|owner|user|customer|username|email)\b["']?\s*(?:[=:]|is\s)|[^\s@]+@[^\s@]+`)
+	machineID        = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,}|[0-9]{10,}`)
+	labeledID        = regexp.MustCompile(`(?i)\b((?:(?:azure_|aws_)?(?:client|app(?:lication)?|tenant|directory|subscription|account|principal|user|customer|object|service[_ -]?principal)(?:[_ -]?id)?|cluster|secret[_ -]?(?:name|ref)|host(?:name)?|server|email|phone|username|owner|full[_ -]?name)["']?\s*(?:[=:]\s*|\bis\s+)|(?:client|app(?:lication)?|tenant|subscription|account|principal)[_ -]?id\s+|(?:tenant|subscription|cluster|secret)\s+|(?:subscriptions|tenants|applications|resourcegroups)/)["']?([\pL\pN\pM_@.+%:/-]+)`)
+	networkURL       = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s"'<>()]+|[?#][^\s"'<>]*=[^\s"'<>]*`)
+	// Include IPv4-mapped IPv6, bracketed IPv6 and addresses with zones.
+	networkToken   = regexp.MustCompile(`[0-9a-fA-F:.]*:[0-9a-fA-F:.]*:[0-9a-fA-F:.]+(?:%[\w.-]+)?|[\pL\pN_+-]+(?:[.。．][\pL\pN_+-]+)*`)
+	numericPort    = regexp.MustCompile(`^[0-9]{1,5}$`)
+	singleEndpoint = regexp.MustCompile(`(?:^|[^\pL\pN._+-])([0-9]*[\pL_][\pL\pN_-]*):[0-9]{1,5}\b`)
+	frameLocation  = regexp.MustCompile(`^:[0-9]+(?::[0-9]+)?\)`)
+	sourceFileName = regexp.MustCompile(`^[\w-]+\.(?:py|js|ts|go|rb|java|cs|rs|php|cpp)$`)
+	exceptionName  = regexp.MustCompile(`^[A-Z][a-zA-Z0-9]*(?:Error|Exception|Failure|Fault)$`)
+)
+
+// Learn identifiers before rendering any line, including references preceding
+// their label. A log identifier need not be a valid Kubernetes name.
+func (p externalPolicy) protectIdentifiers(body string) {
+	for _, m := range labeledID.FindAllStringSubmatch(body, -1) {
+		if m[0] == "secret expired" {
+			continue
+		}
+		value, kind, _ := p.labeledValue(m[1], m[2])
+		p.protect(value, kind)
+	}
+	for _, m := range singleEndpoint.FindAllStringSubmatch(body, -1) {
+		if p.protected[strings.ToLower(m[1])] == "" {
+			p.protect(m[1], "HOST")
+		}
+	}
+	for _, address := range networkURL.FindAllString(body, -1) {
+		host := urlHost(address)
+		if host != "" && p.protected[strings.ToLower(host)] == "" && identifierKind(host) != "IP" {
+			p.protect(host, "HOST")
+		}
+	}
+}
+
+func urlHost(address string) string {
+	_, rest, ok := strings.Cut(address, "://")
+	if !ok {
+		return ""
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	host := rest[strings.LastIndexByte(rest, '@')+1:]
+	if addr, err := netip.ParseAddrPort(host); err == nil {
+		return addr.Addr().String()
+	}
+	if strings.Count(host, ":") == 1 {
+		host, _, _ = strings.Cut(host, ":")
+	}
+	return strings.Trim(host, "[]")
+}
+
+func (p externalPolicy) labeledValue(label, value string) (string, string, string) {
+	kind, suffix := labelKind(label), ""
+	// A sentence or error separator following the value is not part of
+	// the identifier used to match a later bare reference.
+	if _, err := netip.ParseAddr(value); err != nil {
+		trimmed := strings.TrimRight(value, ".:")
+		value, suffix = trimmed, value[len(trimmed):]
+	}
+	if host, port, ok := strings.Cut(value, ":"); ok && numericPort.MatchString(port) &&
+		(kind == "HOST" || identifierKind(host) != "") {
+		value, suffix = host, ":"+port+suffix
+	}
+	if protected := p.protected[strings.ToLower(value)]; protected != "" {
+		kind = protected
+	} else if found := identifierKind(value); found != "" {
+		kind = found
+	}
+	return value, kind, suffix
+}
+
+func labelKind(label string) string {
+	k := strings.ToLower(label)
+	switch {
+	case strings.HasPrefix(k, "host"), strings.HasPrefix(k, "server"):
+		return "HOST"
+	case strings.HasPrefix(k, "cluster"):
+		return "CLUSTER"
+	case strings.HasPrefix(k, "secret"):
+		return "SECRET"
+	default:
+		return "ID"
+	}
+}
+
+func (p externalPolicy) failureContext(data []byte) failureContext {
+	return selectedFailureContext(data, p.machineIdentifiers)
+}
+
+// Replace machine identifiers before fitting the selected lines to the excerpt budget.
+func (p externalPolicy) machineIdentifiers(line string) string {
+	return machineID.ReplaceAllStringFunc(line, func(value string) string {
+		return p.alias("ID", value)
+	})
+}
+
+func identifierKind(s string) string {
+	if _, err := netip.ParseAddr(strings.Trim(s, "[]")); err == nil {
+		return "IP"
+	}
+	if strings.ContainsAny(s, ".。．") || strings.EqualFold(s, "localhost") {
+		return "HOST"
+	}
+	if machineID.MatchString(s) {
+		return "ID"
+	}
+	return ""
+}
+
+func (p externalPolicy) excerpt(body string) string {
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		if strings.IndexFunc(line, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+			lines[i] = "[WITHHELD]"
+			continue
+		}
+		line = networkURL.ReplaceAllStringFunc(line, func(url string) string {
+			host := urlHost(url)
+			if host == "" {
+				return "[query omitted]"
+			}
+			if protected := p.protected[strings.ToLower(host)]; protected != "" {
+				return p.alias(protected, host)
+			}
+			if identifierKind(host) == "IP" {
+				return p.alias("IP", host)
+			}
+			return p.alias("HOST", host)
+		})
+		if personalData.MatchString(line) {
+			lines[i] = "[WITHHELD]"
+			continue
+		}
+		// Re-parsing a canonical request as prose can mistake acquire_token
+		// for a credential label and withhold the dependency and HTTP status.
+		// Only an exact round trip through the existing request grammar qualifies.
+		fields, ok := logsignal.LeadingFields(line)
+		request, valid := logsignal.NewRequest(fields)
+		if !ok || !valid || request.String() != line {
+			// A verified status may have been appended after a withheld credential.
+			suffix := diagnosticSuffix.FindString(line)
+			line, _ = logsignal.RedactCredentials(strings.TrimSuffix(line, suffix))
+			line += suffix
+		}
+		line = labeledID.ReplaceAllStringFunc(line, func(m string) string {
+			// This is fixed diagnostic vocabulary in logsignal.SecretExpiredDetail.
+			if m == "secret expired" {
+				return m
+			}
+			parts := labeledID.FindStringSubmatch(m)
+			value, kind, suffix := p.labeledValue(parts[1], parts[2])
+			return parts[1] + p.alias(kind, value) + suffix
+		})
+		lines[i] = p.maskTokens(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (p externalPolicy) maskTokens(line string) string {
+	var out strings.Builder
+	last := 0
+	for _, at := range networkToken.FindAllStringIndex(line, -1) {
+		start, end := at[0], at[1]
+		token := line[start:end]
+		replacement := token
+		switch {
+		case p.protected[strings.ToLower(token)] != "":
+			replacement = p.alias(p.protected[strings.ToLower(token)], token)
+		case strings.Contains(token, ":") && (strings.Count(token, ":") > 2 || strings.Contains(token, "::") || strings.Contains(token, ".")):
+			replacement = p.alias("IP", token)
+		case strings.Contains(token, "."):
+			// Keep only source basenames in a recognized frame position. A dotted
+			// logger, package or exception prefix could also be an internal domain.
+			name := token[strings.LastIndexByte(token, '.')+1:]
+			switch {
+			case sourceFileName.MatchString(token) && (strings.HasSuffix(line[:start], "(") && frameLocation.MatchString(line[end:]) || strings.HasSuffix(line[:start], "File \"")):
+			case exceptionName.MatchString(name):
+				replacement = name
+			default:
+				replacement = p.alias(identifierKind(token), token)
+			}
+		case identifierKind(token) != "":
+			replacement = p.alias(identifierKind(token), token)
+		case sensitiveName.MatchString(token) && strings.Contains(token, "-"):
+			replacement = p.alias("RESOURCE", token)
+		}
+		out.WriteString(line[last:start])
+		out.WriteString(replacement)
+		last = end
+	}
+	return out.String() + line[last:]
+}

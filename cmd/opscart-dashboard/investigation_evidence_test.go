@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"net/url"
+
 	"strings"
 	"testing"
 
@@ -25,7 +25,7 @@ func TestFirstInvestigationProviderEvidence(t *testing.T) {
 		{"readiness", "ProbeFailure", "ERROR operation=load_catalog direction=outbound dependency=mock-catalog method=GET route=/v1/catalog status=404 token=private-sentinel", "app", false, []string{"probe=readiness; probe_http_status=503", "direction=outbound", "route=/v1/catalog status=404", "run=current"}},
 		{"lost previous logs", "CrashLoopBackOff", "", "app", true, []string{"run=previous", "empty_log_stream"}},
 		{"blocked storage", "PodStartupBlocked", "", "", false, []string{"claim=data", "source_unavailable=not_found", "container_status_not_observed"}},
-		{"failed init", "PodStartupBlocked", "Caused by: java.net.ConnectException: connection failed password=private-sentinel", "setup", true, []string{"container=setup; run=previous", "java.net.ConnectException: connection failed password=[REDACTED]"}},
+		{"failed init", "PodStartupBlocked", "Caused by: java.net.ConnectException: connection failed password=private-sentinel", "setup", true, []string{"container=setup; run=previous", "ConnectException: connection failed password=[REDACTED]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scan, db, pod := aiLogSignalsCrashFixture("prod", 0, false, false, 0)
@@ -72,7 +72,7 @@ func TestFirstInvestigationProviderEvidence(t *testing.T) {
 			if len(selections) != 1 {
 				t.Fatalf("active selections: %d", len(selections))
 			}
-			r := aiFormPost(t, srv.handleWarRoomAIAnalysis, "/api/warroom/ai-analysis?cluster=prod", url.Values{"issue": {selections[0].Selector}}, "http://example.com")
+			r := approvedInvestigation(t, srv.newMux(), "/api/warroom/ai-analysis?cluster=prod", selections[0].Selector)
 			if r.Code != 200 || provider.calls != 1 || !provider.requests[0].IncidentInvestigation {
 				t.Fatalf("first investigation HTTP %d: %s; calls=%d", r.Code, r.Body.String(), provider.calls)
 			}

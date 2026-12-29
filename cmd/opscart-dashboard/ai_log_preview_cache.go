@@ -32,6 +32,7 @@ const (
 // analysis capture and server-resolved identity. It contains no log bytes
 // or log-derived free-form strings.
 type aiLogSignalsPreviewEntry struct {
+	Submission      aiSubmission
 	LogTransmission aianalysis.LogTransmission
 	ClusterKey      string
 	Selector        string
@@ -87,6 +88,7 @@ func (cache *aiLogSignalsPreviewCache) put(entry aiLogSignalsPreviewEntry) (stri
 	cache.pruneExpired(now)
 	entry.expiresAt = now.Add(cache.ttl)
 	entry.Base.Request.Evidence = cloneEvidenceItems(entry.Base.Request.Evidence)
+	entry.Submission.request.Evidence = cloneEvidenceItems(entry.Submission.request.Evidence)
 	entry.Base.StableEvidence = cloneEvidenceItems(entry.Base.StableEvidence)
 	entry.Preview.Signals = append([]logSignalCount(nil), entry.Preview.Signals...)
 	cache.sequence++
@@ -125,6 +127,7 @@ func (cache *aiLogSignalsPreviewCache) get(id string) (aiLogSignalsPreviewEntry,
 	entry.accessed = cache.sequence
 	cache.entries[id] = entry
 	entry.Base.Request.Evidence = cloneEvidenceItems(entry.Base.Request.Evidence)
+	entry.Submission.request.Evidence = cloneEvidenceItems(entry.Submission.request.Evidence)
 	entry.Base.StableEvidence = cloneEvidenceItems(entry.Base.StableEvidence)
 	entry.Preview.Signals = append([]logSignalCount(nil), entry.Preview.Signals...)
 	return entry, true

@@ -92,9 +92,17 @@ func TestF14ReviewSignalsOnly(t *testing.T) {
 				item, _ = logSignalsEvidenceItem(p)
 			}
 			provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
-			srv := &server{aiProvider: provider, logsEnabled: true, logTransmission: aianalysis.LogTransmissionSignals}
-			req := aianalysis.AnalysisRequest{Evidence: []aianalysis.EvidenceItem{item}}
-			_, err := srv.analyzeWithPolicy(t.Context(), req)
+			scan, db, pod := aiLogSignalsCrashFixture("prod", 4, true, false, 0)
+			srv, _, _ := newAILogSignalsTestServer("prod", scan, db, provider, pod)
+			c, err := captureWarRoomAIEvidence(scan, "prod", db, collectWarRoomAISelections(scan, "prod", db)[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Request.Evidence = append(c.Request.Evidence, item)
+			submission, err := srv.prepareAI(c)
+			if err == nil {
+				_, err = srv.analyzeWithPolicy(t.Context(), submission, &submission.disclosure)
+			}
 			if scenario == "good" {
 				if err != nil || provider.callCount() != 1 {
 					t.Fatalf("valid signal rejected: %v", err)

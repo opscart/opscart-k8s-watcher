@@ -28,7 +28,7 @@ type warRoomAIPodEvidenceIndex struct {
 }
 
 type warRoomAIPodEvidence struct {
- uid string
+	uid               string
 	phase             string
 	containers        []warRoomAIContainerEvidence
 	warningEvents     []warRoomAIWarningEventEvidence
@@ -77,8 +77,8 @@ func buildWarRoomAIPodEvidenceIndex(
 			continue
 		}
 		index.pods[pod.Namespace+"/"+pod.Name] = warRoomAIPodEvidence{
-			uid: string(pod.UID),
- phase: warRoomAIPodPhase(pod.Status.Phase),
+			uid:        string(pod.UID),
+			phase:      warRoomAIPodPhase(pod.Status.Phase),
 			containers: buildWarRoomAIContainerEvidence(pod),
 		}
 	}
@@ -254,8 +254,10 @@ func appendWarRoomAIPodEvidence(set *warRoomAIEvidenceSet, index *warRoomAIPodEv
 	}
 	for _, event := range pod.warningEvents {
 		age := "unknown"
+		var observedAt time.Time
 		if event.observedAtKnown && index.capturedAtNanos >= event.observedAtNanos {
 			age = strconv.FormatInt((index.capturedAtNanos-event.observedAtNanos)/int64(time.Second), 10)
+			observedAt = time.Unix(0, event.observedAtNanos).UTC()
 		}
 		// Stable identity is the event's reason alone: a repeat of the same
 		// warning (count climbing) or the passage of time (age_seconds, or
@@ -265,8 +267,9 @@ func appendWarRoomAIPodEvidence(set *warRoomAIEvidenceSet, index *warRoomAIPodEv
 		// tracked warning events may change the stable hash.
 		set.appendStable(aianalysis.EvidenceItem{
 			Type: aianalysis.EvidenceEvent, Summary: "Warning Event observation",
-			PodEventKey: event.eventKey,
-			Details: fmt.Sprintf("reason=%s; count=%s; age_seconds=%s", event.reason, event.count, age),
+			PodEventKey:     event.eventKey,
+			EventObservedAt: observedAt,
+			Details:         fmt.Sprintf("reason=%s; count=%s; age_seconds=%s", event.reason, event.count, age),
 		}, fmt.Sprintf("reason=%s", event.reason))
 	}
 }

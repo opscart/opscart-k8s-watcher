@@ -37,6 +37,8 @@ func TestIncidentEventMerge(t *testing.T) {
 			var pv evidencePreviewResponse
 			if mode == "preview" {
 				pv = h.preview(t)
+			} else {
+				h.srv.logTransmission = aianalysis.LogTransmissionOff
 			}
 			if r := h.investigate(pv.SnapshotID); r.Code != http.StatusOK || h.provider.calls != 1 {
 				t.Fatalf("status %d, calls %d", r.Code, h.provider.calls)

@@ -20,7 +20,7 @@ import (
 
 // investigationFocus is the operator's explicit choice on the Evidence page: which
 // container's log, and its current or previous run. The zero value keeps the
-// automatic selection the one-click flow has always used.
+// automatic container and run selection.
 type investigationFocus struct {
 	Container string
 	Run       string // "", "current" or "previous"
@@ -67,11 +67,11 @@ func (srv *server) collectInvestigationEvidence(ctx context.Context, cluster str
 // reports; it is never replaced by a different container or run.
 func (srv *server) collectInvestigationEvidenceFor(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus) ([]aianalysis.EvidenceItem, error) {
 	var focusErr error
-	items := srv.collectEvidence(ctx, cluster, scan, capture, focus, &focusErr)
+	items := srv.collectEvidence(ctx, cluster, scan, capture, focus, failureContextExcerpt, &focusErr)
 	return items, focusErr
 }
 
-func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus, focusErr *error) []aianalysis.EvidenceItem {
+func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *clusterScan, capture warRoomAICapture, focus investigationFocus, renderExcerpt func([]byte) failureContext, focusErr *error) []aianalysis.EvidenceItem {
 	issue := capture.Selection.Issue
 	kind := store.CanonicalIssueType(issue.Type)
 	if issue.IsNode || (!logSignalsSupportedIssueType(issue) && kind != store.IssuePodStartupBlocked) {
@@ -116,7 +116,7 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "source_unavailable=no_unambiguous_container"})
 	}
 	config := targetConfiguration(target, pod)
-	if owner := metav1.GetControllerOf(pod); owner != nil {
+	if owner := metav1.GetControllerOf(pod); owner != nil && !strings.ContainsAny(owner.Kind+owner.Name, ";=\r\n") {
 		config += "; pod_controller=" + owner.Kind + "/" + owner.Name
 	}
 	for _, init := range pod.Spec.InitContainers {
@@ -171,7 +171,7 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 	if len(data) == 0 {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=empty_log_stream", ContainerOutput: true})
 	}
-	excerpt := failureContextExcerpt(data).Text
+	excerpt := renderExcerpt(data).Text
 	if excerpt == "" {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=no_shareable_diagnostic_excerpt", ContainerOutput: true})
 	}

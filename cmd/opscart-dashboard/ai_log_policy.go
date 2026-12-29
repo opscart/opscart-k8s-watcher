@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
@@ -44,16 +43,8 @@ func (srv *server) permitsAIRequest(req aianalysis.AnalysisRequest) bool {
 	return true
 }
 
-// analyzeWithPolicy is the final dashboard boundary shared by every provider.
-func (srv *server) analyzeWithPolicy(ctx context.Context, req aianalysis.AnalysisRequest) (*aianalysis.AnalysisResponse, error) {
-	if !srv.permitsAIRequest(req) {
-		return nil, errAILogTransmissionBlocked
-	}
-	return srv.aiProvider.Analyze(ctx, req)
-}
-
 func (srv *server) permitsCachedAI(entry warRoomAICacheEntry) bool {
-	if entry.Refined && !srv.permitsLogSignals() {
+	if entry.RuntimeKey != srv.aiRuntime.key() || entry.Policy != srv.disclosurePolicy() || entry.IncidentEvidence != srv.incidentEvidenceEnabled || entry.Refined && !srv.permitsLogSignals() {
 		return false
 	}
 	return srv.permitsAIRequest(aianalysis.AnalysisRequest{

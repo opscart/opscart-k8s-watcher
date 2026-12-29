@@ -192,7 +192,7 @@ func TestWarRoomAISelectionIsServerResolvedAndClusterIsolated(t *testing.T) {
 		t.Fatalf("generation status=%d calls=%d body=%s", recorder.Code, provider.callCount(), recorder.Body.String())
 	}
 	request := provider.lastRequest()
-	if request.Cluster != "prod" || request.Evidence[1].Details != "restart_count=17; resource_age_days=3" {
+	if !strings.HasPrefix(request.Cluster, "[CLUSTER_") || request.Evidence[1].Details != "restart_count=17; resource_age_days=3" {
 		t.Fatalf("provider received anything other than server-resolved prod evidence: %+v", request)
 	}
 
@@ -216,8 +216,8 @@ func TestWarRoomAIDefaultClusterUsesNonemptyProviderIdentity(t *testing.T) {
 	if recorder.Code != http.StatusOK || provider.callCount() != 1 {
 		t.Fatalf("default-cluster generation status=%d calls=%d body=%s", recorder.Code, provider.callCount(), recorder.Body.String())
 	}
-	if got := provider.lastRequest().Cluster; got != "current-context" {
-		t.Fatalf("provider cluster identity = %q, want current-context", got)
+	if got := provider.lastRequest().Cluster; !strings.HasPrefix(got, "[CLUSTER_") {
+		t.Fatalf("provider cluster identity = %q, want cluster alias", got)
 	}
 }
 

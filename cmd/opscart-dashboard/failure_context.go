@@ -35,12 +35,15 @@ type contextLine struct {
 // failureContextExcerpt turns the bounded read into the sanitized excerpt, or an
 // empty context when nothing shareable was found.
 func failureContextExcerpt(data []byte) failureContext {
+	return selectedFailureContext(data, logsignal.NewSanitizer().Identifiers)
+}
+
+func selectedFailureContext(data []byte, identifiers func(string) string) failureContext {
 	if len(data) > int(investigationLogMaxBytes) {
 		return failureContext{}
 	}
 	selection := selectFailureBlocks(data)
 	source := strings.Split(string(data), "\n")
-	identifiers := logsignal.NewSanitizer() // consistent within this one excerpt
 	var out failureContext
 	reasons := map[string]bool{}
 	note := func(found []string) {
@@ -59,7 +62,7 @@ func failureContextExcerpt(data []byte) failureContext {
 		lines = append(lines, blockContext(block, source, note)...)
 	}
 	for i := range lines {
-		lines[i].text = identifiers.Identifiers(lines[i].text)
+		lines[i].text = identifiers(lines[i].text)
 	}
 	lines = fitContext(lines, &out)
 	for _, line := range lines {

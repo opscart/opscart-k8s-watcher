@@ -57,7 +57,11 @@ diagnosis, not the log. The log viewer shows the log unsanitized.
 
 AI Analysis is off by default. When it is enabled, a request goes to the
 configured provider only when an operator asks for one. The log transmission
-and incident evidence settings limit what it can carry. Sanitization is best
+and incident evidence settings limit what it can carry. Public and private
+providers share the same server-side disclosure rules. Safe Kubernetes names
+can leave the cluster. Cluster identities and Secret references receive aliases.
+Incident investigations with excerpt sharing enabled and all signal refinements
+require review and approval of a specific request. Sanitization is best
 effort and does not guarantee complete credential removal, so operators must
 review outgoing evidence. See
 [AI investigation](AI-Investigation.md#how-the-settings-combine).

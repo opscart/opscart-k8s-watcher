@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -238,24 +239,25 @@ func aiLogSignalsErrorResponse(err error) (status int, reason, message string) {
 }
 
 // aiLogSignalsPreviewResponse is the exact wire shape returned to the
-// browser: the opaque preview ID plus the safe preview fields only.
+// browser. Actionable previews include the exact proposed provider request.
 // ActionableSignalCount and CanRefine are computed here, server-side, from
 // the fixed actionable-category policy (logSignalIsActionable,
 // ai_log_signals.go) — the browser must treat them as authoritative and
 // never independently re-derive whether refinement is allowed.
 type aiLogSignalsPreviewResponse struct {
-	Status                string           `json:"status"`
-	PreviewID             string           `json:"preview_id"`
-	Source                string           `json:"source"`
-	ContainerRole         string           `json:"container_role"`
-	LinesInspected        int              `json:"lines_inspected"`
-	LinesRequested        int64            `json:"lines_requested"`
-	ByteLimit             int64            `json:"byte_limit"`
-	BytesReceived         int              `json:"bytes_received"`
-	RawLinesIncluded      int              `json:"raw_lines_included"`
-	Signals               []logSignalCount `json:"signals"`
-	ActionableSignalCount int              `json:"actionable_signal_count"`
-	CanRefine             bool             `json:"can_refine"`
+	Disclosure            *aianalysis.RequestPreview `json:"disclosure,omitempty"`
+	Status                string                     `json:"status"`
+	PreviewID             string                     `json:"preview_id"`
+	Source                string                     `json:"source"`
+	ContainerRole         string                     `json:"container_role"`
+	LinesInspected        int                        `json:"lines_inspected"`
+	LinesRequested        int64                      `json:"lines_requested"`
+	ByteLimit             int64                      `json:"byte_limit"`
+	BytesReceived         int                        `json:"bytes_received"`
+	RawLinesIncluded      int                        `json:"raw_lines_included"`
+	Signals               []logSignalCount           `json:"signals"`
+	ActionableSignalCount int                        `json:"actionable_signal_count"`
+	CanRefine             bool                       `json:"can_refine"`
 }
 
 // handleAILogSignalsPreview implements POST /api/investigation/ai/log-signals/preview.
@@ -277,7 +279,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		writeWarRoomAIError(w, http.StatusServiceUnavailable, "AI analysis is disabled")
 		return
 	}
-	if !srv.permitsLogSignals() {
+	if srv.incidentEvidenceEnabled || !srv.permitsLogSignals() {
 		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
 		return
 	}
@@ -460,6 +462,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 		preview.Source = aiLogSignalsSourceCurrentContainer
 	}
 	actionableCount := actionableLogSignalCount(preview.Signals)
+	var disclosure *aianalysis.RequestPreview
 	previewID := ""
 	if actionableCount > 0 {
 		var base warRoomAICapture
@@ -482,7 +485,18 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 				return
 			}
 		}
-		previewID, err = srv.aiLogSignalsPreviewCache.put(aiLogSignalsPreviewEntry{
+		refined, err := appendLogSignalsEvidence(base, preview)
+		if err != nil {
+			writeWarRoomAIError(w, http.StatusUnprocessableEntity, "refined evidence exceeds analysis limits")
+			return
+		}
+		submission, err := srv.prepareAI(refined)
+		if err != nil {
+			writeWarRoomAIError(w, http.StatusUnprocessableEntity, "refined request cannot be previewed")
+			return
+		}
+		disclosure = &submission.disclosure
+		previewID, err = srv.aiLogSignalsPreviewCache.put(aiLogSignalsPreviewEntry{Submission: submission,
 			LogTransmission: srv.logTransmission,
 			ClusterKey:      cluster, Selector: selector, EpisodeKey: episodeKey,
 			Container: containerName, Preview: preview, Base: base,
@@ -503,7 +517,7 @@ func (srv *server) handleAILogSignalsPreview(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(aiLogSignalsPreviewResponse{
-		Status: "ok", PreviewID: previewID,
+		Disclosure: disclosure, Status: "ok", PreviewID: previewID,
 		Source: preview.Source, ContainerRole: preview.ContainerRole,
 		LinesInspected: linesInspected, LinesRequested: preview.LinesRequested, ByteLimit: preview.ByteLimit,
 		BytesReceived: preview.BytesReceived, RawLinesIncluded: preview.RawLinesIncluded,

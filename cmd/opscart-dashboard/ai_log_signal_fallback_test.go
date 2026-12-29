@@ -44,7 +44,7 @@ func aiLogSignalsSeedGeneratedEntry(t *testing.T, srv *server, cluster, selector
 	if namespace == "" || podName == "" || containerName == "" {
 		t.Fatalf("setup: expected a resolvable log-signals target for %q", selector)
 	}
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{
+	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
 		ClusterKey: cluster, Selector: selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
 		RuntimeKey: srv.aiRuntime.key(), IssueIdentity: selection.Identity,
 		Provider: "openai", Model: "synthetic-model",

@@ -172,7 +172,7 @@ func warRoomAIEvidenceItems(scan *clusterScan, issue warRoomIssue) ([]aianalysis
 	return evidence.items, err
 }
 
-func warRoomAIEvidenceForIssue(scan *clusterScan, issue warRoomIssue) (warRoomAIEvidenceSet, error) {
+func selectedIssueDetails(issue warRoomIssue) string {
 	identityDetails := fmt.Sprintf("resource_kind=%s; resource_name=%s", issue.WorkloadKind, issue.WorkloadName)
 	if !issue.IsNode && !isNamespaceFinding(issue) {
 		identityDetails += "; focus_pod=" + issue.Resource
@@ -183,9 +183,13 @@ func warRoomAIEvidenceForIssue(scan *clusterScan, issue warRoomIssue) (warRoomAI
 	if issue.Container != "" {
 		identityDetails += "; container=" + issue.Container
 	}
+	return identityDetails
+}
+
+func warRoomAIEvidenceForIssue(scan *clusterScan, issue warRoomIssue) (warRoomAIEvidenceSet, error) {
 	evidence := warRoomAIEvidenceSet{}
 	evidence.append(aianalysis.EvidenceItem{
-		Type: aianalysis.EvidenceObservation, Summary: "Selected issue identity", Details: identityDetails,
+		Type: aianalysis.EvidenceObservation, Summary: "Selected issue identity", Details: selectedIssueDetails(issue),
 	})
 
 	canonicalType := store.CanonicalIssueType(issue.Type)

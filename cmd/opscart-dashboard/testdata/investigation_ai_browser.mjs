@@ -148,8 +148,8 @@ try {
   check('not generated: readable status and one primary action', s.status === 'NOT_GENERATED' && s.label === 'Not generated' &&
     s.before && s.preview && s.gen === 'Investigate' && s.actionsInBefore && s.panelHidden, JSON.stringify(s).slice(0, 300));
   check('before generation states provider, model and excerpt policy', /openai with model fixture-model/.test(s.text) &&
-    /sanitized excerpt from the selected container run/.test(s.text) && /hosts, identifiers and personal data/.test(s.text) &&
-    /makes no provider call/.test(s.text) && !/approv/i.test(s.text), s.text.slice(0, 600));
+    /sanitized excerpt from the selected container run/.test(s.text) && /sensitive data that automatic masking may miss/.test(s.text) &&
+    /makes no provider call/.test(s.text) && /choose Investigate to approve/.test(s.text), s.text.slice(0, 600));
   check('no AI, log or provider request on page load', (await calls()) === 0 && (await logReads('excerpts')) === 0 &&
     !requests.some(r => /\/api\/(warroom\/ai-|investigation\/(ai|logs))/.test(r.path)), JSON.stringify(requests.filter(r => r.path.startsWith('/api'))));
   await shot('ai-01-before');
@@ -169,7 +169,7 @@ try {
       text: document.querySelector('main').innerText };`);
   check('preview by keyboard reveals and focuses Evidence to send', s.focus === 'ai-preview-heading' && s.snapshot.length === 32, JSON.stringify([s.focus, s.snapshot]));
   check('preview names provider, disclosed destination, model and capture time', s.provider === 'openai' && s.dest === provider &&
-    s.model === 'fixture-model' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s.captured) && /Cluster east · Namespace payments/.test(s.identity),
+    s.model === 'fixture-model' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s.captured) && /Cluster \[CLUSTER_[A-Z2-7]+\] · Namespace payments/.test(s.identity),
     JSON.stringify([s.provider, s.dest, s.model, s.captured, s.identity]));
   check('loopback development transport is warned about', /unencrypted loopback HTTP/.test(s.identity), s.identity);
   check('selected evidence is numbered and the excerpt is open for review', s.items.length >= 3 && /^\[1\] /.test(s.items[0]) &&
@@ -273,7 +273,7 @@ try {
     hidden: document.getElementById('ai-evidence-preview').hidden, disabled: document.getElementById('ai-generate').disabled };`);
   check('an invalid snapshot is rejected as not sent, cleared and not retried', s.status === 'GENERATED' && s.label === 'Generated' &&
     /^Latest attempt failed at .+: The preview expired or the target changed\. Preview the evidence again\. This attempt sent nothing to the provider\. The result below/.test(s.error) &&
-    !s.snapshot && !/snapshot=/.test(s.url) && s.hidden && !s.disabled && (await calls()) === c.calls, JSON.stringify(s).slice(0, 400));
+    !s.snapshot && !/snapshot=/.test(s.url) && s.hidden && s.disabled && (await calls()) === c.calls, JSON.stringify(s).slice(0, 400));
   await shot('ai-06-error-expired', false);
   await js(`document.getElementById('ai-preview-evidence').click();`);
   await until(`!document.getElementById('ai-evidence-preview').hidden`);
@@ -306,9 +306,14 @@ try {
   await scanChange('excerpts', 'reset');
 
   // ── Remediation, sanitized errors, hostile model text ──
+  const review = async () => {
+    await js(`document.getElementById('ai-preview-evidence').click();`);
+    await until(`!document.getElementById('ai-generate').disabled && !!document.getElementById('ai-generate').dataset.snapshot`);
+  };
   const regenerate = async mode => {
     await open(servers.excerpts + href);
     await control(mode);
+    await review();
     const n = await calls();
     await js(`document.getElementById('ai-generate').click();`);
     await until(`document.getElementById('ai-status').dataset.status !== 'GENERATING'`, 4000);
@@ -415,6 +420,7 @@ try {
   await open(servers.excerpts + href);
   const staleKept = await js(`return ${retained};`);
   await control('fail');
+  await review();
   await js(`document.getElementById('ai-generate').click();`);
   await until(`!document.getElementById('ai-error').hidden`);
   await control('');
@@ -527,6 +533,7 @@ try {
     check('refinement preview is local and makes no provider call', (await calls()) === n && (s.open ? /0 raw log lines will be sent/.test(s.list) : /No AI request/i.test(s.inline)),
       JSON.stringify(s).slice(0, 300));
     if (s.open) {
+      check('refinement shows the complete request', await js(`return document.getElementById('ai-refine-body').textContent.includes('log_signals') && document.getElementById('ai-refine-summary').textContent.includes('[CLUSTER_');`));
       await shot('ai-13-refine-preview', false);
       await key('Escape');
       s = await js(`return { open: document.getElementById('ai-preview-dialog').open, focus: document.activeElement.id };`);
@@ -586,13 +593,8 @@ try {
     await until(`!document.getElementById('ai-error').hidden`);
     s = await js(`window.fetch = window.__fetch; return { snapshot: 'snapshot' in document.getElementById('ai-generate').dataset, url: location.search,
       hidden: document.getElementById('ai-evidence-preview').hidden, error: document.getElementById('ai-error').textContent };`);
-    check('a failed replacement preview attaches nothing and says what Investigate sends', !s.snapshot && !/snapshot=/.test(s.url) && s.hidden &&
-      /No preview is attached; Investigate again captures current evidence when you choose it\./.test(s.error), JSON.stringify(s));
-    const before2 = requests.length;
-    await clickAndReload(`document.getElementById('ai-generate').click();`);
-    const sent2 = requests.slice(before2).filter(r => r.method === 'POST' && r.path === aiPath);
-    check('Investigate after a failed preview sends no snapshot', sent2.length === 1 && !new URLSearchParams(sent2[0].body).has('snapshot'),
-      JSON.stringify(sent2.map(r => r.body)));
+    check('a failed replacement preview requires fresh approval', !s.snapshot && !/snapshot=/.test(s.url) && s.hidden &&
+      /No preview is attached/.test(s.error) && await js(`return document.getElementById('ai-generate').disabled;`), JSON.stringify(s));
   }
 
   // ── Evidence list controls ──

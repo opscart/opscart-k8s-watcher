@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -53,7 +52,7 @@ func TestOutboundPolicyRejectsTypedAndDerivedEvidence(t *testing.T) {
 		{Type: aianalysis.EvidenceObservation, Summary: "Synthetic observation", Details: "SYNTHETIC_LOG_DIAGNOSTIC", ContainerOutput: true},
 		{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: "observed=empty_log_stream"},
 	} {
-		_, err := srv.analyzeWithPolicy(context.Background(), aianalysis.AnalysisRequest{Evidence: []aianalysis.EvidenceItem{item}})
+		_, err := srv.prepareAI(warRoomAICapture{Request: aianalysis.AnalysisRequest{Evidence: []aianalysis.EvidenceItem{item}}})
 		if err != errAILogTransmissionBlocked || provider.calls != 0 {
 			t.Fatalf("item=%+v err=%v calls=%d", item, err, provider.calls)
 		}

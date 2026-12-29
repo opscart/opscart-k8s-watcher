@@ -518,7 +518,7 @@ func TestTraceLabCredentialNeverReachesAI(t *testing.T) {
 				Fingerprint: store.WorkloadFingerprintForPod(traceLabNS, traceLabName, store.IssueCrashLoop), Namespace: traceLabNS, Resource: traceLabName,
 				IssueType: store.IssueCrashLoop, Severity: "critical", Status: "active", FirstSeen: now.Add(-time.Hour), LastSeen: now}}}}
 			srv := newWarRoomAITestServer([]string{"opscart"}, map[string]*clusterScan{"opscart": scan}, db, provider)
-			srv.logsEnabled, srv.incidentEvidenceEnabled, srv.logTransmission = true, true, mode
+			srv.logsEnabled, srv.incidentEvidenceEnabled, srv.logTransmission = true, mode == aianalysis.LogTransmissionExcerpts, mode
 			client := fake.NewSimpleClientset(pod.DeepCopy(), &events[0], &events[1])
 			client.PrependReactor("list", "events", invEventsByField(client))
 			srv.kubeClientFor = func(string, *apiCounters) (kubernetes.Interface, error) { return client, nil }

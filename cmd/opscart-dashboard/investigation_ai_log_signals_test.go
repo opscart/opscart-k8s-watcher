@@ -51,7 +51,7 @@ func TestInvestigationAIShowsInvestigateDeeperOnlyWhenEligible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{
+	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
 		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
 		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
@@ -102,7 +102,7 @@ func TestInvestigationAIPreviewDialogUsesAccurateContainerRoleWording(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{
+	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
 		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
 		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
@@ -146,7 +146,7 @@ func TestInvestigationAIPreviewDialogStructuralFixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{
+	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
 		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
 		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,

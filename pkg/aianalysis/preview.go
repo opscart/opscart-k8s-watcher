@@ -31,6 +31,11 @@ func PreviewRequest(provider AIProvider, req AnalysisRequest) (RequestPreview, e
 	return p.Preview(req)
 }
 
+// DestinationKey binds in-memory results to the configured provider route.
+func (p *openAIProvider) DestinationKey() [32]byte {
+	return sha256.Sum256([]byte(p.providerName + "\x00" + p.endpoint + "\x00" + p.model + "\x00" + p.authMode))
+}
+
 func (p *openAIProvider) Preview(req AnalysisRequest) (RequestPreview, error) {
 	body, err := p.requestBody(req)
 	if err != nil {
@@ -49,5 +54,5 @@ func (p *openAIProvider) Preview(req AnalysisRequest) (RequestPreview, error) {
 		summary = "Warning — unencrypted loopback HTTP for local testing only.\n" + summary
 	}
 	return RequestPreview{Provider: p.providerName, Destination: origin, Model: p.model,
-		Summary: summary, Body: string(body), endpoint: sha256.Sum256([]byte(p.endpoint))}, nil
+		Summary: summary, Body: string(body), endpoint: p.DestinationKey()}, nil
 }

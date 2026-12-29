@@ -421,7 +421,7 @@ func TestInvestigationAIRendersProviderTextEscaped(t *testing.T) {
 	response := testWarRoomAIResponse()
 	response.Summary = `<script>alert("provider")</script>`
 	response.LikelyCauses[0].Title = `<img src=x onerror=alert(1)>`
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{
+	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
 		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
 		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
@@ -680,7 +680,7 @@ func TestInvestigationAIRendersCompleteGenerationEvidence(t *testing.T) {
 		t.Fatalf("setup: fixture produced too few evidence items to prove completeness: %d", len(capture.Request.Evidence))
 	}
 	response := testWarRoomAIResponse()
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{
+	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
 		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
 		RuntimeKey:     srv.aiRuntime.key(), IssueIdentity: selection.Identity,
@@ -747,12 +747,6 @@ func TestInvestigationAIDisclosuresAreNativeOnly(t *testing.T) {
 	}
 }
 
-// TestInvestigationAICacheVersionBumpInvalidatesOldResults proves the
-// warRoomAIContractVersion mechanism actually works: a cache entry produced
-// under an older contract version — matching provider/model, and even
-// matching the current evidence hash — must never be presented as
-// GENERATED, only STALE, so tightened generation instructions can never be
-// silently bypassed by a result produced under the old instructions.
 func TestInvestigationAICacheVersionBumpInvalidatesOldResults(t *testing.T) {
 	scan, db := warRoomAICrashFixture("prod", 7)
 	provider := &fakeWarRoomAIProvider{response: testWarRoomAIResponse()}
@@ -767,7 +761,7 @@ func TestInvestigationAICacheVersionBumpInvalidatesOldResults(t *testing.T) {
 	if oldRuntimeKey == srv.aiRuntime.key() {
 		t.Fatal("setup: old and current runtime keys must differ for this test to be meaningful")
 	}
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{
+	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
 		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
 		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
 		RuntimeKey:     oldRuntimeKey, IssueIdentity: selection.Identity,
@@ -777,10 +771,7 @@ func TestInvestigationAICacheVersionBumpInvalidatesOldResults(t *testing.T) {
 	})
 
 	page := srv.buildInvestigationAIPageData(scan, "prod", selection.Selector, "")
-	if page.Status != "STALE" {
-		t.Fatalf("status = %q, want STALE — a result generated under an old contract version must not be shown as current even though its evidence hash matches", page.Status)
-	}
-	if !page.CanGenerate || !page.Regenerate {
-		t.Fatalf("expected regeneration to be offered: %+v", page)
+	if page.Status != "NOT_GENERATED" || !page.CanGenerate || page.Regenerate {
+		t.Fatalf("old contract result must be suppressed, got %+v", page)
 	}
 }

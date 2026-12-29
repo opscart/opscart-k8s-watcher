@@ -339,6 +339,9 @@ type ctxAwareProvider struct {
 	observed chan error
 }
 
+func (p *ctxAwareProvider) Preview(req aianalysis.AnalysisRequest) (aianalysis.RequestPreview, error) {
+	return (&fakeWarRoomAIProvider{}).Preview(req)
+}
 func (p *ctxAwareProvider) Analyze(ctx context.Context, _ aianalysis.AnalysisRequest) (*aianalysis.AnalysisResponse, error) {
 	p.once.Do(func() { close(p.started) })
 	<-ctx.Done()

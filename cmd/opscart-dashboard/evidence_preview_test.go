@@ -146,11 +146,11 @@ func TestEvidencePreviewIsExactlyWhatTheProviderReceives(t *testing.T) {
 		absent    []string
 	}{
 		{"java sender failure", javaSenderFailure, []string{
-			"Unable to send notification through NotificationSender.dispatch to destination 'queue-placeholder-7f3a'",
-			"at org.example.messaging.NotificationSender.dispatch(NotificationSender.java:58)",
-			"Destination 'queue-placeholder-7f3a' does not exist on broker.example.test:5672",
-			"at org.example.broker.Client.resolve(Client.java:210)",
-		}, []string{"FAKE-PW-0001", "FAKE.TOKEN.0002", "FAKE-KEY-0003"}},
+			"Unable to send notification through [HOST_",
+			"NotificationSender.java:58",
+			"does not exist on [HOST_",
+			"Client.java:210",
+		}, []string{"broker.example.test", "FAKE-PW-0001", "FAKE.TOKEN.0002", "FAKE-KEY-0003"}},
 		{"python type error", pythonTypeError, []string{
 			`File "worker.py", line 31, in handle`,
 			"TypeError: unsupported operand type(s) for +: 'float' and 'str'",
@@ -233,14 +233,12 @@ func TestInvestigateSendsThePreviewedRunAfterARestart(t *testing.T) {
 		t.Errorf("Investigate re-read the pod log (%d reads)", h.reads)
 	}
 
-	// One click without a preview still collects the current run.
+	// A direct request must not read or send unreviewed excerpts.
 	h2 := newEvidenceHarness(t, stampedLog(before))
-	if recorder := h2.investigate(""); recorder.Code != http.StatusOK || h2.provider.calls != 1 || h2.reads != 1 {
-		t.Fatalf("one-click investigate: %d, calls=%d reads=%d", recorder.Code, h2.provider.calls, h2.reads)
+	if recorder := h2.investigate(""); recorder.Code != http.StatusConflict || h2.provider.calls != 0 || h2.reads != 0 {
+		t.Fatalf("unapproved investigate: %d calls=%d reads=%d", recorder.Code, h2.provider.calls, h2.reads)
 	}
-	if encoded, _ := json.Marshal(h2.provider.requests[0].Evidence); !strings.Contains(string(encoded), "load_catalog") {
-		t.Errorf("one-click evidence lacks the failure: %s", encoded)
-	}
+
 }
 
 func TestInvestigateRefusesAnUnknownOrForeignSnapshot(t *testing.T) {
@@ -304,12 +302,12 @@ func TestEvidencePreviewExcludesPEMRegionAndKeepsTheFailureAfterIt(t *testing.T)
 	// A random hexadecimal snapshot ID can contain the synthetic status code 701.
 	preview.SnapshotID = ""
 	encoded, _ := json.Marshal(preview)
-	for _, leaked := range []string{"SEED-PEM-MESSAGE", "InsideException", "INSIDE_ERROR_SEED_SYMBOL", "701"} {
+	for _, leaked := range []string{"SEED-PEM-MESSAGE", "InsideException", "INSIDE_ERROR_SEED_SYMBOL", "status_code=701", "broker.example.test"} {
 		if strings.Contains(string(encoded), leaked) {
 			t.Errorf("%q from inside the key region reached the preview", leaked)
 		}
 	}
-	if !strings.Contains(string(encoded), "OutsideException: outside failure reaching broker.example.test:5672") {
+	if !strings.Contains(string(encoded), "OutsideException: outside failure reaching [HOST_") || !strings.Contains(string(encoded), "]:5672") {
 		t.Errorf("the failure after the key region was lost: %s", encoded)
 	}
 	if h.provider.calls != 0 {

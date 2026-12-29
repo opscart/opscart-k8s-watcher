@@ -46,7 +46,7 @@ func evidencePreviewEndpoint(cluster string) string {
 // handleEvidencePreview collects and sanitizes exactly the evidence Investigate would
 // send, keeps it as one snapshot, and returns it for the operator to read. It makes
 // no AI provider call. Investigate may submit the snapshot id to send this evidence
-// unchanged; skipping the preview keeps the one-click flow.
+// unchanged. Only structured generation can skip the preview.
 func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeWarRoomAIError(w, http.StatusMethodNotAllowed, "use POST to preview evidence")
@@ -103,7 +103,10 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 	}
 	var collected []aianalysis.EvidenceItem
 	if srv.incidentEvidenceEnabled {
-		collected, err = srv.collectInvestigationEvidenceFor(r.Context(), cluster, scan, capture, focus)
+		// Only the AI preview opts into episode-scoped identifier aliases.
+		// Configuring a provider must never change other evidence collection.
+		policy := srv.investigationPolicy(capture)
+		collected = srv.collectEvidence(r.Context(), cluster, scan, capture, focus, policy.failureContext, &err)
 	}
 	switch {
 	case errors.Is(err, errFocusContainerUnknown):
@@ -113,38 +116,23 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 		writeWarRoomAIError(w, http.StatusConflict, "previous logs are unavailable for this container")
 		return
 	}
-	request := capture.Request
-	request.IncidentInvestigation = srv.incidentEvidenceEnabled
-	request.Evidence = mergeIncidentEvidence(capture.Request.Evidence, collected)
-	if !srv.permitsAIRequest(request) {
-		writeWarRoomAIError(w, http.StatusForbidden, errAILogTransmissionBlocked.Error())
-		return
+	base := capture.Request
+	if srv.incidentEvidenceEnabled {
+		capture, err = incidentCapture(capture, collected)
+		if err != nil {
+			writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
+			return
+		}
 	}
-	if _, err := validateAndEncodeWarRoomAIRequest(request); err != nil {
-		writeWarRoomAIError(w, http.StatusUnprocessableEntity, warRoomAIUnavailableMessage(err))
-		return
-	}
-	disclosure, err := aianalysis.PreviewRequest(srv.aiProvider, request)
+	submission, err := srv.prepareAI(capture)
 	if err != nil {
 		writeWarRoomAIError(w, http.StatusUnprocessableEntity, "provider request cannot be previewed")
 		return
 	}
-	snapshot := &evidenceSnapshot{
-		disclosure: disclosure, incident: srv.incidentEvidenceEnabled, logTransmission: srv.logTransmission,
-		cluster: cluster, selector: selector, baseHash: capture.Hash,
-		baseRequest: capture.Request, podUID: previewPodUID(scan, capture),
-		stableBase: cloneEvidenceItems(capture.StableEvidence),
-		collected:  collected, focus: focus,
-	}
-	id := srv.evidenceSnapshots().put(snapshot)
-	response := evidencePreviewResponse{
-		SnapshotID: id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339),
-		Container: focus.Container, Run: focus.Run, Disclosure: disclosure,
-	}
-	for i, item := range request.Evidence {
-		response.Items = append(response.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Heading: evidenceHeading(item), Details: item.Details})
-	}
-	writeEvidencePreview(w, response)
+	snapshot := &evidenceSnapshot{cluster: cluster, selector: selector, baseRequest: base, podUID: previewPodUID(scan, capture), focus: focus, hash: capture.Hash, submission: submission}
+	srv.evidenceSnapshots().put(snapshot)
+	shown := newPreviewedEvidence(snapshot)
+	writeEvidencePreview(w, evidencePreviewResponse{SnapshotID: shown.ID, CapturedAt: shown.CapturedAt, Container: shown.Container, Run: shown.Run, Disclosure: shown.Disclosure, Items: shown.Items})
 }
 
 func writeEvidencePreview(w http.ResponseWriter, response evidencePreviewResponse) {
@@ -186,10 +174,10 @@ type previewedEvidence struct {
 func newPreviewedEvidence(snapshot *evidenceSnapshot) *previewedEvidence {
 	shown := &previewedEvidence{
 		ID: snapshot.id, CapturedAt: snapshot.captured.UTC().Format(time.RFC3339),
-		Container: snapshot.focus.Container, Run: snapshot.focus.Run, Disclosure: snapshot.disclosure,
+		Container: snapshot.focus.Container, Run: snapshot.focus.Run, Disclosure: snapshot.submission.disclosure,
 		Attempted: snapshot.attempted.Load(), Responded: snapshot.responded.Load(),
 	}
-	for i, item := range snapshot.evidence() {
+	for i, item := range snapshot.submission.request.Evidence {
 		shown.Items = append(shown.Items, evidencePreviewItem{Index: i + 1, Type: string(item.Type), Summary: item.Summary, Heading: evidenceHeading(item), Details: item.Details})
 	}
 	return shown
