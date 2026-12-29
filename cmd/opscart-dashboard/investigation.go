@@ -1154,7 +1154,8 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	// and its events (investigation_focus.go). The events are the page's one
 	// events read, used again below.
 	rawEvents, eventsErr := listPodEvents(liveCtx, clientset, namespace, podName, string(pod.UID))
-	focus := selectInvestigationFocus(pod, issueType, data.ContainerName, rawEvents)
+	issue, active := activeInvestigationIssue(scan, namespace, podName, issueType)
+	focus := selectInvestigationFocus(pod, issueType, data.ContainerName, issue.Attribution, rawEvents)
 	data.ContainerName, data.FocusNote = focus.Container, focusNote(pod, focus)
 	// Status
 	data.Phase = string(pod.Status.Phase)
@@ -1163,7 +1164,7 @@ func (srv *server) handleInvestigationPage(w http.ResponseWriter, r *http.Reques
 	// Severity is the active finding's, by the War Room's rules. Without an
 	// active finding it stays empty here; the incident record may supply the
 	// last recorded severity below, otherwise the page shows it as unknown.
-	if issue, ok := activeInvestigationIssue(scan, namespace, podName, issueType); ok {
+	if active {
 		data.Severity = issue.Severity
 	}
 	// Restarts counts every application container, the pod-wide figure;

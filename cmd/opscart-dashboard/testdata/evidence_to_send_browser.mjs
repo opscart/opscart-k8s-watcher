@@ -114,6 +114,7 @@ try {
     await preview();
     v = await view();
     check(`${name}: an untouched page submits no container or run`, Object.keys(posted()).join() === 'issue', JSON.stringify(posted()));
+    check(`${name}: the page opens with the identified container`, v.shown === 'app', v.shown);
     check(`${name}: the preview names the identified container`, /for app \(previous run\), the container OpsCart identified/.test(v.note) && !v.choices.length, JSON.stringify(v));
     sent = await approve(servers[name]);
     check(`${name}: the identified container is sent`, sent.includes('target_container=app') && sent.includes('container=app; run=previous') && sent.includes('connection refused') && !sent.includes('listener closed'), sent);
@@ -141,7 +142,7 @@ try {
   }
 
   // No container is established: whatever the list shows, no log is prepared.
-  for (const [name, shown] of [['proxyfirst', 'istio-proxy'], ['appfirst', 'app']]) {
+  for (const [name, shown] of [['proxyfirst', 'app'], ['appfirst', 'app']]) {
     await open(servers[name] + page);
     const calls = (await received()).calls;
     await preview();
@@ -163,6 +164,7 @@ try {
   await preview();
   v = await view();
   check('an explicitly chosen proxy is refused', posted().container === 'istio-proxy' && /not shared with an AI provider/.test(v.error) && !/snapshot=/.test(v.link), JSON.stringify(v));
+  check('the chosen container stays selected', v.shown === 'istio-proxy', v.shown);
   await js(`document.getElementById('inv-log-load').click();`);
   check('the proxy log is still readable locally', await until(`document.getElementById('inv-log-output').textContent.includes('listener closed')`));
   check('no page errors', exceptions.length === 0, exceptions.join('; '));

@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
 	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
+	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -207,5 +210,87 @@ func TestApprovalEndsWithTheObservedState(t *testing.T) {
 		if rec := h.investigate(p.SnapshotID); rec.Code != http.StatusConflict || h.provider.callCount() != 0 {
 			t.Errorf("%s: %d with %d provider calls", change, rec.Code, h.provider.callCount())
 		}
+	}
+}
+
+var (
+	viewerPattern = regexp.MustCompile(`(?s)<select[^>]*id="inv-log-container".*?</select>`)
+	chosenPattern = regexp.MustCompile(`<option value="([^"]+)"[^>]* selected`)
+)
+
+// shownContainer is the container the Evidence page opens with.
+func shownContainer(t *testing.T, h *evidenceHarness, pod *corev1.Pod, container, issueType string) (string, string) {
+	t.Helper()
+	name := pod.Name
+	if container != "" {
+		name += "/" + container
+	}
+	rec := h.get("/investigate?" + url.Values{"cluster": {"prod"}, "ns": {pod.Namespace}, "pod": {name}, "type": {issueType}}.Encode())
+	shown := chosenPattern.FindStringSubmatch(viewerPattern.FindString(rec.Body.String()))
+	if rec.Code != http.StatusOK || shown == nil {
+		t.Fatalf("status %d, no container shown", rec.Code)
+	}
+	return shown[1], rec.Body.String()
+}
+
+// The Evidence page opens with the container AI evidence is about, whichever
+// state the scan saw and the pod is in by now.
+func TestPageAndPreviewAgreeOnTheContainer(t *testing.T) {
+	const proxy = istioProxyContainerName
+	states := []string{"waiting", "terminated", "running"}
+	for _, names := range [][]string{{proxy, "app"}, {"app", proxy}, {proxy, "worker", "app"}, {"app"}} {
+		for _, scanned := range states {
+			for _, live := range states {
+				t.Run(strings.Join(names, " ")+" "+scanned+" then "+live, func(t *testing.T) {
+					statuses := func(state string) (out []corev1.ContainerStatus) {
+						for _, name := range names {
+							if name == "app" {
+								out = append(out, choiceStatus(name, state))
+							} else {
+								out = append(out, healthy(name))
+							}
+						}
+						return out
+					}
+					h, _, pod := newChoiceHarness(t, names, statuses(scanned)...)
+					now := pod.DeepCopy()
+					now.Status.ContainerStatuses = statuses(live)
+					if _, err := h.client.CoreV1().Pods(pod.Namespace).Update(context.Background(), now, metav1.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+					page, _ := shownContainer(t, h, pod, "", store.IssueCrashLoop)
+					if p := h.preview(t); page != "app" || p.Review.Container != page || h.options[0].Container != page {
+						t.Fatalf("page %s, preview %s, read %+v", page, p.Review.Container, h.options)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Where the scan does not decide, AI evidence selects no container and the
+// page names every one that qualifies. A link that names one is kept, and a
+// proxy stays readable on the page.
+func TestPageKeepsAmbiguityAndNamedContainers(t *testing.T) {
+	const proxy = istioProxyContainerName
+	h, _, pod := newChoiceHarness(t, []string{proxy, "app", "worker"}, healthy(proxy), choiceStatus("app", "running"), choiceStatus("worker", "waiting"))
+	page, body := shownContainer(t, h, pod, "", store.IssueCrashLoop)
+	if note := "attributes this finding to several containers: also to container app. This page shows worker"; page != "worker" || !strings.Contains(body, note) {
+		t.Errorf("page %s without the note %q", page, note)
+	}
+	if p := h.preview(t); h.reads != 0 || !p.Review.ChooseContainer {
+		t.Errorf("%d reads, review %+v", h.reads, p.Review)
+	}
+	for _, name := range []string{proxy, "app"} {
+		if page, _ := shownContainer(t, h, pod, name, store.IssueCrashLoop); page != name {
+			t.Errorf("the link names %s, the page shows %s", name, page)
+		}
+	}
+	h, _, pod = newChoiceHarness(t, []string{"app", proxy}, healthy("app"), choiceStatus(proxy, "running"))
+	if page, _ := shownContainer(t, h, pod, "", store.IssueCrashLoop); page != proxy {
+		t.Errorf("the proxy fails, the page shows %s", page)
+	}
+	if p := h.preview(t); h.reads != 0 || p.Review.Excerpt {
+		t.Errorf("a proxy log was read for AI: %+v", p.Review)
 	}
 }

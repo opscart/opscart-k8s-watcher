@@ -92,7 +92,7 @@ func observeDiagnosis(t *testing.T, in diageval.Incident) (diageval.Observed, in
 	owners := scan.ownershipIndex()
 	identity := newOwnerResolver(h.client, owners).identify(pod)
 	const issue = "crash_loop"
-	focus := investigationPageData{ContainerName: selectInvestigationFocus(pod, issue, "", events).Container}
+	focus := investigationPageData{ContainerName: selectInvestigationFocus(pod, issue, "", nil, events).Container}
 	view := h.srv.pageLocalDiagnosis("prod", pod, identity, events, nil, now)
 	panel := newIntelligencePanel(view, issue, focus, true)
 	for _, target := range panel.Analysis.Targets {

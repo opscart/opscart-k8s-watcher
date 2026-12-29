@@ -116,6 +116,8 @@ an older disclosure contract, provider configuration or log policy are hidden.
 
 The log read is bounded to the last 200 lines and 256 KiB. The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Sanitization applies before the excerpt enters the evidence snapshot: OpsCart masks values it recognizes as credentials, drops content such as argument lists and object dumps, and withholds text it cannot sanitize.
 
+The Evidence page opens with the same container that AI evidence is about: the one the latest scan attributed the finding to, also while it runs between two failures. When the scan attributes the finding to several containers, the page names them, and AI evidence selects none until you choose. A container you choose is never replaced. Service mesh proxy logs can be read on the page and are never sent.
+
 How the excerpt is chosen:
 
 - The local analysis examines the same log bytes and points to the failure it would cite. That failure goes first when the excerpt reaches its limits. When nothing separates several failures, all of them stay eligible and none is preferred. Only line positions come from the local analysis, never its text.

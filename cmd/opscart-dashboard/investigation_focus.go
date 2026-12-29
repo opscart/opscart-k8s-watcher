@@ -6,6 +6,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
@@ -15,14 +16,18 @@ import (
 // and events the page already read, in this order:
 //
 //  1. the container the finding's link names, when the pod has it;
-//  2. the container whose own status or events show the finding's issue
+//  2. the container the latest scan attributed the finding to, which is the
+//     one AI evidence is about (warRoomAITargetContainer), or as there an init
+//     container that by now keeps the pod from starting. A container between
+//     two failures runs and shows nothing of the finding;
+//  3. the container whose own status or events show the finding's issue
 //     type, the strongest evidence first;
-//  3. an init container that keeps the pod from starting;
-//  4. a container Kubernetes reports as waiting or terminated;
-//  5. a valid kubectl.kubernetes.io/default-container annotation;
-//  6. the pod's first container, as before.
+//  4. an init container that keeps the pod from starting;
+//  5. a container Kubernetes reports as waiting or terminated;
+//  6. a valid kubectl.kubernetes.io/default-container annotation;
+//  7. the pod's first container, as before.
 //
-// Specification and status order decide nothing above step 6: ties of equal
+// Specification and status order decide nothing above step 7: ties of equal
 // evidence go to the container name, and the other matching containers are
 // kept so the page can name them. Container names carry no weight, so a
 // sidecar that shows the evidence is the focus like any other container.
@@ -34,6 +39,7 @@ type focusBasis string
 
 const (
 	focusByName         focusBasis = "named"
+	focusByScan         focusBasis = "scan"
 	focusByEvidence     focusBasis = "evidence"
 	focusByBlockingInit focusBasis = "blocking_init"
 	focusByFailure      focusBasis = "failing"
@@ -46,7 +52,7 @@ const defaultContainerAnnotation = "kubectl.kubernetes.io/default-container"
 type pageFocus struct {
 	Container string
 	Basis     focusBasis
-	Also      []string // other containers with the same evidence, by name
+	Also      []string // other containers with the same evidence or attribution, by name
 }
 
 // focusCandidate is one container with its own status, if Kubernetes reports
@@ -69,9 +75,10 @@ func focusCandidates(pod *corev1.Pod) []focusCandidate {
 }
 
 // selectInvestigationFocus chooses the page's default focus container; named
-// is the container the finding's link names, if any. It is linear in the
-// containers and events and reads nothing.
-func selectInvestigationFocus(pod *corev1.Pod, issueType, named string, events []corev1.Event) pageFocus {
+// is the container the finding's link names, if any, and scanned what the
+// scan attributed the finding to, nil when the finding is not in it. It is
+// linear in the containers and events and reads nothing.
+func selectInvestigationFocus(pod *corev1.Pod, issueType, named string, scanned *analyzer.ContainerAttribution, events []corev1.Event) pageFocus {
 	candidates := focusCandidates(pod)
 	if len(candidates) == 0 {
 		return pageFocus{}
@@ -83,6 +90,12 @@ func selectInvestigationFocus(pod *corev1.Pod, issueType, named string, events [
 	blocking, _ := blockingInitContainer(pod)
 	unready := probeInvestigationContainer(pod, "")
 	score := func(c focusCandidate) focusScore { return issueEvidence(issueType, c, probed, blocking, unready) }
+	if attributed := attributedCandidates(candidates, pod, scanned); len(attributed) > 0 {
+		if blocking != nil {
+			return pageFocus{Container: blocking.Name, Basis: focusByBlockingInit}
+		}
+		return attributedFocus(attributed, score)
+	}
 	if f, ok := strongest(candidates, score, focusByEvidence); ok {
 		return f
 	}
@@ -106,6 +119,39 @@ func selectInvestigationFocus(pod *corev1.Pod, issueType, named string, events [
 		return pageFocus{Container: pod.Spec.Containers[0].Name, Basis: focusByFallback}
 	}
 	return pageFocus{Container: candidates[0].name, Basis: focusByFallback}
+}
+
+// attributedCandidates are the containers the scan attributed the finding to
+// that pod, the same instance, still has.
+func attributedCandidates(candidates []focusCandidate, pod *corev1.Pod, scanned *analyzer.ContainerAttribution) []focusCandidate {
+	if scanned == nil || scanned.PodUID != pod.UID {
+		return nil
+	}
+	var out []focusCandidate
+	for _, c := range candidates {
+		if slices.Contains(scanned.Containers, c.name) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// attributedFocus shows the attributed container with the strongest evidence
+// now. The others stay named: the scan does not decide between them, and AI
+// evidence then selects none.
+func attributedFocus(attributed []focusCandidate, score func(focusCandidate) focusScore) pageFocus {
+	f, ok := strongest(attributed, score, focusByScan)
+	if !ok {
+		f, _ = strongest(attributed, func(focusCandidate) focusScore { return focusScore{strength: 1} }, focusByScan)
+	}
+	f.Also = nil
+	for _, c := range attributed {
+		if c.name != f.Container {
+			f.Also = append(f.Also, c.name)
+		}
+	}
+	slices.Sort(f.Also)
+	return f
 }
 
 // focusScore orders the evidence a container shows; restarts break ties
@@ -230,6 +276,9 @@ func probeEventContainers(pod *corev1.Pod, events []corev1.Event) map[string]boo
 // container of a multi-container pod.
 func focusNote(pod *corev1.Pod, f pageFocus) string {
 	switch {
+	case len(f.Also) > 0 && f.Basis == focusByScan:
+		return "The scan attributes this finding to several containers: also to " + containerList(f.Also) + ". This page shows " + f.Container +
+			"; select another container in Container logs to inspect it."
 	case len(f.Also) > 0:
 		return "Kubernetes reports the same evidence for " + containerList(f.Also) + ". This page shows " + f.Container +
 			"; select another container in Container logs to inspect it."

@@ -9,9 +9,11 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/aianalysis"
+	"github.com/opscart/opscart-k8s-watcher/pkg/analyzer"
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 )
 
@@ -167,11 +169,58 @@ func TestSelectInvestigationFocus(t *testing.T) {
 			if tc.events != nil {
 				events = tc.events(tc.pod)
 			}
-			got := selectInvestigationFocus(tc.pod, tc.issue, tc.named, events)
+			got := selectInvestigationFocus(tc.pod, tc.issue, tc.named, nil, events)
 			if got.Container != tc.want || got.Basis != tc.basis || !slices.Equal(got.Also, tc.also) {
 				t.Fatalf("focus %+v, want %s by %s also %v", got, tc.want, tc.basis, tc.also)
 			}
 		})
+	}
+}
+
+// The scan's attribution decides before what the pod shows now, for the same
+// pod instance and containers it still has.
+func TestFocusFollowsTheScan(t *testing.T) {
+	proxy, app, worker := meshContainer("istio-proxy"), meshContainer("order-engine-v2"), meshContainer("ledger-worker")
+	between := meshPod([]corev1.Container{proxy, app, worker}, healthy("istio-proxy"), recovered("order-engine-v2", 5, "Error", 1), healthy("ledger-worker"))
+	looping := meshPod([]corev1.Container{proxy, app, worker}, healthy("istio-proxy"), recovered("order-engine-v2", 5, "Error", 1),
+		waitingStatus("ledger-worker", "CrashLoopBackOff", 9, endedRun("Error", 1, 2*time.Minute, time.Minute, "lw")))
+	always := corev1.ContainerRestartPolicyAlways
+	native := between.DeepCopy()
+	native.Spec.InitContainers = []corev1.Container{{Name: "mesh-agent", RestartPolicy: &always}}
+	started := true
+	native.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "mesh-agent", Started: &started, RestartCount: 4,
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+	blocked := between.DeepCopy()
+	blocked.Spec.InitContainers = []corev1.Container{{Name: "migrate"}}
+	blocked.Status.InitContainerStatuses = []corev1.ContainerStatus{waitingStatus("migrate", "CrashLoopBackOff", 2, endedRun("Error", 1, 2*time.Minute, time.Minute, "m"))}
+	for _, tc := range []struct {
+		name  string
+		pod   *corev1.Pod
+		uid   string
+		names []string
+		named string
+		want  string
+		basis focusBasis
+		also  []string
+	}{
+		{"running between two failures", between, "", []string{"order-engine-v2"}, "", "order-engine-v2", focusByScan, nil},
+		{"another container fails by now", looping, "", []string{"order-engine-v2"}, "", "order-engine-v2", focusByScan, nil},
+		{"several, one fails now", looping, "", []string{"ledger-worker", "order-engine-v2"}, "", "ledger-worker", focusByScan, []string{"order-engine-v2"}},
+		{"several, none fails now", between, "", []string{"ledger-worker", "order-engine-v2"}, "", "ledger-worker", focusByScan, []string{"order-engine-v2"}},
+		{"native sidecar", native, "", []string{"mesh-agent"}, "", "mesh-agent", focusByScan, nil},
+		{"an init container blocks by now", blocked, "", []string{"order-engine-v2"}, "", "migrate", focusByBlockingInit, nil},
+		{"the link names another", between, "", []string{"order-engine-v2"}, "istio-proxy", "istio-proxy", focusByName, nil},
+		{"replaced pod", looping, "other", []string{"order-engine-v2"}, "", "ledger-worker", focusByEvidence, nil},
+		{"container is gone", looping, "", []string{"order-engine-v1"}, "", "ledger-worker", focusByEvidence, nil},
+		{"attributed to none", between, "", nil, "", "istio-proxy", focusByFallback, nil},
+	} {
+		scanned := &analyzer.ContainerAttribution{PodUID: tc.pod.UID, Containers: tc.names}
+		if tc.uid != "" {
+			scanned.PodUID = types.UID(tc.uid)
+		}
+		if got := selectInvestigationFocus(tc.pod, store.IssueCrashLoop, tc.named, scanned, nil); got.Container != tc.want || got.Basis != tc.basis || !slices.Equal(got.Also, tc.also) {
+			t.Errorf("%s: %+v, want %s by %s also %v", tc.name, got, tc.want, tc.basis, tc.also)
+		}
 	}
 }
 
@@ -188,7 +237,7 @@ func TestInvestigationFocusOrderIndependent(t *testing.T) {
 		c, s := slices.Clone(containers), slices.Clone(statuses)
 		rng.Shuffle(len(c), func(i, j int) { c[i], c[j] = c[j], c[i] })
 		rng.Shuffle(len(s), func(i, j int) { s[i], s[j] = s[j], s[i] })
-		got := selectInvestigationFocus(meshPod(c, s...), store.IssueOOMKilled, "", nil)
+		got := selectInvestigationFocus(meshPod(c, s...), store.IssueOOMKilled, "", nil, nil)
 		if n == 0 {
 			want = got
 		} else if !reflect.DeepEqual(got, want) {
@@ -236,7 +285,7 @@ func TestAIEvidenceTargetsIncidentContainer(t *testing.T) {
 		recovered("istio-proxy", 1, "OOMKilled", 137), healthy("order-engine-v2"))
 
 	target, known, _ := warRoomAITargetContainer(string(appOOM.UID), buildWarRoomAIContainerEvidence(appOOM), issue)
-	if !known || target.name != "order-engine-v2" || target.name != selectInvestigationFocus(appOOM, issue.Type, "", nil).Container {
+	if !known || target.name != "order-engine-v2" || target.name != selectInvestigationFocus(appOOM, issue.Type, "", nil, nil).Container {
 		t.Fatalf("AI target %q known=%v", target.name, known)
 	}
 	if c, _ := investigationTarget(appOOM, issue); c == nil || c.Name != "order-engine-v2" {
