@@ -163,6 +163,20 @@ operational only when it consists entirely of known role, stage and function
 words. The local Evidence page and the CLI show complete identifiers in both
 modes. Changing the mode invalidates pending previews and cached results.
 
+### How the meaning of an excerpt is measured
+
+Masking a word and losing a diagnosis are different things: `password authentication failed for user "[USER_…]"` is masked and still says what is wrong. `TestDiagnosticMeaning` therefore judges the outgoing excerpt of every evaluation incident by facts, separately for each mode. The facts are in `cmd/opscart-dashboard/testdata/diagnostic_meaning.json`. Each was read from the raw log. A fact is either the **problem** (what went wrong) or a **subject** (what it concerns), and lists the wordings or aliases that state it.
+
+| Result | Criterion |
+|---|---|
+| Exact | The reviewed reason is stated in the log's own words. |
+| Kept with aliases | Every fact is stated. An alias of the right kind counts where the original is a protected identifier. An alias of the wrong kind, such as a host alias for a setting's name, does not. |
+| Protected | Facts are missing, and each of them is one that the mode protects on purpose: business words in `strict`; clinical information and text beside a credential in both modes. |
+| Weakened | The problem is stated. A subject is missing that the policy has no reason to hide. |
+| Lost | The problem is not stated, and the policy has no reason to hide it. |
+
+"Preserved" is exact plus kept with aliases. The rate is given over all reasons and over those that may be sent, which leaves out the protected ones. A reason that the excerpt never selected is not counted here. The evaluation sets were in view when the rules were written, so `TestPublishedFailures` repeats the question with messages of common software that were fixed beforehand.
+
 Aliases are consistent for a given identity and category within the selected issue
 episode during the dashboard process lifetime. Reopening the issue or restarting
 the dashboard changes the aliases. A container restart alone does not.
