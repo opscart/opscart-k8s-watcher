@@ -138,7 +138,7 @@ func TestDiagnosticMeaning(t *testing.T) {
 		balanced bool
 		// The least that the last review found.
 		exact, preserved, lost int
-	}{{"strict", false, 126, 135, 10}, {"balanced", true, 126, 135, 10}} {
+	}{{"strict", false, 164, 174, 1}, {"balanced", true, 190, 199, 0}} {
 		c := measureMeaning(t, incidents, mode.balanced)
 		if len(c.ids[meaningExact]) < mode.exact || c.preserved() < mode.preserved || len(c.ids[meaningLost]) > mode.lost {
 			t.Errorf("%s: less is preserved than reviewed", mode.name)
@@ -215,7 +215,7 @@ func TestPublishedFailures(t *testing.T) {
 		name     string
 		balanced bool
 		told     int
-	}{{"strict", false, 36}, {"balanced", true, 36}} {
+	}{{"strict", false, 49}, {"balanced", true, 49}} {
 		var lost []string
 		for _, f := range publishedFailures {
 			p := testPolicy()

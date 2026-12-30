@@ -31,11 +31,11 @@ func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 			"WARN  c.e.app.Pool : retry token=sk-live-SEED123 host=db.internal.example",
 			"ERROR operation=load_profile dependency=profile-api direction=outbound status=503 secret=SEED-SECRET",
 		}, "BeanCreationException: Error creating bean 'veClient' from /etc/app/ve.xml password=[REDACTED]; nested exception is VeException: Failed to instantiate LibraryContext object\n" +
-			"  at [HOST](AbstractAutowireCapableBeanFactory.java:1786)\n" +
+			"  at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.initializeBean(AbstractAutowireCapableBeanFactory.java:1786)\n" +
 			"Caused by: VeException: Failed to instantiate LibraryContext object, status code: 571; description: VE_ERROR_CANNOT_VERIFY_CERT\n" +
-			"  at [HOST](LibraryContext.java:88)\n" +
-			"Caused by: [HOST]: C API error stack: /opt/example/lib/libve.so frame 3\n" +
-			"  at [HOST].<init>(VeExceptionNative.java:23)\n" +
+			"  at [TYPE](LibraryContext.java:88)\n" +
+			"Caused by: [TYPE]: C API error stack: /opt/example/lib/libve.so frame 3\n" +
+			"  at [TYPE](VeExceptionNative.java:23)\n" +
 			"operation=load_profile direction=outbound dependency=profile-api status=503"},
 		// The nested cause survives with the same alias as the launcher message.
 		{"missing Java main class", []string{
@@ -43,7 +43,7 @@ func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 			"Error: Could not find or load main class com.example.missing.Main",
 			"Caused by: java.lang.ClassNotFoundException: com.example.missing.Main",
 			"ERROR operation=heartbeat status=500 token=SEED-TOKEN",
-		}, "Error: Could not find or load main class [HOST]\nCaused by: java.lang.ClassNotFoundException: [HOST]\noperation=heartbeat status=500"},
+		}, "Error: Could not find or load main class Main\nCaused by: java.lang.ClassNotFoundException: Main\noperation=heartbeat status=500"},
 		// The traceback's failing frame (without directories) and the exception message
 		// survive; the password in the message does not.
 		{"python traceback", []string{
@@ -102,7 +102,7 @@ func TestFirstInvestigationExcerptBaseline(t *testing.T) {
 					t.Fatalf("no log excerpt in %s", encoded)
 				}
 				header, body, _ := strings.Cut(excerpt.Details, "\n")
-				normalized := regexp.MustCompile(`\[(HOST|IP)_[A-Z2-7]{16}\]`).ReplaceAllString(body, "[$1]")
+				normalized := regexp.MustCompile(`\[(HOST|IP|TYPE)_[A-Z2-7]{16}\]`).ReplaceAllString(body, "[$1]")
 				if !strings.Contains(header, run) || normalized != tc.want || len(body) > maxFailureContextBytes {
 					t.Errorf("header=%q\nexcerpt=%q\nwant   =%q", header, body, tc.want)
 				}

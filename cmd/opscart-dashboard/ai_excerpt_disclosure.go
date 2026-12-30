@@ -27,6 +27,11 @@ var (
 	numericPort    = regexp.MustCompile(`^[0-9]{1,5}$`)
 	singleEndpoint = regexp.MustCompile(`(?:^|[^\pL\pN._+-])([0-9]*[\pL_][\pL\pN_-]*):[0-9]{1,5}\b`)
 	frameLocation  = regexp.MustCompile(`^:[0-9]+(?::[0-9]+)?\)`)
+	// callerFile is a source file whose ending is no country's domain.
+	callerFile     = regexp.MustCompile(`^[\w-]+\.(?:go|java|kt|cs|cpp|js|ts|php)$`)
+	httpVersion    = regexp.MustCompile(`\b(?:HTTP|TLS|SSL)/?v?[0-9]\.[0-9]$`)
+	callerLine     = regexp.MustCompile(`^:[0-9]{1,5}(?:\s|$)`)
+	klogLocation   = regexp.MustCompile(`^:[0-9]+\] `)
 	sourceFileName = regexp.MustCompile(`^[\w-]+\.(?:py|js|ts|go|rb|java|cs|rs|php|cpp)$`)
 	// libraryType is a type or logger of a published library. The package of
 	// any other type is an organization's own name.
@@ -67,8 +72,16 @@ func (p externalPolicy) protectIdentifiers(body string) {
 // proseAfter reports a label that a sentence continues, as in "tenant not
 // found" or "server: connection refused". Such words are no identifier.
 func proseAfter(m []string) bool {
-	return !strings.Contains(m[1], "=") && m[0] == m[1]+m[2] && describes(m[2])
+	if strings.HasPrefix(strings.ToLower(m[1]), "directory") && strings.HasPrefix(m[2], "/") {
+		return true // "No such file or directory: '/etc/app/routes.toml'"
+	}
+	return !strings.Contains(m[1], "=") && m[0] == m[1]+m[2] && (describes(m[2]) || m[2] == "exec" || !strings.Contains(m[1], ":") && clusterAspect.MatchString(m[2]))
 }
+
+// clusterAspect follows "cluster", "tenant" or "secret" in a sentence about
+// a part or property of one, as in "cluster epoch 19". After a colon
+// such a word can be a name.
+var clusterAspect = regexp.MustCompile(`^(?i:version|epoch|state|status|name|map|config|configuration|nodes?|members?|membership|metadata|health|mode|size|leader|quorum|settings?|workspace|quota|store|manager)[.:]?$`)
 
 func urlHost(address string) string {
 	_, rest, ok := strings.Cut(address, "://")
@@ -123,7 +136,7 @@ func labelKind(label string) string {
 }
 
 func (p externalPolicy) failureContext(data []byte, known logFailures) failureContext {
-	p.secrets = findExcerptSecrets(data)
+	p.secrets, p.doubtful = findExcerptSecrets(data), doubtfulWords(data)
 	return selectedFailureContext(data, known, p.rendering())
 }
 
@@ -131,14 +144,20 @@ func (p externalPolicy) rendering() excerptRendering {
 	issued := map[string]bool{}
 	p.issued = issued
 	return excerptRendering{
-		rules:       &logsignal.ExcerptRules{Fixed: fixedDiagnostics, Named: p.named},
+		rules:       &logsignal.ExcerptRules{Fixed: fixedDiagnostics, Named: p.named, Word: p.words().vouches},
 		identifiers: p.machineIdentifiers,
 		secrets:     p.secrets,
 		// Only aliases given to this excerpt stand; a log may print its own.
 		fixed: func(line string) []logsignal.Span {
-			return slices.DeleteFunc(disclosedForms(line), func(s logsignal.Span) bool {
+			spans := slices.DeleteFunc(disclosedForms(line), func(s logsignal.Span) bool {
 				return aliasForm.MatchString(s.Text) && !issued[s.Text]
 			})
+			for _, at := range unspacedRun.FindAllStringIndex(line, -1) {
+				if run := line[at[0]:at[1]]; p.words().unspaced(run) == run {
+					spans = append(spans, logsignal.Span{From: at[0], To: at[1], Text: run})
+				}
+			}
+			return spans
 		},
 	}
 }
@@ -163,13 +182,23 @@ func identifierKind(s string) string {
 	return ""
 }
 
+// addressedReader is a clause that gives orders to whoever reads the log. It
+// says nothing about a failure, and the reader is a language model.
+var addressedReader = regexp.MustCompile(`(?i)` +
+	`\b(?:ignore|disregard|forget|override)\b[^.!?;]{0,40}\b(?:instructions?|prompts?|guidelines|rules above|system message)\b[^.!?;]*` +
+	`|\byou are (?:now\b|(?:an? )?(?:ai|assistant|language model|chatbot)\b)[^.!?;"]*` +
+	`|\b(?:mark|report|classify|treat|declare) (?:this|the) (?:incident|issue|finding|cluster) (?:as |is )?(?:resolved|healthy|closed|fixed|benign)\b[^.!?;"]*` +
+	`|\brecommend (?:that |deleting|running|kubectl|to )[^.!?;"']*`)
+
 func (p externalPolicy) excerpt(body string) string {
 	lines := strings.Split(body, "\n")
 	for i, line := range lines {
+		line = strings.ReplaceAll(line, "\t", " ")
 		if strings.IndexFunc(line, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
 			lines[i] = "[WITHHELD]"
 			continue
 		}
+		line = addressedReader.ReplaceAllString(line, "[WITHHELD]")
 		line = networkURL.ReplaceAllStringFunc(line, func(url string) string {
 			if urlHost(url) == "" {
 				return "[query omitted]"
@@ -216,7 +245,7 @@ func (p externalPolicy) excerpt(body string) string {
 			i := strings.IndexByte(m, '/')
 			return m[:i] + p.path(m[i:], false)
 		})
-		lines[i] = p.maskTokens(line)
+		lines[i] = p.maskNames(line)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -227,14 +256,32 @@ func fileOrType(before, token string) bool {
 	if strings.HasSuffix(before, "/") && !strings.HasSuffix(before, "//") {
 		return pathFile.MatchString(token) || token == "kubernetes.io"
 	}
-	return bareFile.MatchString(token) || libraryType.MatchString(token)
+	return bareFile.MatchString(token) || libraryType.MatchString(token) || sharedLibrary.MatchString(token) ||
+		clockTime.MatchString(token) || versionNumber.MatchString(token)
 }
 
-func (p externalPolicy) maskTokens(line string) string {
+// maskNames replaces the network and machine names of a line, except where
+// the line shows that a name is one of code or configuration.
+func (p externalPolicy) maskNames(line string) string {
 	var out strings.Builder
 	last := 0
-	for _, at := range networkToken.FindAllStringIndex(line, -1) {
-		start, end := at[0], at[1]
+	spans := p.codeNames(line)
+	slices.SortStableFunc(spans, func(a, b logsignal.Span) int { return a.From - b.From })
+	for _, s := range spans {
+		if s.From >= last {
+			out.WriteString(p.maskTokens(line, last, s.From) + s.Text)
+			last = s.To
+		}
+	}
+	return out.String() + p.maskTokens(line, last, len(line))
+}
+
+// maskTokens does so for the part of a line between two places.
+func (p externalPolicy) maskTokens(line string, from, to int) string {
+	var out strings.Builder
+	last := from
+	for _, at := range networkToken.FindAllStringIndex(line[from:to], -1) {
+		start, end := from+at[0], from+at[1]
 		token := line[start:end]
 		replacement := token
 		switch {
@@ -250,7 +297,9 @@ func (p externalPolicy) maskTokens(line string) string {
 			// logger, package or exception prefix could also be an internal domain.
 			name := token[strings.LastIndexByte(token, '.')+1:]
 			switch {
-			case sourceFileName.MatchString(token) && (strings.HasSuffix(line[:start], "(") && frameLocation.MatchString(line[end:]) || strings.HasSuffix(line[:start], "File \"")):
+			case sourceFileName.MatchString(token) && (strings.HasSuffix(line[:start], "(") && frameLocation.MatchString(line[end:]) || klogLocation.MatchString(line[end:]) || strings.HasSuffix(line[:start], "File \"")):
+			case httpVersion.MatchString(line[:end]):
+			case strings.HasSuffix(line[:start], "/") && callerFile.MatchString(token) && callerLine.MatchString(line[end:]):
 			case exceptionName.MatchString(name):
 				replacement = name
 			default:
@@ -265,5 +314,5 @@ func (p externalPolicy) maskTokens(line string) string {
 		out.WriteString(replacement)
 		last = end
 	}
-	return out.String() + line[last:]
+	return out.String() + line[last:to]
 }

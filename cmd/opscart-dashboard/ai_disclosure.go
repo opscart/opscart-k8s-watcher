@@ -98,6 +98,7 @@ type externalPolicy struct {
 	secrets  excerptSecrets   // credentials the log being read labels
 	issued   map[string]bool  // aliases given out while an excerpt is read; nil otherwise
 	masks    *identifierMasks // partial forms in Balanced mode; nil in Strict
+	doubtful map[string]bool  // words the log puts right after a word for a credential
 }
 
 func (p externalPolicy) alias(kind, value string) string {

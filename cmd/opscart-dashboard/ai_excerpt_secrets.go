@@ -62,6 +62,19 @@ func findExcerptSecrets(data []byte) excerptSecrets {
 	return out
 }
 
+// doubtfulWords are the words that may be credentials by their place in some
+// line. They are masked only where they are no ordinary word, as "acquire"
+// is in "token acquire failed", so no vocabulary may vouch for them.
+func doubtfulWords(data []byte) map[string]bool {
+	out := map[string]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		for _, w := range logsignal.WordsAfterCredentials(line) {
+			out[strings.ToLower(w)] = true
+		}
+	}
+	return out
+}
+
 func (s excerptSecrets) has(value string) bool {
 	value = asciiLower(value)
 	return slices.ContainsFunc(s, func(e excerptSecret) bool { return e.value == value })

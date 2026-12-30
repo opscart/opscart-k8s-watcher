@@ -116,7 +116,7 @@ func (p externalPolicy) personal(line string) bool {
 		if strings.Contains(match, "@") {
 			return true
 		}
-		if loc := aliasForm.FindStringIndex(rest); loc != nil && loc[0] == 0 {
+		if loc := aliasForm.FindStringIndex(strings.TrimLeft(rest, " ")); loc != nil && loc[0] == 0 {
 			continue
 		}
 		if strings.HasSuffix(match, "=") || !describes(rest) {

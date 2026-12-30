@@ -64,8 +64,8 @@ var (
 	labProbe     = []string{"probe=liveness; probe_http_status=404", "liveness_path=/this-path-does-not-exist",
 		"\n2026/12/20 11:57:59 [error] ", "/this-path-does-not-exist\" failed (2: No such file or directory)"}
 	labMemory = []string{"last_termination_reason=OOMKilled; last_termination_exit_code=137", "memory_request=32Mi", "memory_limit=64Mi", labNoExcerpt[0]}
-	labQueue  = []string{"container=app; run=current", "Connection to node -1 (", ") could not be established. Broker may not be available."}
-	labPool   = []string{"\nTraceback (most recent call last):", "\nRuntimeError: Cannot ", " connection from pool: timeout after 30000ms (active=10 idle=0 waiting=24)", "\n[earlier in the log]\n", "Failed to send metrics to "}
+	labQueue  = []string{"container=app; run=current", "\nWARN NetworkClient - [", "groupId=batch] Connection to node -1 ([HOST_", ":9092) could not be established. Broker may not be available."}
+	labPool   = []string{"\nTraceback (most recent call last):", "\nRuntimeError: Cannot acquire connection from pool: timeout after 30000ms (active=10 idle=0 waiting=24)", "\n[earlier in the log]\n", "Failed to send metrics to "}
 )
 
 var labScenarios = []labScenario{

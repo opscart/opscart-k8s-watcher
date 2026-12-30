@@ -24,7 +24,7 @@ func testPolicy(services ...string) externalPolicy {
 
 // sentLine is one selected log line as a provider receives it.
 func sentLine(p externalPolicy, line string) string {
-	p.secrets = findExcerptSecrets([]byte(line))
+	p.secrets, p.doubtful = findExcerptSecrets([]byte(line)), doubtfulWords([]byte(line))
 	r := p.rendering()
 	text, _ := logsignal.ExcerptLine(line, r.rules)
 	text = logsignal.Disclose(r.identifiers(r.secrets.redact(text)), r.fixed)

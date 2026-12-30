@@ -14,6 +14,10 @@ import (
 
 const programName = `psql|pg_dump|pg_restore|pg_isready|redis-cli|redis|mysql|mysqldump|mysqladmin|mongosh|mongodb|sqlcmd|sqlplus|postgres|postgresql|kafka|rabbitmq|amqp|etcd|grpc|nginx|envoy|kubectl|curl|wget`
 
+// writtenAlias is a form of the policy's own in a line of the log, which
+// has none to give.
+var writtenAlias = regexp.MustCompile(`\[(?:CLUSTER|HOST|ID|IP|PATH|RESOURCE|SECRET|TYPE|USER)[_-][A-Z0-9]+\]`)
+
 // aliasForm is an identifier's alias, see externalPolicy.alias.
 var aliasForm = regexp.MustCompile(`\[[A-Z]+_[A-Z2-7]{16}\]`)
 
@@ -27,6 +31,8 @@ var fixedForms = []*regexp.Regexp{
 	// The mounted service account credential by its fixed path, where the line
 	// ends or says why it could not be read, and nothing else.
 	regexp.MustCompile(`(/(?:var/)?run/secrets/kubernetes\.io/serviceaccount/(?:token|ca\.crt|namespace)["']?(?:: (?i:permission denied|no such file or directory|is a directory))?)[.,;)]? *$`),
+	regexp.MustCompile(`(?i)\b(keystore (?:was tampered with, or )?password was incorrect)`),
+	regexp.MustCompile(`\b(E11000) duplicate key`),
 	// A client or component that prints its name before what it says.
 	regexp.MustCompile(`^(?:(?:\[[^\]]*\]|\d[\d:.,TZ+-]*|(?i:trace|debug|info|warn|warning|error|fatal|critical)) +)*(` + programName + `): `),
 }
@@ -61,7 +67,9 @@ var namedForms = []struct {
 	{"USER", regexp.MustCompile(`(?i)\b(?:user|username|login) ["']([^"'\s@\[]{1,64})["']`)},
 	{"HOST", regexp.MustCompile(`(?i)\b(?:server(?: at)?|host(?: name)?) ["']([^"'\s@\[]{1,253})["']`)},
 	{"HOST", regexp.MustCompile(`(?i)\b(?:connect(?:ing|ion|ed)? to|dial tcp|dial udp|reach|lookup) ([a-z0-9][\w.-]{0,252}):\d{1,5}\b`)},
-	{"HOST", regexp.MustCompile(`["']@["']([^"'\s@\[]{1,253})["']`)}, // MySQL's 'user'@'host'
+	{"HOST", regexp.MustCompile(`["']@["']([^"'\s@\[]{1,253})["']`)},                                            // MySQL's 'user'@'host'
+	{"HOST", regexp.MustCompile(`(?i)(?:^|[\s(\[=])([a-z0-9][\w.-]{0,252})/(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}\b`)}, // the JVM's host/address:port
+	{"ID", regexp.MustCompile(`\b(arn:[\w-]*:[\w-]*:[\w-]*:\d*:[^\s"',;)]*[^\s"',;).:])`)},
 }
 
 var (
@@ -101,6 +109,8 @@ func (p externalPolicy) named(line string) []logsignal.Span {
 			case err == nil: // found below
 			case f.kind == "HOST":
 				add(at[2], at[3], p.host(value))
+			case f.kind == "ID":
+				add(at[2], at[3], p.alias("ID", value))
 			default:
 				add(at[2], at[3], p.user(value, false))
 			}
@@ -119,6 +129,17 @@ func (p externalPolicy) named(line string) []logsignal.Span {
 	for _, at := range machineID.FindAllStringIndex(line, -1) {
 		if !partOfWord(line[:at[0]], line[at[1]:]) {
 			add(at[0], at[1], p.alias("ID", line[at[0]:at[1]]))
+		}
+	}
+	for _, at := range writtenAlias.FindAllStringIndex(line, -1) {
+		add(at[0], at[1], "[REDACTED]")
+	}
+	for _, s := range p.settingNames(line) {
+		add(s.From, s.To, s.Text)
+	}
+	if !logsignal.NamesCredential(line) {
+		for _, at := range unspacedRun.FindAllStringIndex(line, -1) {
+			add(at[0], at[1], p.words().unspaced(line[at[0]:at[1]]))
 		}
 	}
 	return out
