@@ -124,7 +124,7 @@ The Evidence page opens with the same container that AI evidence is about: the o
 
 How the excerpt is chosen:
 
-- The local analysis examines the same log bytes and points to the failure it would cite. That failure goes first when the excerpt reaches its limits. When nothing separates several failures, all of them stay eligible and none is preferred. Only line positions come from the local analysis, never its text.
+- The local analysis examines the same log bytes and points to the failure it would cite. That failure opens the excerpt and is the last to be shortened. Failures that precede it in the log follow under `[earlier in the log]`; everything else stays in log order. When nothing separates several failures, all of them stay eligible and none is preferred. Only line positions come from the local analysis, never its text.
 - An exit status accompanies a failure and never takes its place. When the log holds nothing else, the evidence is marked `observed=exit_status_only` and the review says that it does not explain the failure.
 - Failures that the log shows as handled or followed by a matching success are left out (`observed=failures_followed_by_success_or_handled`).
 - In a container that is running and ready, an isolated error is left out (`observed=only_isolated_failures_in_ready_container`) unless it kept being reported, or the container ended with an error or failed a probe within the last hour. Choose the container and run on the Evidence page to preview it anyway.

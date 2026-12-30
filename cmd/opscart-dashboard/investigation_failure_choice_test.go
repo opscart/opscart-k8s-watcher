@@ -128,3 +128,31 @@ func TestAmbiguousFailuresAreBothKept(t *testing.T) {
 		t.Errorf("%d bytes\n%s", len(got.Text), got.Text)
 	}
 }
+
+// The failure that local analysis selects comes first and is dropped last.
+// What precedes it in the log says so, and the rest stays in log order.
+func TestSelectedFailureOpensTheExcerpt(t *testing.T) {
+	const metrics = "ERROR Failed to send metrics: Connection refused"
+	pool := []string{"Traceback (most recent call last):", `  File "/srv/app.py", line 7, in <module>`, "RuntimeError: connection pool timeout after 30000ms"}
+	excerpt := func(lines ...string) string { return crashExcerpt(t, lines...).Text }
+	const crash = "Traceback (most recent call last):\n  File \"app.py\", line 7, in <module>\nRuntimeError: connection pool timeout after 30000ms"
+	if got, want := excerpt(append(append([]string{metrics, "INFO serving"}, pool...), "exited with code 1")...), crash+"\nexited with code 1\n[earlier in the log]\n"+metrics; got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := excerpt(pool...); got != crash {
+		t.Errorf("alone it is marked:\n%s", got)
+	}
+	// Nothing separates these, so neither is moved.
+	if got := excerpt("ERROR payment worker stopped: queue unavailable", "ERROR report generator stopped: template missing", "exited with code 1"); strings.Contains(got, movedMarker) ||
+		strings.Index(got, "queue unavailable") > strings.Index(got, "template missing") {
+		t.Errorf("ambiguous failures are out of order:\n%s", got)
+	}
+	long := strings.Repeat("while loading shard data ", 14)
+	noisy := []string{metrics + " " + long, "ERROR Failed to load feature flags from flags-api:8080: connection reset " + long,
+		"kennel.StartException: cannot start " + long, "\tat kennel.App.main(App.java:5)", "Caused by: java.net.SocketException: " + long, "\tat kennel.Net.open(Net.java:9)"}
+	noisy = append(noisy, "Traceback (most recent call last):", `  File "/srv/app.py", line 7, in <module>`, "RuntimeError: connection pool timeout after 30000ms "+long)
+	got := crashExcerpt(t, noisy...)
+	if !strings.HasPrefix(got.Text, "Traceback") || !strings.Contains(got.Text, "RuntimeError: connection pool timeout") || !got.Truncated || len(got.Text) > maxFailureContextBytes+60 {
+		t.Errorf("%d bytes\n%s", len(got.Text), got.Text)
+	}
+}

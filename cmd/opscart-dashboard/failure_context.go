@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
@@ -34,9 +35,13 @@ type failureContext struct {
 }
 
 type contextLine struct {
-	text string
-	keep lineWorth
+	text  string
+	keep  lineWorth
+	moved bool // of a block shown after a failure that it precedes in the log
 }
+
+// movedMarker stands before the blocks that precede the selected failure.
+const movedMarker = "[earlier in the log]"
 
 // lineWorth is the order in which lines go when the excerpt is too long, the
 // least first.
@@ -46,7 +51,8 @@ const (
 	worthOutcome lineWorth = iota // how the process ended
 	worthDetail                   // a cause or frame between the first and the innermost
 	worthFailure                  // the initiating error, its innermost cause and their frames
-	worthLead                     // the same of the failure the local engine cites
+	worthLead                     // the same of a failure the local engine cites
+	worthPrimary                  // the same of the failure it selects
 )
 
 // failureContextExcerpt turns the bounded read into the sanitized excerpt, or an
@@ -95,9 +101,12 @@ func selectedFailureContext(data []byte, known logFailures, render excerptRender
 		lines[i].text = render.identifiers(render.secrets.redact(lines[i].text))
 	}
 	lines = fitContext(lines, &out)
-	for _, line := range lines {
+	for i, line := range lines {
 		if out.Text != "" {
 			out.Text += "\n"
+		}
+		if line.moved && (i == 0 || !lines[i-1].moved) {
+			out.Text += movedMarker + "\n"
 		}
 		out.Text += logsignal.Disclose(line.text, render.fixed)
 	}
@@ -129,7 +138,10 @@ func blockContext(block failureBlock, source []string, rules *logsignal.ExcerptR
 		}
 		seen[text] = true
 		worth, whole := worthDetail, worthFailure
-		if block.Lead {
+		switch {
+		case block.Primary:
+			whole = worthPrimary
+		case block.Lead:
 			whole = worthLead
 		}
 		outcome := block.Outcome || i > 0 && terminationEnd.MatchString(raw)
@@ -139,15 +151,15 @@ func blockContext(block failureBlock, source []string, rules *logsignal.ExcerptR
 		case i == 0 || i == last || i == last-1 && terminationEnd.MatchString(block.Lines[last]):
 			worth = whole
 		}
-		lines = append(lines, contextLine{text, worth})
+		lines = append(lines, contextLine{text, worth, block.Moved})
 		if frame := block.After[i]; frame != "" {
 			if at := logsignal.ExcerptFrame(frame); at != "" {
-				lines = append(lines, contextLine{"  " + at, worth})
+				lines = append(lines, contextLine{"  " + at, worth, block.Moved})
 			}
 		}
 	}
 	if block.Truncated {
-		lines = append(lines, contextLine{"[line truncated]", worthFailure})
+		lines = append(lines, contextLine{"[line truncated]", worthFailure, block.Moved})
 	}
 	return lines
 }
@@ -228,6 +240,9 @@ func fitContext(lines []contextLine, out *failureContext) []contextLine {
 		for _, line := range lines {
 			total += len(line.text) + 1
 		}
+		if slices.ContainsFunc(lines, func(l contextLine) bool { return l.moved }) {
+			total += len(movedMarker) + 1
+		}
 		return total
 	}
 	omitted := 0
@@ -247,12 +262,12 @@ func fitContext(lines []contextLine, out *failureContext) []contextLine {
 			}
 		}
 	}
-	for worth := worthOutcome; worth <= worthLead; worth++ {
+	for worth := worthOutcome; worth <= worthPrimary; worth++ {
 		drop(func(line contextLine) bool { return line.keep == worth })
 	}
 	if omitted > 0 {
 		out.Truncated = true
-		lines = append(lines, contextLine{fmt.Sprintf("[truncated: %d lines omitted]", omitted), worthLead})
+		lines = append(lines, contextLine{text: fmt.Sprintf("[truncated: %d lines omitted]", omitted), keep: worthPrimary})
 	}
 	return lines
 }

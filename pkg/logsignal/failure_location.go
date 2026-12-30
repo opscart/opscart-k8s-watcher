@@ -97,6 +97,9 @@ func (e *Examination) Reports(candidates []investigation.FailureCandidate, s inv
 	return out
 }
 
+// Of reports whether r is of the candidate with that index.
+func (r Report) Of(candidate int) bool { return r.failure == candidate }
+
 const statementStart = 60 // bytes of a message by which its line is known
 
 // says reports whether a line of r holds the start of message.

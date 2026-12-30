@@ -42,6 +42,8 @@ type failureBlock struct {
 	Truncated bool
 	Lead      bool // the local engine cites this failure
 	Outcome   bool // it says only how a process ended
+	Primary   bool // the local engine selects this failure
+	Moved     bool // it precedes the selected failure in the log and is shown after it
 }
 
 type failureSelection struct {

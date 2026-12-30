@@ -6,19 +6,23 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/logsignal"
 )
 
-// chooseFailureBlocks keeps at most maxFailureBlocks failures: first the ones
-// the local engine cites, then failures it leaves open, then further reports of
+// chooseFailureBlocks keeps at most maxFailureBlocks failures: first the one
+// the local engine selects, then the others it cites, then failures it leaves open, then further reports of
 // one already kept. Within a rank the first and the latest go before the rest.
 // A failure that the log shows recovered or handled is left out. How a process
 // ended is kept beside the failures, never in the place of one; alone it is
 // all there is to tell. Before records that were not read only the failure the
 // engine cites counts: nothing shows what became of the others.
+//
+// Blocks are in log order, except that those before the selected failure
+// follow the rest and say so: what is read first is what the engine selects.
 func chooseFailureBlocks(blocks []*openBlock, known logFailures) failureSelection {
-	const ranks = 3
+	const ranks = 4
 	var selection failureSelection
 	var ranked [ranks][]*openBlock
 	var outcomes []*openBlock
 	leads := map[*openBlock]bool{}
+	var primary *openBlock
 	var considered []*openBlock
 	for _, b := range blocks {
 		report, located := known.of(b.start, b.end)
@@ -32,16 +36,18 @@ func chooseFailureBlocks(blocks []*openBlock, known logFailures) failureSelectio
 		case !lead && known.beforeUnread(b.start):
 		case b.outcome && !(lead && len(b.causes) > 0):
 			outcomes = append(outcomes, b)
+		case primary == nil && known.selects(b.start, b.end):
+			primary, ranked[0], leads[b] = b, []*openBlock{b}, true
 		case lead && !report.Again:
-			ranked[0], leads[b] = append(ranked[0], b), true
+			ranked[1], leads[b] = append(ranked[1], b), true
 		case known.leadOnly && !(located && report.Repeated):
 			if !lead {
 				selection.Isolated++
 			}
 		case report.Again:
-			ranked[2] = append(ranked[2], b)
+			ranked[3] = append(ranked[3], b)
 		default:
-			ranked[1] = append(ranked[1], b)
+			ranked[2] = append(ranked[2], b)
 		}
 	}
 	var kept []*openBlock
@@ -65,8 +71,11 @@ func chooseFailureBlocks(blocks []*openBlock, known logFailures) failureSelectio
 		selection.OmittedBlocks = len(outcomes) - len(kept)
 	}
 	slices.SortStableFunc(kept, func(a, b *openBlock) int { return a.start - b.start })
-	for _, b := range kept {
-		selection.Blocks = append(selection.Blocks, b.compact(leads[b]))
+	first := max(slices.Index(kept, primary), 0)
+	for i, b := range slices.Concat(kept[first:], kept[:first]) {
+		block := b.compact(leads[b])
+		block.Primary, block.Moved = b == primary, i >= len(kept)-first
+		selection.Blocks = append(selection.Blocks, block)
 	}
 	return selection
 }

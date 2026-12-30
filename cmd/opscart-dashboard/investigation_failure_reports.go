@@ -28,6 +28,9 @@ type logFailures struct {
 	// leadOnly: the container is well and nobody asked for it by name, so
 	// only failures that keep being reported are evidence.
 	leadOnly bool
+	// primary is where the failure that the engine selected starts. It is
+	// empty when nothing separates several.
+	primary map[int]bool
 	// segments are the first lines of the read's segments after the first.
 	// What the application wrote before each of them was not read.
 	segments []int
@@ -48,7 +51,7 @@ func locateFailures(ctx context.Context, ev kubernetesEvidence, read localLogRea
 	in := logContext(ev, read, investigation.Target{PodUID: string(ev.pod.UID),
 		Container: read.container, Run: investigation.Run{ContainerID: read.containerID}}, "log")
 	well := in.Ending == logsignal.EndingHealthy && !chosen && !recentlyFailed(ev, read)
-	out := logFailures{starts: map[int]logsignal.Report{}, stated: map[int]bool{}, leadOnly: well}
+	out := logFailures{starts: map[int]logsignal.Report{}, stated: map[int]bool{}, leadOnly: well, primary: map[int]bool{}}
 	examined, candidates, first, err := examineParts(ctx, ev, read, in)
 	if err != nil {
 		return logFailures{}, err
@@ -76,6 +79,9 @@ func locateFailures(ctx context.Context, ev kubernetesEvidence, read localLogRea
 		for _, r := range e.Reports(candidates[first[i]:end], own) {
 			reports = append(reports, located{r, i})
 			r.First, r.Last = r.First+starts[i], r.Last+starts[i]
+			if selected.Result == investigation.SelectionSelected && r.Of(selected.Cited[0]-first[i]) && !r.Again {
+				out.primary[r.First] = true
+			}
 			if known, ok := out.starts[r.First]; !ok || known.Standing != logsignal.StandingLead {
 				out.starts[r.First] = r
 			}
@@ -137,6 +143,17 @@ func (f logFailures) of(start, end int) (logsignal.Report, bool) {
 		}
 	}
 	return found, ok
+}
+
+// selects reports that the failure the engine selected starts from line start
+// to line end.
+func (f logFailures) selects(start, end int) bool {
+	for line := range f.primary {
+		if line >= start && line <= end {
+			return true
+		}
+	}
+	return false
 }
 
 // begins reports that line starts a failure to tell of.

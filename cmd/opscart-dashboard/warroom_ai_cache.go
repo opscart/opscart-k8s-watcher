@@ -43,7 +43,8 @@ const (
 	// when they hold an exit status only.
 	// v20: they also hold refused command-line flags and aborted Ruby tasks,
 	// and keep the exit status that follows a repeated failure.
-	// v21: they are taken from the start of the run's log as well as its end.
+	// v21: they are taken from the start of the run's log as well as its end,
+	// and open with the failure that local analysis cites.
 	warRoomAIContractVersion = "warroom-ai-v21"
 )
 
