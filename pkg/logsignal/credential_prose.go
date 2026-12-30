@@ -19,6 +19,10 @@ import (
 
 const (
 	secretNoun = `(?:pass[ _-]?(?:words?|wd|phrases?|codes?)|pwd|creds?|credentials?|secrets?|tokens?|pin|otp|keys?|(?:login|security|access|activation) codes?|cookies?)`
+	// foreignCredential and scriptCredential are words for a credential in
+	// other languages, the latter in scripts that \b does not know.
+	foreignCredential = `contrase[nñ]as?|claves?|secretos?|senhas?|segredos?|mots? de passe|identifiants?|jetons?|passw[oö]rte?r?|kennw[oö]rte?r?|schl[uü]ssel|geheimniss?e?|geheim\w*|parol[ae]|chiav[ei]|segret[oi]|wachtwoord(?:en)?|sleutels?|has[lł][oa]|klucz\w*|l[oö]senord|adgangskode|salasana|[sş]ifre|parola`
+	scriptCredential  = `парол|ключ|секрет|密码|密碼|密钥|口令|令牌|パスワード|暗証|秘密|鍵|비밀번호|암호|كلمة المرور|סיסמ|पासवर्ड|รหัสผ่าน`
 	// giving is a verb by which someone hands over or tries a value.
 	giving = `(?:given|gave|sent|send|got|gotten|received?|provided?|supplied|supply|entered|enter|typed|used?|tried|try|presented|pasted|copied|handed|told|issued|configured|set|hold|have|had)`
 )

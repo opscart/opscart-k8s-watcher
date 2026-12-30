@@ -49,7 +49,9 @@ const (
 	// Balanced general business words.
 	// v23: they mask words of v22 that are a name, a clinical code, a date, an
 	// amount or a credential by their place.
-	warRoomAIContractVersion = "warroom-ai-v23"
+	// v24: they mask the whole of a credential that is labelled on the line
+	// before, in a name and value pair or in another language.
+	warRoomAIContractVersion = "warroom-ai-v24"
 )
 
 type warRoomAIRuntime struct {

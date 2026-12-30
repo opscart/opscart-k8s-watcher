@@ -757,7 +757,7 @@ func TestInvestigationAICacheVersionBumpInvalidatesOldResults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, version := range []string{"warroom-ai-v2", "warroom-ai-v21", "warroom-ai-v22"} {
+	for _, version := range []string{"warroom-ai-v2", "warroom-ai-v21", "warroom-ai-v22", "warroom-ai-v23"} {
 		oldRuntimeKey := "openai\x00synthetic-model\x00" + version
 		if oldRuntimeKey == srv.aiRuntime.key() {
 			t.Fatal("setup: old and current runtime keys must differ for this test to be meaningful")

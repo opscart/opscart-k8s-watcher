@@ -51,8 +51,7 @@ var (
 	// credentialTopic are words for something that grants access, in the
 	// languages logs are commonly written in. It only makes release stricter.
 	credentialTopic = regexp.MustCompile(`(?i)\b(?:` + secretNoun + `|pass(?:key|phrase|code)s?|(?:recovery|backup|verification|unlock|pairing|one[- ]time|temporary) (?:codes?|values?)|phrases?|mnemonics?|confidential|private|bearer|` +
-		`contrase[nñ]as?|claves?|secretos?|senhas?|segredos?|mots? de passe|identifiants?|jetons?|passw[oö]rte?r?|kennw[oö]rte?r?|schl[uü]ssel|geheimniss?e?|geheim\w*|parol[ae]|chiav[ei]|segret[oi]|wachtwoord(?:en)?|sleutels?|has[lł][oa]|klucz\w*|l[oö]senord|adgangskode|salasana|[sş]ifre|parola)\b` +
-		`|парол|ключ|секрет|密码|密碼|密钥|口令|令牌|パスワード|暗証|秘密|鍵|비밀번호|암호|كلمة المرور|סיסמ|पासवर्ड|รหัสผ่าน`)
+		foreignCredential + `)\b|` + scriptCredential)
 
 	fixedForm = regexp.MustCompile(`^(?:\d{4}[-/]\d{2}[-/]\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|-\d{1,2}:\d{2})?` + // times
 		`|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?:/\d{1,2})?|:\d{2,5}` + // addresses and ports

@@ -96,6 +96,9 @@ func (p externalPolicy) named(line string) []logsignal.Span {
 		}
 		out = append(out, logsignal.Span{From: from, To: to, Text: text})
 	}
+	for _, s := range p.secrets.spans(line) {
+		add(s.From, s.To, s.Text)
+	}
 	for _, at := range networkURL.FindAllStringIndex(line, -1) {
 		url := line[at[0]:at[1]]
 		if host := urlHost(url); host != "" && !strings.ContainsAny(host, "[]") {
