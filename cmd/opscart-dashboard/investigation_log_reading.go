@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"strconv"
@@ -16,6 +17,29 @@ func (r localLogRead) parts() []logSegment {
 		return r.segments
 	}
 	return []logSegment{{data: r.data, capped: r.truncated}}
+}
+
+// endSeen reports that nothing shows the log's last record to be unread.
+func (r localLogRead) endSeen() bool { return r.coverage == nil || !r.coverage.NewestUnverified }
+
+// joined is the read as one text, each segment starting on a line of its own,
+// and the line each segment starts at.
+func (r localLogRead) joined() ([]byte, []int) {
+	parts := r.parts()
+	if len(parts) == 1 {
+		return parts[0].data, []int{0}
+	}
+	var out []byte
+	starts, line := make([]int, len(parts)), 0
+	for i, part := range parts {
+		starts[i] = line
+		out = append(out, part.data...)
+		if part.open {
+			out = append(out, '\n')
+		}
+		line = bytes.Count(out, []byte("\n"))
+	}
+	return out, starts
 }
 
 // partial reports that the read does not cover the available log.
@@ -54,34 +78,12 @@ type segmentedReading struct {
 func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidence, read localLogRead, t investigation.Target, id string) (segmentedReading, error) {
 	parts := read.parts()
 	last := len(parts) - 1
-	endSeen := read.coverage == nil || !read.coverage.NewestUnverified
+	endSeen := read.endSeen()
 	base := logContext(ev, read, t, id)
-	base.Identities = logsignal.NewIdentities()
-	examined := make([]*logsignal.Examination, len(parts))
-	for i, part := range parts {
-		in := base
-		in.Truncated = part.capped
-		if (i < last || !endSeen) && in.Ending != logsignal.EndingHealthy {
-			in.Ending = logsignal.EndingUnknown // this segment's last output is not the run's
-		}
-		data := part.data
-		if i < last && !part.open {
-			// An empty cut record: a report that ends here may go on unread.
-			data, in.Truncated = append(slices.Clip(data), ' '), true
-		}
-		var err error
-		if examined[i], err = logsignal.Examine(ctx, data, in); err != nil {
-			return segmentedReading{}, err
-		}
+	examined, candidates, first, err := examineParts(ctx, ev, read, base)
+	if err != nil {
+		return segmentedReading{}, err
 	}
-	logsignal.Relate(examined, endSeen && !parts[last].capped)
-	var candidates []investigation.FailureCandidate
-	first := make([]int, len(parts)) // each segment's first candidate
-	for i, e := range examined {
-		first[i] = len(candidates)
-		candidates = append(candidates, e.Candidates(i)...)
-	}
-	corroborate(ev, read.container, candidates)
 	healthy := base.Ending == logsignal.EndingHealthy && !c.LivenessFailing(t)
 	selected := investigation.SelectFailure(candidates, healthy)
 
@@ -147,6 +149,39 @@ func observeRead(ctx context.Context, c investigation.Case, ev kubernetesEvidenc
 	}
 	out.omissions.Earlier = len(out.earlier)
 	return out, nil
+}
+
+// examineParts examines each segment of read on its own, as base describes the
+// read, and relates them. It returns every failure they kept and the index of
+// each segment's first.
+func examineParts(ctx context.Context, ev kubernetesEvidence, read localLogRead, base logsignal.Read) (examined []*logsignal.Examination,
+	candidates []investigation.FailureCandidate, first []int, err error) {
+	parts, endSeen := read.parts(), read.endSeen()
+	last := len(parts) - 1
+	base.Identities = logsignal.NewIdentities()
+	examined, first = make([]*logsignal.Examination, len(parts)), make([]int, len(parts))
+	for i, part := range parts {
+		in := base
+		in.Truncated = part.capped
+		if (i < last || !endSeen) && in.Ending != logsignal.EndingHealthy {
+			in.Ending = logsignal.EndingUnknown // this segment's last output is not the run's
+		}
+		data := part.data
+		if i < last && !part.open {
+			// An empty cut record: a report that ends here may go on unread.
+			data, in.Truncated = append(slices.Clip(data), ' '), true
+		}
+		if examined[i], err = logsignal.Examine(ctx, data, in); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	logsignal.Relate(examined, endSeen && !parts[last].capped)
+	for i, e := range examined {
+		first[i] = len(candidates)
+		candidates = append(candidates, e.Candidates(i)...)
+	}
+	corroborate(ev, read.container, candidates)
+	return examined, candidates, first, nil
 }
 
 // leadingSegment is the newest segment that reports a failure: the one the

@@ -114,7 +114,11 @@ an older disclosure contract, provider configuration or log policy are hidden.
 
 ## What the provider receives
 
-The log read is bounded to the last 200 lines and 256 KiB. The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Sanitization applies before the excerpt enters the evidence snapshot: OpsCart masks values it recognizes as credentials, drops content such as argument lists and object dumps, and withholds text it cannot sanitize.
+The log is read as local analysis reads it ([Log collection](Log-Collection.md)): the first 128 KiB, and for a longer log its last 5,000 lines up to 2 MiB, in at most three requests. A preview that finds two log analyses running is refused with 429. Nothing read is stored except the excerpt. If the container starts another run meanwhile, no log text is kept.
+
+When records between the start and the end were not read, a failure before them is included only if the local analysis would cite it. The evidence is then marked `log_position=before_unexamined_records`, and the review says that the failure is not shown to have lasted.
+
+The investigation selects failure context such as an exception and its cause, a failing expression, or a worker exit. Sanitization applies before the excerpt enters the evidence snapshot: OpsCart masks values it recognizes as credentials, drops content such as argument lists and object dumps, and withholds text it cannot sanitize.
 
 The Evidence page opens with the same container that AI evidence is about: the one the latest scan attributed the finding to, also while it runs between two failures. When the scan attributes the finding to several containers, the page names them, and AI evidence selects none until you choose. A container you choose is never replaced. Service mesh proxy logs can be read on the page and are never sent.
 
@@ -125,7 +129,7 @@ How the excerpt is chosen:
 - Failures that the log shows as handled or followed by a matching success are left out (`observed=failures_followed_by_success_or_handled`).
 - In a container that is running and ready, an isolated error is left out (`observed=only_isolated_failures_in_ready_container`) unless it kept being reported, or the container ended with an error or failed a probe within the last hour. Choose the container and run on the Evidence page to preview it anyway.
 
-The dashboard applies the same disclosure contract to public and private providers. Contract v20 defines the outgoing evidence as follows.
+The dashboard applies the same disclosure contract to public and private providers. Contract v21 defines the outgoing evidence as follows.
 
 | Input | Provider evidence |
 |---|---|

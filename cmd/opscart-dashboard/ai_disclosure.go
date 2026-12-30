@@ -235,7 +235,7 @@ var externalShapes = map[string]evidenceShape{
 	"Pod event":                                {aianalysis.EvidenceEvent, "reason observed_at probe probe_http_status kubelet_restart_trigger scheduler_blocker count", true},
 	"PersistentVolumeClaim event":              {aianalysis.EvidenceEvent, "reason observed_at probe probe_http_status kubelet_restart_trigger scheduler_blocker count", true},
 	"Container log availability":               {aianalysis.EvidenceObservation, "container run observed_restart_count observed waiting_reason source_unavailable", true},
-	"Selected sanitized container log excerpt": {aianalysis.EvidenceLogExcerpt, "container run observed_restart_count observed", true},
+	"Selected sanitized container log excerpt": {aianalysis.EvidenceLogExcerpt, "container run observed_restart_count observed log_position", true},
 }
 
 func (p externalPolicy) item(item aianalysis.EvidenceItem, incident bool) (aianalysis.EvidenceItem, bool) {
@@ -298,7 +298,7 @@ var (
 	aiTime      = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`)
 	aiOwnership = regexp.MustCompile(`^(partial|unknown)( \((parent_evidence_unavailable|parent_unobserved|parent_uid_mismatch|conflicting_controllers|malformed_reference|pod_unobserved)\))?$`)
 	aiReason    = regexp.MustCompile(`^(none_observed|unknown|unavailable|not_applicable|Unhealthy|Killing|BackOff|Started|Failed|FailedMount|FailedScheduling|FailedAttachVolume|FailedCreatePodSandBox|Unschedulable|FailedBinding|ProvisioningFailed|WaitForFirstConsumer|FailedToRetrieveImagePullSecret|CrashLoopBackOff|OOMKilled|Error|Completed|ContainerCreating|ContainerCannotRun|StartError|CreateContainerConfigError|CreateContainerError|ImagePullBackOff|ErrImagePull|InvalidImageName|PodInitializing|Evicted|DeadlineExceeded|RunContainerError|ContainerStatusUnknown)$`)
-	aiFixed     = regexp.MustCompile(`^(true|false|unknown|True|False|Unknown|Pending|Running|Succeeded|Failed|Bound|Lost|Ready|MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable|running|waiting|terminated|unavailable|not_observed|absent|http_get|exec|grpc|tcp_socket|readiness|liveness|startup|liveness_probe_failure|startup_probe_failure|unbound_pvc|init|previous|current|empty_log_stream|no_shareable_diagnostic_excerpt|failures_followed_by_success_or_handled|only_isolated_failures_in_ready_container|exit_status_only|access_denied|not_found|timed_out|canceled|log_not_retained|read_failed|pod_replaced_since_scan|no_unambiguous_container|container_excluded|container_status_not_observed|current_run_not_running|no_observed_container_run|run_unknown|log_reads_disabled)$`)
+	aiFixed     = regexp.MustCompile(`^(true|false|unknown|True|False|Unknown|Pending|Running|Succeeded|Failed|Bound|Lost|Ready|MemoryPressure|DiskPressure|PIDPressure|NetworkUnavailable|running|waiting|terminated|unavailable|not_observed|absent|http_get|exec|grpc|tcp_socket|readiness|liveness|startup|liveness_probe_failure|startup_probe_failure|unbound_pvc|init|previous|current|empty_log_stream|no_shareable_diagnostic_excerpt|failures_followed_by_success_or_handled|only_isolated_failures_in_ready_container|exit_status_only|access_denied|not_found|timed_out|canceled|log_not_retained|read_failed|run_changed_during_read|run_not_confirmed|before_unexamined_records|pod_replaced_since_scan|no_unambiguous_container|container_excluded|container_status_not_observed|current_run_not_running|no_observed_container_run|run_unknown|log_reads_disabled)$`)
 )
 
 func (p externalPolicy) field(k, v string) string {

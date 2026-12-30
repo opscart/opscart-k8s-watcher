@@ -30,7 +30,7 @@ The kubelet finds the start of the tail, then writes forward until `LimitBytes`.
 
 ## Collection
 
-`investigateLocalLogs` → `readSelectedRun` (attempt, identity check, retry) → `collectRunLog` (requests) → `observeRead` (classification) → `DiagnoseLocal`. The raw viewer, AI excerpt and AI signal paths make their own reads and use none of this.
+`investigateLocalLogs` → `readSelectedRun` (attempt, identity check, retry) → `collectRunLog` (requests) → `observeRead` (classification) → `DiagnoseLocal`. An AI log excerpt is taken from the same reads: `readEvidenceLog` → `collectRunLog` → `locateFailures`. It confirms the run afterwards and reads nothing again: when the run changed or cannot be confirmed, the evidence records that and holds no log text. The raw viewer and AI signal paths make their own reads and use none of this.
 
 1. No execution: no log request. The panel says the container has not started and leads with the Kubernetes finding.
 2. Start: no `TailLines`, 128 KiB. Below the cap and ending in a newline: complete.
@@ -170,7 +170,7 @@ Before D1, one 200-line read took 2 to 94 ms at p50 on the same synthetic logs. 
 
 ## Concurrency
 
-At most **two analyses run at once in the process**, all clusters together. Another request is refused at once with 429 and is not queued. Before this bound the limit was two per cluster, so the total grew with the number of clusters.
+At most **two analyses run at once in the process**, all clusters together. A preview of AI evidence that reads a log counts as one. Another request is refused at once with 429 and is not queued. Before this bound the limit was two per cluster, so the total grew with the number of clusters.
 
 The table was measured for D1, before the D2.3 speedup. Bursts of N analyses in different clusters, three-request log (2.4 MB), log reads from memory. The container had the Helm chart's default limits (500m CPU, 256 MiB). War Room page requests and scans of 1,000 pods ran alongside.
 

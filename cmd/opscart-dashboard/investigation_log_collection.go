@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/investigation"
 )
@@ -14,14 +16,18 @@ import (
 // of the available log and, only when that is not clearly all of it, its
 // recent tail. The kubelet applies a byte limit forward from where a tail
 // starts, so a tail that reaches its limit has lost its newest lines; only
-// then are the newest lines read on their own. The log viewer and the AI
-// evidence paths make their own reads and use none of this.
+// then are the newest lines read on their own. An AI log excerpt is taken from
+// the same reads (readEvidenceLog); the log viewer and the AI log signals make
+// their own.
 const (
 	logStartMaxBytes int64 = 128 << 10
 	logTailLines     int64 = 5000
 	logTailMaxBytes  int64 = 2 << 20
 	// maxLogRequests bounds one investigation, a retry included.
 	maxLogRequests = 3
+	// maxRunLogBytes is the most those requests return: a start, a tail and
+	// the newest lines, each segment ended with a line ending.
+	maxRunLogBytes = int(logStartMaxBytes+logTailMaxBytes+investigationLogMaxBytes) + maxLogRequests
 	// identityReserve is kept from the investigation's deadline for the pod
 	// read that confirms which execution the log reads served.
 	identityReserve = 2 * time.Second
@@ -190,6 +196,35 @@ func (srv *server) readSelectedRun(ctx context.Context, pods podGetter, evidence
 		}
 		pod, status, req.previous = after, latest, previous
 	}
+}
+
+var (
+	errRunChanged     = errors.New("the selected run changed during collection")
+	errRunUnconfirmed = errors.New("the selected run could not be confirmed after collection")
+)
+
+// readEvidenceLog collects the log of the run that status describes, for an
+// excerpt that may be sent to an AI provider, and confirms that the run did
+// not change meanwhile. Unlike readSelectedRun it never reads again: the
+// evidence names the run it is from, and the operator can preview once more.
+func (srv *server) readEvidenceLog(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod, status *corev1.ContainerStatus, previous bool) (localLogRead, error) {
+	q := &logRequester{read: func(ctx context.Context, opts *corev1.PodLogOptions) ([]byte, error) {
+		return srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
+	}}
+	before := runIdentity(*status)
+	segments, cov, err := q.collectRunLog(ctx, status.Name, previous)
+	if err != nil {
+		return localLogRead{}, err
+	}
+	switch cov.Identity, _ = checkRun(ctx, client.CoreV1().Pods(pod.Namespace), pod, status.Name, before); cov.Identity {
+	case identityVerified:
+	case identityUnknown:
+		return localLogRead{}, errRunUnconfirmed
+	default:
+		return localLogRead{}, errRunChanged
+	}
+	return localLogRead{container: status.Name, containerID: loggedContainerID(status, previous), segments: segments,
+		coverage: &cov, collectedAt: time.Now()}, nil
 }
 
 func (r localLogRequest) run() string {

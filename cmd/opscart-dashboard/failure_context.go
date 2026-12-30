@@ -29,6 +29,8 @@ type failureContext struct {
 	OutcomeOnly bool
 	// Settled and Isolated say why an empty excerpt left failures out.
 	Settled, Isolated bool
+	// Earlier: it holds a failure from before records that were not read.
+	Earlier bool
 }
 
 type contextLine struct {
@@ -66,7 +68,7 @@ type excerptRendering struct {
 }
 
 func selectedFailureContext(data []byte, known logFailures, render excerptRendering) failureContext {
-	if len(data) > int(investigationLogMaxBytes) {
+	if len(data) > maxRunLogBytes {
 		return failureContext{}
 	}
 	selection := selectFailureBlocks(data, known)
@@ -86,6 +88,7 @@ func selectedFailureContext(data []byte, known logFailures, render excerptRender
 	}
 	var lines []contextLine
 	for _, block := range selection.Blocks {
+		out.Earlier = out.Earlier || known.endUnread || known.beforeUnread(block.Start)
 		lines = append(lines, blockContext(block, source, render.rules, render.secrets, note)...)
 	}
 	for i := range lines {

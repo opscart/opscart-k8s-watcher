@@ -66,7 +66,7 @@ func TestFirstInvestigationProviderEvidence(t *testing.T) {
 				if opts.Container != tc.container || opts.Previous != tc.previous || ns != pod.Namespace || name != pod.Name {
 					t.Fatalf("unexpected log request %s/%s %+v", ns, name, opts)
 				}
-				return []byte(tc.log), nil
+				return recordsOf(tc.log), nil
 			}
 			selections := collectWarRoomAISelections(scan, "prod", db)
 			if len(selections) != 1 {

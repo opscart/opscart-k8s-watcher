@@ -117,7 +117,7 @@ func replayCollection(t *testing.T, c replayCase, lines []string, mode string) c
 		}
 	}
 	r.Excerpt = replayExcerpt(t, h, pod, run)
-	if r.AIRequests = reads - 2*first; r.AIRequests != 1 {
+	if r.AIRequests = reads - 2*first; r.AIRequests != first {
 		t.Fatalf("the AI evidence path made %d reads", r.AIRequests)
 	}
 	if c.Ending != "short" {

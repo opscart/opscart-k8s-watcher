@@ -60,6 +60,7 @@ var (
 		"  syscall: 'connect',", "  address: '10.96.0.30',", "  port: 6379", "}"}
 	labNoExcerpt = []string{"observed=no_shareable_diagnostic_excerpt"}
 	labKeyError  = []string{"\nKeyError: 'KAFKA_BROKERS'"}
+	labCert      = []string{"container=app; run=current", "log_position=before_unexamined_records", "Failed to load signing certificate: /certs/tls.crt not found"}
 	labProbe     = []string{"probe=liveness; probe_http_status=404", "liveness_path=/this-path-does-not-exist",
 		"\n2026/12/20 11:57:59 [error] ", "/this-path-does-not-exist\" failed (2: No such file or directory)"}
 	labMemory = []string{"last_termination_reason=OOMKilled; last_termination_exit_code=137", "memory_request=32Mi", "memory_limit=64Mi", labNoExcerpt[0]}
@@ -87,12 +88,11 @@ var labScenarios = []labScenario{
 		strict:   []string{"\npsql: error: connection to server at \"[HOST_", "port 5432 failed: FATAL:  password authentication failed for user \"[USER_"},
 		balanced: []string{"(10.96.x.x [IP-1]), port 5432 failed: FATAL:  password authentication failed for user \"dev*** [USER-1]\""}},
 	// Logged once at startup, then only health checks for as long as it runs.
-	// Known gap: evidence reads the last 200 lines, so the error is not in it.
 	{name: "S5 early error", log: append([]string{"INFO signer starting", "ERROR c.e.app.SigningConfig - Failed to load signing certificate: /certs/tls.crt not found",
-		"WARN c.e.app.SigningConfig - Signing disabled; signature requests will fail"}, labRepeat(6000, "INFO GET /healthz 200 2ms")...),
+		"WARN c.e.app.SigningConfig - Signing disabled; signature requests will fail"}, labRepeat(20000, "INFO GET /healthz 200 2ms")...),
 		state: labUnready, reason: "Error", exit: 137,
 		local:  []string{"/certs/tls.crt not found", "Not established: whether this failure caused the readiness failure or the restarts."},
-		unsaid: []string{"was oomkilled"}, strict: labNoExcerpt, balanced: labNoExcerpt},
+		unsaid: []string{"was oomkilled"}, strict: labCert, balanced: labCert},
 	{name: "S6 unavailable broker", log: append([]string{"INFO AppInfoParser - Kafka version: 3.6.1"}, labRepeat(1500, labBroker)...),
 		state: labUnready, reason: "Error", exit: 137,
 		local: []string{"broker.queue.svc is unavailable", "Not established: whether this failure caused the readiness failure or the restarts."}, strict: labQueue, balanced: labQueue},

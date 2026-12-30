@@ -11,8 +11,9 @@ import (
 )
 
 // Which failures of a log an excerpt is about. The local engine examines the
-// very bytes the excerpt is taken from and says where the failures stand; the
-// excerpt's own rules then read those lines from the log.
+// very bytes the excerpt is taken from, each segment of the read on its own,
+// and says where the failures stand; the excerpt's own rules then read those
+// lines from the log. Lines are counted in the joined read.
 
 const (
 	maxStatedReports    = 16        // reports whose message lines are looked up
@@ -27,33 +28,65 @@ type logFailures struct {
 	// leadOnly: the container is well and nobody asked for it by name, so
 	// only failures that keep being reported are evidence.
 	leadOnly bool
+	// segments are the first lines of the read's segments after the first.
+	// What the application wrote before each of them was not read.
+	segments []int
+	// endUnread says that the log's last records were not read either.
+	endUnread bool
 }
 
-// locateFailures examines data, the log that read describes. chosen says that
-// the operator selected the container or run.
+// beforeUnread reports a line that unread records follow.
+func (f logFailures) beforeUnread(line int) bool {
+	return len(f.segments) > 0 && line < f.segments[len(f.segments)-1]
+}
+
+// locateFailures examines read. chosen says that the operator selected the
+// container or run.
 func locateFailures(ctx context.Context, ev kubernetesEvidence, read localLogRead, chosen bool) (logFailures, error) {
-	in := logContext(ev, read, investigation.Target{}, "log")
+	// A success beyond records that were not read settles a failure only when
+	// both are known to be of the same run.
+	in := logContext(ev, read, investigation.Target{PodUID: string(ev.pod.UID),
+		Container: read.container, Run: investigation.Run{ContainerID: read.containerID}}, "log")
 	well := in.Ending == logsignal.EndingHealthy && !chosen && !recentlyFailed(ev, read)
 	out := logFailures{starts: map[int]logsignal.Report{}, stated: map[int]bool{}, leadOnly: well}
-	examined, err := logsignal.Examine(ctx, read.data, in)
+	examined, candidates, first, err := examineParts(ctx, ev, read, in)
 	if err != nil {
 		return logFailures{}, err
 	}
-	logsignal.Relate([]*logsignal.Examination{examined}, !read.truncated)
-	candidates := examined.Candidates(0)
-	corroborate(ev, read.container, candidates)
-	reports := examined.Reports(candidates, investigation.SelectFailure(candidates, well))
-	for _, r := range reports {
-		if known, ok := out.starts[r.First]; !ok || known.Standing != logsignal.StandingLead {
-			out.starts[r.First] = r
+	selected := investigation.SelectFailure(candidates, well)
+	_, starts := read.joined()
+	out.segments, out.endUnread = starts[1:], !read.endSeen()
+	type located struct {
+		logsignal.Report
+		segment int
+	}
+	var reports []located
+	for i, e := range examined {
+		end := len(candidates)
+		if i+1 < len(first) {
+			end = first[i+1]
+		}
+		own := selected // its candidates are counted from the segment's first
+		own.Cited = nil
+		for _, k := range selected.Cited {
+			if k >= first[i] && k < end {
+				own.Cited = append(own.Cited, k-first[i])
+			}
+		}
+		for _, r := range e.Reports(candidates[first[i]:end], own) {
+			reports = append(reports, located{r, i})
+			r.First, r.Last = r.First+starts[i], r.Last+starts[i]
+			if known, ok := out.starts[r.First]; !ok || known.Standing != logsignal.StandingLead {
+				out.starts[r.First] = r
+			}
 		}
 	}
 	left := maxStatedReports
 	for _, lead := range []bool{true, false} {
 		for i := len(reports) - 1; i >= 0 && left > 0; i-- { // the latest first
 			if r := reports[i]; !r.Again && (r.Standing == logsignal.StandingLead) == lead {
-				for _, line := range examined.Stated(r) {
-					out.stated[line] = true
+				for _, line := range examined[r.segment].Stated(r.Report) {
+					out.stated[line+starts[r.segment]] = true
 				}
 				left--
 			}

@@ -50,10 +50,10 @@ func firstInvestigationRequest(t *testing.T, previous bool, raw string) aianalys
 	srv.incidentEvidenceEnabled = true
 	srv.logTransmission = aianalysis.LogTransmissionExcerpts
 	srv.podLogReader = func(_ context.Context, _ kubernetes.Interface, _, _ string, opts *corev1.PodLogOptions) ([]byte, error) {
-		if opts.Previous != previous || !opts.Timestamps || *opts.TailLines != investigationLogTailLines || *opts.LimitBytes != investigationLogMaxBytes {
+		if opts.Previous != previous || !opts.Timestamps || opts.LimitBytes == nil {
 			t.Fatalf("unexpected log options %+v", opts)
 		}
-		return []byte(raw), nil
+		return serveLog(recordsOf(raw), opts), nil
 	}
 	selections := collectWarRoomAISelections(scan, "prod", db)
 	if len(selections) != 1 {

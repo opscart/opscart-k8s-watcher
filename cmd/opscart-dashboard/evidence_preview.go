@@ -120,6 +120,9 @@ func (srv *server) handleEvidencePreview(w http.ResponseWriter, r *http.Request)
 	case errors.Is(err, errFocusRunUnavailable):
 		writeWarRoomAIError(w, http.StatusConflict, "previous logs are unavailable for this container")
 		return
+	case errors.Is(err, errAnalysesBusy):
+		writeWarRoomAIErrorWithReason(w, http.StatusTooManyRequests, "analysis_busy", "Other log analyses are already running. Try again in a moment.")
+		return
 	}
 	base := capture.Request
 	if srv.incidentEvidenceEnabled {

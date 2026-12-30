@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -112,6 +113,9 @@ func selectFailureBlocks(data []byte, known logFailures) failureSelection {
 	inPEM := false
 	for lineNo := 0; len(data) > 0; lineNo++ {
 		var raw []byte
+		if slices.Contains(known.segments, lineNo) {
+			cur, state = nil, stackNone // nothing continues across records that were not read
+		}
 		raw, data, _ = bytes.Cut(data, []byte("\n"))
 		// A PEM-delimited region is excluded from the whole read, exactly as the
 		// excerpt sanitizer excludes it; block spans and later slices of the read

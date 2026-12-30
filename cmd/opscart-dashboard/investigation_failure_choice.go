@@ -11,19 +11,25 @@ import (
 // one already kept. Within a rank the first and the latest go before the rest.
 // A failure that the log shows recovered or handled is left out. How a process
 // ended is kept beside the failures, never in the place of one; alone it is
-// all there is to tell.
+// all there is to tell. Before records that were not read only the failure the
+// engine cites counts: nothing shows what became of the others.
 func chooseFailureBlocks(blocks []*openBlock, known logFailures) failureSelection {
 	const ranks = 3
 	var selection failureSelection
 	var ranked [ranks][]*openBlock
 	var outcomes []*openBlock
 	leads := map[*openBlock]bool{}
+	var considered []*openBlock
 	for _, b := range blocks {
 		report, located := known.of(b.start, b.end)
 		lead := located && report.Standing == logsignal.StandingLead
+		if lead || !known.beforeUnread(b.start) {
+			considered = append(considered, b)
+		}
 		switch {
 		case located && report.Standing == logsignal.StandingAside:
 			selection.Settled++
+		case !lead && known.beforeUnread(b.start):
 		case b.outcome && !(lead && len(b.causes) > 0):
 			outcomes = append(outcomes, b)
 		case lead && !report.Again:
@@ -48,7 +54,7 @@ func chooseFailureBlocks(blocks []*openBlock, known logFailures) failureSelectio
 	selection.OmittedBlocks = total - len(kept)
 	switch {
 	case total > 0:
-		if last := lastOutcome(blocks, kept); last != nil {
+		if last := lastOutcome(considered, kept); last != nil {
 			kept = append(kept, last)
 		}
 	case len(outcomes) == 0:

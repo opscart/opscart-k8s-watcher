@@ -40,6 +40,14 @@ func serveLog(log []byte, o *corev1.PodLogOptions) []byte {
 	return bytes.Clone(log)
 }
 
+// recordsOf is log with its last record ended, as the runtime writes every one.
+func recordsOf(log string) []byte {
+	if log != "" && !strings.HasSuffix(log, "\n") {
+		log += "\n"
+	}
+	return []byte(log)
+}
+
 func logServer(log func() []byte, seen func(*corev1.PodLogOptions)) podLogReaderFunc {
 	return func(_ context.Context, _ kubernetes.Interface, _, _ string, o *corev1.PodLogOptions) ([]byte, error) {
 		if seen != nil {

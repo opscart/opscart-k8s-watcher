@@ -80,7 +80,7 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 	}
 	grouped := map[string]*evidenceGroup{}
 	var gap *evidencePreviewItem
-	outcomeOnly := false
+	outcomeOnly, earlier := false, false
 	for i, item := range items {
 		label := evidenceGroupLabel(item)
 		g := grouped[label]
@@ -90,8 +90,10 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 		}
 		g.Items, g.Indexes = append(g.Items, item), append(g.Indexes, item.Index)
 		r.Excerpt = r.Excerpt || g.Excerpt
-		if head, _, _ := strings.Cut(item.Details, "\n"); g.Excerpt && evidenceDetailFields(head)["observed"] == "exit_status_only" {
-			outcomeOnly = true
+		if head, _, _ := strings.Cut(item.Details, "\n"); g.Excerpt {
+			fields := evidenceDetailFields(head)
+			outcomeOnly = outcomeOnly || fields["observed"] == "exit_status_only"
+			earlier = earlier || fields["log_position"] == "before_unexamined_records"
 		}
 		if item.Summary == containerLogAvailability && gap == nil {
 			gap = &items[i]
@@ -111,6 +113,9 @@ func newEvidenceReview(items []evidencePreviewItem, disclosure aianalysis.Reques
 	r.LogTitle, r.LogText = reviewedLogs(r.Excerpt, gap, policy)
 	if outcomeOnly {
 		r.LogText = "It says only how the process ended. The log read holds no failure that explains why. " + r.LogText
+	}
+	if earlier {
+		r.LogText = "It holds a failure from before log records that were not read, so it is not shown to have lasted. " + r.LogText
 	}
 	return r
 }
@@ -164,6 +169,10 @@ func logGapReason(fields map[string]string) string {
 		return "Kubernetes denied OpsCart access to the container log."
 	case "timed_out", "read_failed", "canceled":
 		return "The container log could not be collected."
+	case "run_changed_during_read":
+		return "The container started another run while its log was read, so nothing of it was kept. Preview again."
+	case "run_not_confirmed":
+		return "OpsCart could not confirm that the log it read is of the selected run. Preview again."
 	case "log_not_retained", "not_found":
 		return "Kubernetes no longer retains a log for the selected run."
 	case "current_run_not_running", "no_observed_container_run":

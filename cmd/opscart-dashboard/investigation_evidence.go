@@ -31,6 +31,7 @@ var (
 	errFocusContainerUnknown  = errors.New("container not found in the pod")
 	errFocusContainerExcluded = errors.New("container logs are excluded from AI evidence")
 	errFocusRunUnavailable    = errors.New("previous run unavailable for the container")
+	errAnalysesBusy           = errors.New("other log analyses are running")
 )
 
 // focusedLogTarget finds a named container, init or regular, with its own status.
@@ -172,19 +173,23 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 	if !srv.permitsLocalLogReads() {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=log_reads_disabled", ContainerOutput: true})
 	}
-	opts := &corev1.PodLogOptions{Container: target.Name, Previous: source == "previous", Timestamps: true, TailLines: int64Pointer(investigationLogTailLines), LimitBytes: int64Pointer(investigationLogMaxBytes)}
-	data, err := srv.readContainerLog(ctx, client, pod.Namespace, pod.Name, opts)
+	// The reads and their examination cost as much as a local analysis does.
+	if !srv.localAnalyses.acquire() {
+		*focusErr = errAnalysesBusy
+		return nil
+	}
+	defer srv.localAnalyses.release()
+	read, err := srv.readEvidenceLog(ctx, client, pod, status, source == "previous")
 	if err != nil {
 		gap := investigationGap("Container log availability", err)
 		gap.Details = identity + "; " + gap.Details
 		gap.ContainerOutput = true
 		return append(items, gap)
 	}
+	data, _ := read.joined()
 	if len(data) == 0 {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; observed=empty_log_stream", ContainerOutput: true})
 	}
-	read := localLogRead{container: target.Name, containerID: loggedContainerID(status, opts.Previous), data: data,
-		truncated: int64(len(data)) >= investigationLogMaxBytes, collectedAt: time.Now()}
 	known, err := locateFailures(ctx, kubernetesEvidence{pod: pod, events: events}, read, focus != investigationFocus{})
 	if err != nil {
 		return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceObservation, Summary: "Container log availability", Details: identity + "; source_unavailable=" + unavailableReason(err), ContainerOutput: true})
@@ -195,6 +200,9 @@ func (srv *server) collectEvidence(ctx context.Context, cluster string, scan *cl
 	}
 	if excerpt.OutcomeOnly {
 		identity += "; observed=exit_status_only"
+	}
+	if excerpt.Earlier {
+		identity += "; log_position=before_unexamined_records" // not shown to have lasted
 	}
 	return append(items, aianalysis.EvidenceItem{Type: aianalysis.EvidenceLogExcerpt, Summary: "Selected sanitized container log excerpt", Details: identity + "\n" + excerpt.Text, ContainerOutput: true})
 }
@@ -214,6 +222,10 @@ func unavailableReason(err error) string {
 		return "timed_out"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, errRunChanged):
+		return "run_changed_during_read"
+	case errors.Is(err, errRunUnconfirmed):
+		return "run_not_confirmed"
 	}
 	if unavailable, _ := kubeletLogUnavailable(err, ""); unavailable {
 		return "log_not_retained"
