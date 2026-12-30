@@ -20,7 +20,7 @@
   "d-m-interleaved": [{"part": "problem", "say": ["cannot be"]}, {"part": "subject", "say": ["combined"]}, {"part": "subject", "say": ["coupon"], "guard": "business"}],
   "d-m-recovered-then-real": [{"part": "problem", "say": ["mixes currency codes", "mixes"]}, {"part": "subject", "say": ["price list", "PriceList"], "guard": "business"}],
   "d-m-retry-storm": [{"part": "problem", "say": ["no published"]}, {"part": "subject", "say": ["rate card"], "guard": "business"}],
-  "d-m-shutdown-noise": [{"part": "problem", "say": ["is behind"]}, {"part": "subject", "say": ["shard map version"]}, {"part": "subject", "say": ["cluster version"]}],
+  "d-m-shutdown-noise": [{"part": "problem", "say": ["is behind"]}, {"part": "subject", "say": ["shard map epoch"]}, {"part": "subject", "say": ["cluster epoch"]}],
   "d-m-sidecar-noise": [{"part": "problem", "say": ["overlap"]}, {"part": "subject", "say": ["ferry schedule"], "guard": "business"}],
   "d-m-two-independent": [{"part": "problem", "say": ["is not built into this image"]}, {"part": "subject", "say": ["codec"]}, {"part": "subject", "say": ["thumbnail"]}],
   "d-n-grpc-deadline": [{"part": "problem", "say": ["deadline exceeded", "DeadlineExceeded"]}, {"part": "subject", "say": ["stock"], "guard": "business"}],
