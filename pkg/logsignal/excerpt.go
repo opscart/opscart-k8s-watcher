@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // One line of an authorized log excerpt. The operator has allowed failure
@@ -30,6 +31,12 @@ func (h *holder) excerptLine(line string, rules *ExcerptRules) (string, []string
 	if record, ok := h.excerptRecord(line, rules); ok {
 		return RedactCredentials(record) // its values passed release one by one
 	}
+	if head, fields, ok := trailingFields(line); ok {
+		record, _ := h.excerptRecord(fields, rules)
+		record, withheld := RedactCredentials(record)
+		text, more := h.excerptLine(head, rules)
+		return text + " " + record, append(more, withheld...)
+	}
 	// Labels first: a dump may be all that marks where a value ends.
 	line, unclear, _ := maskCredentials(h.take(line, rules.Fixed))
 	if head, rest, escaped := strings.Cut(line, `\n`); escaped {
@@ -41,7 +48,7 @@ func (h *holder) excerptLine(line string, rules *ExcerptRules) (string, []string
 	if marksFailure(line) {
 		as = reported
 	}
-	if kept := releaseOutbound(text, as); strings.Count(kept, withheldText) > strings.Count(text, withheldText) {
+	if kept := releaseOutbound(text, as, rules.Word); strings.Count(kept, withheldText) > strings.Count(text, withheldText) {
 		text, unclear = kept, true
 	} else {
 		text = kept
@@ -97,13 +104,23 @@ func (h *holder) excerptRecord(line string, rules *ExcerptRules) (string, bool) 
 		}
 		value = lines[0]
 		if k.name == "trace" || len(lines) > 1 {
-			value = strings.TrimSpace(messageHead(value) + " " + printedTrace(lines))
+			trace := printedTrace(lines)
+			if trace == "" && k.name != "trace" {
+				trace = listedLines(lines[1:])
+			}
+			value = strings.TrimSpace(messageHead(value) + " " + trace)
+		}
+		if k.name == "time" {
+			if at, ok := epochTime(value); ok {
+				out = append(out, "time="+at)
+				continue
+			}
 		}
 		if k.name == "code" && errorForm.MatchString(value) {
 			out = append(out, k.name+"="+value)
 			continue
 		}
-		if value = releaseOutbound(omitDumps(value), reported); value == "" {
+		if value = releaseOutbound(omitDumps(value), reported, rules.Word); value == "" {
 			continue
 		}
 		if strings.ContainsAny(value, " \"=") {
@@ -115,6 +132,56 @@ func (h *holder) excerptRecord(line string, rules *ExcerptRules) (string, bool) 
 		return omittedObject, true
 	}
 	return strings.Join(out, " "), true
+}
+
+// trailingFields splits a console line that ends with its fields as a JSON
+// object, as zap and similar loggers print them: "ERROR	client.go:88	reserve
+// failed	{"error": "deadline exceeded"}".
+func trailingFields(line string) (head, fields string, ok bool) {
+	at := strings.Index(line, "\t{\"")
+	if at <= 0 || !strings.HasSuffix(strings.TrimSpace(line), "}") || namesCredential(line[:at]) {
+		return "", "", false
+	}
+	head, fields = line[:at], strings.TrimSpace(line[at:])
+	_, ok = flatJSON(fields)
+	return head, fields, ok
+}
+
+// maxListed bounds the further lines of one message.
+const maxListed = 6
+
+// listedLines are the further lines of a message that is no trace, such as
+// the errors a parser or an API client lists under its first line. Each
+// stays a clause of its own.
+func listedLines(lines []string) string {
+	var out strings.Builder
+	n := 0
+	for _, line := range lines {
+		if line = strings.TrimLeft(strings.TrimSpace(line), "*- \t"); line == "" || ExcerptFrame(line) != "" {
+			continue
+		}
+		if n++; n > maxListed {
+			break
+		}
+		out.WriteString("| " + line + " ")
+	}
+	return strings.TrimSpace(out.String())
+}
+
+var epochForm = regexp.MustCompile(`^(\d{10})(?:\d{3}|\.\d{1,9})?$`)
+
+// epochTime is the value of a time field that counts seconds or
+// milliseconds, as a date. Its digits alone would look like an identifier.
+func epochTime(value string) (string, bool) {
+	m := epochForm.FindStringSubmatch(value)
+	if m == nil {
+		return "", false
+	}
+	seconds, err := strconv.ParseInt(m[1], 10, 64)
+	if at := time.Unix(seconds, 0).UTC(); err == nil && at.Year() >= 2015 && at.Year() < 2100 {
+		return at.Format(time.RFC3339), true
+	}
+	return "", false
 }
 
 // messageHead is the first line of a message, unless the trace it starts

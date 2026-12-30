@@ -32,6 +32,9 @@ type ExcerptRules struct {
 	// Named finds names, with what stands for each outside the cluster. It
 	// runs when credentials are masked.
 	Named func(line string) []Span
+	// Word vouches for a word outside the closed vocabulary. It is not asked
+	// about a clause that concerns a credential or a word that looks generated.
+	Word func(word string) bool
 }
 
 // Held text is one character of the braille block while the rules run. No
@@ -42,7 +45,7 @@ const (
 	maxHeld   = 256
 )
 
-var heldToken = regexp.MustCompile(`^[\x{2800}-\x{28FF}]+(?::\d{1,5})?[.:!?…]*$`)
+var heldToken = regexp.MustCompile(`^[\x{2800}-\x{28FF}]+(?:/[\x{2800}-\x{28FF}])?(?::\d{1,5})?[.:!?…]*$`)
 
 func free(text string) string {
 	return strings.Map(func(r rune) rune {
@@ -105,3 +108,7 @@ func RedactExcerpt(line string, fixed func(string) []Span) (string, []string) {
 // PlainWord reports a word of the closed vocabulary, which names no person,
 // product or business object.
 func PlainWord(word string) bool { return plainWord(word) }
+
+// NamesCredential reports a text about a credential: what else it says may
+// be the credential's value.
+func NamesCredential(text string) bool { return namesCredential(text) }

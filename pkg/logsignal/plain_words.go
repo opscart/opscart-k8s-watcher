@@ -22,7 +22,7 @@ var plainWords = func() map[string]bool {
 // plainWord reports a word of the vocabulary, inflected or not.
 func plainWord(word string) bool {
 	w := strings.ToLower(strings.ReplaceAll(word, "’", "'"))
-	if plainWords[w] {
+	if Inflected(w, plainWords) {
 		return true
 	}
 	if parts := strings.FieldsFunc(w, func(r rune) bool { return r == '-' || r == '/' }); len(parts) > 1 {
@@ -33,6 +33,15 @@ func plainWord(word string) bool {
 		}
 		return true
 	}
+	return false
+}
+
+// Inflected reports a lower-case word of a vocabulary, or an English
+// inflection of one.
+func Inflected(w string, words map[string]bool) bool {
+	if words[w] {
+		return true
+	}
 	if len(w) < 4 || !unicode.IsLetter(rune(w[0])) {
 		return false
 	}
@@ -41,8 +50,8 @@ func plainWord(word string) bool {
 		if !ok || len(stem) < 3 {
 			continue
 		}
-		if plainWords[stem] || plainWords[stem+"e"] || strings.HasSuffix(stem, "i") && plainWords[stem[:len(stem)-1]+"y"] ||
-			stem[len(stem)-1] == stem[len(stem)-2] && plainWords[stem[:len(stem)-1]] {
+		if words[stem] || words[stem+"e"] || strings.HasSuffix(stem, "i") && words[stem[:len(stem)-1]+"y"] ||
+			stem[len(stem)-1] == stem[len(stem)-2] && words[stem[:len(stem)-1]] {
 			return true
 		}
 	}

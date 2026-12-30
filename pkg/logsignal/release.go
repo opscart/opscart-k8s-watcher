@@ -85,14 +85,20 @@ const (
 
 // release keeps what of a sanitized message the dashboard may show to the
 // operator who asked for the analysis.
-func release(text string, as standing) string { return releaseFor(text, as, false) }
+func release(text string, as standing) string { return releaseFor(text, as, nil) }
 
 // releaseOutbound is release for text that leaves the cluster. No sentence
 // vouches for its words here: whether one states a problem is itself read
 // from words, and a sentence that hands over a value has some of them too
 // ("nobody but the owner should know ..."). Only the closed vocabulary
-// stays and, where an operation failed, the names of what it concerned.
-func releaseOutbound(text string, as standing) string { return releaseFor(text, as, true) }
+// stays, with the words the disclosure policy vouches for, and, where an
+// operation failed, the names of what it concerned. words may be nil.
+func releaseOutbound(text string, as standing, words func(string) bool) string {
+	if words == nil {
+		words = func(string) bool { return false }
+	}
+	return releaseFor(text, as, words)
+}
 
 // Disclose is the last check of a finished line before it leaves the
 // cluster, whichever rule composed it: frames and fields never pass
@@ -118,7 +124,8 @@ func Disclose(line string, fixed func(string) []Span) string {
 	}))
 }
 
-func releaseFor(text string, as standing, outbound bool) string {
+// releaseFor is release for a provider when words is set.
+func releaseFor(text string, as standing, words func(string) bool) string {
 	var out strings.Builder
 	secret, announced := false, false
 	for text != "" {
@@ -131,7 +138,7 @@ func releaseFor(text string, as standing, outbound bool) string {
 		if states {
 			announced = false
 		}
-		out.WriteString(releaseClause(clause, as, outbound, states, &secret, &announced))
+		out.WriteString(releaseClause(clause, as, words, states, &secret, &announced))
 		out.WriteString(mark)
 	}
 	return strings.TrimSpace(maskRun.ReplaceAllString(out.String(), redacted))
@@ -140,7 +147,8 @@ func releaseFor(text string, as standing, outbound bool) string {
 // releaseClause vets each part of one clause that a colon or arrow sets off.
 // secret is set from the first mention of a credential to the end of the
 // message, announced after a neutral sentence that introduces something.
-func releaseClause(clause string, as standing, outbound, states bool, secret, announced *bool) string {
+func releaseClause(clause string, as standing, words func(string) bool, states bool, secret, announced *bool) string {
+	outbound := words != nil
 	var out strings.Builder
 	whole := clause
 	before := ""
@@ -151,7 +159,9 @@ func releaseClause(clause string, as standing, outbound, states bool, secret, an
 		}
 		clause = clause[len(part)+len(mark):]
 		told := *secret // a credential was named before this part
-		*secret = *secret || namesCredential(part)
+		if !outbound || !maskedScheme.MatchString(part) {
+			*secret = *secret || namesCredential(part)
+		}
 		says := statesProblemPart(part)
 		introduced := before != "" && (outbound || len(strings.Fields(before)) >= 2) && !throwableEnd.MatchString(before)
 		how := vetOpen
@@ -189,7 +199,7 @@ func releaseClause(clause string, as standing, outbound, states bool, secret, an
 				how = vetNames
 			}
 		}
-		out.WriteString(vet(part, how) + mark)
+		out.WriteString(vet(part, how, words) + mark)
 		before = part
 	}
 	return out.String()
@@ -199,6 +209,9 @@ var (
 	// settledLabel is a credential's label with its value masked whole, or
 	// withheld with everything after it.
 	settledLabel = regexp.MustCompile(`[\w.-]+["'\\]*\s*(?:=>|[=:])\s*["'\\]*(?:(?i:bearer|basic|digest|token)\s+)?\[(?:REDACTED|WITHHELD)\]["'\\]*`)
+	// maskedScheme is a credential masked whole that a bracket sets off from
+	// what the sentence says next: "(Authorization: Bearer [REDACTED]): ...".
+	maskedScheme = regexp.MustCompile(`^\s*(?i:bearer|basic|digest|token)\s+\[REDACTED\]["']?[)\]}]\s*$`)
 	filePath     = regexp.MustCompile(`(?:^|[\s"'=(])\.{0,2}/[\w.@+~-]+(?:/[\w.@+~-]+)+`)
 	leadingCode  = regexp.MustCompile(`^\s*[A-Z]{2,6}-?\d{4,8}$`)
 	// bounded starts with a value an earlier rule masked up to its end.
@@ -228,7 +241,7 @@ var subjectWord = regexp.MustCompile(`^\s*[A-Za-z][a-z]{2,}\s`)
 func openingSubject(message string) string {
 	subject := subjectWord.FindString(message)
 	rest := message[len(subject):]
-	if subject == "" || len(strings.Fields(rest)) < 2 || vet(rest, vetPlain) != rest {
+	if subject == "" || len(strings.Fields(rest)) < 2 || vet(rest, vetPlain, nil) != rest {
 		return ""
 	}
 	return subject
@@ -274,7 +287,9 @@ func withholdPart(part string) string {
 
 // vet masks the words of part that may not be kept. When most of them may
 // not, what is left says little and hints at the rest, so all is withheld.
-func vet(part string, how vetting) string {
+// words, which may be nil, vouches for more of them, except in a clause that
+// concerns a credential.
+func vet(part string, how vetting, words func(string) bool) string {
 	if how == vetOpen {
 		// Words set apart by quotes are a value of the sentence around them.
 		part = replaceIndexed(quotedWords, part, func(at []int) (int, int, string) {
@@ -282,7 +297,7 @@ func vet(part string, how vetting) string {
 				if at[g] >= 0 {
 					in := part[at[g]:at[g+1]]
 					if strings.Contains(in, " ") && !statesClosing(in) {
-						in = vet(in, vetNames)
+						in = vet(in, vetNames, words)
 					}
 					return at[g], at[g+1], in
 				}
@@ -314,7 +329,7 @@ func vet(part string, how vetting) string {
 			numbers = 0
 		}
 		labelled := value && how == vetNames && identifier.MatchString(word) && !generated(word) && plainWord(last) && !namesCredential(last)
-		if (labelled || keepWord(word, last, how)) && (how == vetOpen || numbers < 3) {
+		if (labelled || keepWord(word, last, how) || words != nil && how != vetSecret && !generated(word) && words(word)) && (how == vetOpen || numbers < 3) {
 			kept, last = kept+1, word
 			return token
 		}

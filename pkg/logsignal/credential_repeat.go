@@ -19,9 +19,18 @@ var (
 	// afterCredential is a word with which a sentence about a credential
 	// goes on. Only where a field or an option gives it is it a value.
 	afterCredential = regexp.MustCompile(`(?i)^(?:plain|login|and|or|the|for|from|with|was|has|not|must|cannot|could|should|are|is|authentication|authorization|verification|validation|exception|error|errors|failed|failure|failures|invalid|incorrect|wrong|empty|missing|expired|expires|rejected|denied|refused|required|revoked|disabled|provided|configured|specified|supplied|set|reset|changed|found|used|mismatch|called|command|method|mechanism|unauthorized|forbidden|permission|access|unable|timeout|timed|unavailable|does|did|endpoint|service|server|request|refresh|lookup|file|user|username|password|passwords|secret|token|key|credentials?|warn|warning|info|debug|fatal|critical)$`)
-	shortNumber     = regexp.MustCompile(`^\d{1,5}$`)
+	// credentialMatter is what a sentence says about a credential without
+	// giving it: "token audience", "secret rotation".
+	credentialMatter = regexp.MustCompile(`(?i)^(?:acquisition|audience|claims?|decryption|encryption|exchange|introspection|issuer|lifetime|renewal|rotation|scopes?|signature)$`)
+	shortNumber      = regexp.MustCompile(`^\d{1,5}$`)
 	// numberLabel ends in a word for one credential, as "tokens=" does not.
 	numberLabel = regexp.MustCompile(`(?i)(?:password|passwd|pwd|passphrase|passcode|(?:^|[^a-z])(?:pw|pass|pin|otp|secret|token|key))["'\\)\]]*\s*(?:=>|[=:]|is|was)?\s*["'\\]*$`)
+	// spokenValue is a value that a sentence hands over: "login of user
+	// batch with password opal was refused".
+	spokenValue = regexp.MustCompile(`(?i)\b(?:with|using|by|of)\s+(?:the\s+|a\s+|its\s+)?(?:password|passwd|passphrase|passcode|pin)\s+["'` + "`" + `]?([^\s"'` + "`" + `,;:]+)`)
+	afterLabel  = regexp.MustCompile(`(?i)(?:password|passwd|pwd|passphrase|passcode|pin|secret|token|api[ _-]?key|credentials?|cookie)(["']?\s*(?:is|was|=|:)?\s*["']?)([\pL\pN_-]{2,})`)
+	cookieStart = regexp.MustCompile(`(?i)\bcookie["']?\s*[:=]`)
+	cookieValue = regexp.MustCompile(`(?i)[\w.-]*(?:sess|sid|auth|token|jwt|csrf)[\w.-]*=([^\s;,"']+)`)
 	nextField   = regexp.MustCompile(`\s\w+\s*=\s*$`)
 	filesystem  = regexp.MustCompile(`^(?:/[\w.@-]+){2,}/?$`)
 )
@@ -101,7 +110,21 @@ func CredentialValues(line string) []Credential {
 		add(m[1], true)
 	}
 	for _, m := range schemeValue.FindAllStringSubmatch(line, maxValues) {
-		add(m[1], false)
+		if !credentialMatter.MatchString(m[1]) {
+			add(m[1], false)
+		}
+	}
+	if containsAny(lower, "pass", "pin") {
+		for _, m := range spokenValue.FindAllStringSubmatch(line, maxValues) {
+			add(strings.TrimRight(m[1], ".!?)]}"), false)
+		}
+	}
+	if strings.Contains(lower, "cookie") {
+		if at := cookieStart.FindStringIndex(line); at != nil {
+			for _, m := range cookieValue.FindAllStringSubmatch(line[at[1]:], maxValues) {
+				add(m[1], true)
+			}
+		}
 	}
 	for _, at := range signedParam.FindAllStringIndex(line, maxValues) {
 		_, v, _ := strings.Cut(line[at[0]:at[1]], "=")
@@ -109,6 +132,24 @@ func CredentialValues(line string) []Credential {
 	}
 	for _, at := range shortCode.FindAllStringSubmatchIndex(line, maxValues) {
 		add(line[at[3]:at[1]], true)
+	}
+	return out
+}
+
+// WordsAfterCredentials are the words that directly follow a word for a
+// credential and do not go on about it. They may be the credential, so no
+// vocabulary may vouch for them anywhere in the same excerpt.
+func WordsAfterCredentials(line string) []string {
+	line = plain(line)
+	if !containsAny(strings.ToLower(line), "pass", "pwd", "pin", "secret", "token", "key", "credential", "cookie") {
+		return nil
+	}
+	var out []string
+	for _, m := range afterLabel.FindAllStringSubmatch(line, maxValues) {
+		spoken := strings.TrimSpace(m[1]) == "" && (afterCredential.MatchString(m[2]) || credentialMatter.MatchString(m[2]))
+		if !spoken && !noCredential.MatchString(m[2]) {
+			out = append(out, m[2])
+		}
 	}
 	return out
 }

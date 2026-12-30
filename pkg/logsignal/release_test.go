@@ -61,7 +61,7 @@ func TestReleaseKeepsAnAccountOnlyLocally(t *testing.T) {
 			t.Errorf("local: %q", local)
 		}
 		// The same words after a stated problem, for a provider.
-		out := releaseOutbound("cannot open file 4: "+account, reported)
+		out := releaseOutbound("cannot open file 4: "+account, reported, nil)
 		if !strings.HasPrefix(out, "cannot open file 4: ") || strings.Contains(out, account) {
 			t.Errorf("outbound: %q", out)
 		}
@@ -75,7 +75,7 @@ func TestReleaseMasksValuesInAnAccount(t *testing.T) {
 			if got := release(text, thrown); strings.Contains(got, value) {
 				t.Errorf("local: %q", got)
 			}
-			if got := releaseOutbound(text, reported); strings.Contains(got, value) {
+			if got := releaseOutbound(text, reported, nil); strings.Contains(got, value) {
 				t.Errorf("outbound: %q", got)
 			}
 		}
@@ -132,7 +132,7 @@ func TestReleaseReadsNoStatusInATime(t *testing.T) {
 // An error number has no such standing after a word for a credential.
 func TestReleaseMasksACodeAfterACredential(t *testing.T) {
 	for _, text := range []string{"cannot open file 4 with the password: ABCDE1234567: it was refused", "login failed, passcode: ABCDE1234567: access denied"} {
-		for _, got := range []string{release(text, reported), releaseOutbound(text, reported)} {
+		for _, got := range []string{release(text, reported), releaseOutbound(text, reported, nil)} {
 			if strings.Contains(got, "ABCDE1234567") {
 				t.Errorf("%q", got)
 			}
