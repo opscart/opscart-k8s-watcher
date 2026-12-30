@@ -67,10 +67,8 @@ func findExcerptSecrets(data []byte) excerptSecrets {
 // is in "token acquire failed", so no vocabulary may vouch for them.
 func doubtfulWords(data []byte) map[string]bool {
 	out := map[string]bool{}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		for _, w := range logsignal.WordsAfterCredentials(line) {
-			out[strings.ToLower(w)] = true
-		}
+	for _, w := range logsignal.WordsAfterCredentials(string(data)) {
+		out[strings.ToLower(w)] = true
 	}
 	return out
 }

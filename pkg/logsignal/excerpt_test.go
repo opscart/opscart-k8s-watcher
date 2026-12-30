@@ -49,4 +49,12 @@ func TestWordsAfterCredentials(t *testing.T) {
 			t.Errorf("%q: %q, want %q", line, got, want)
 		}
 	}
+	for _, label := range []string{"password", "DB_PASSWD", "pwd", "passphrase", "client_secret", "api key", "credentials", "auth", "private key", "creds", "otp", "access code", "recovery value", "recovery code", "one-time code", "contrasena", "clave", "senha",
+		"segredo", "jeton", "Kennwort", "Schlussel", "Geheimnis", "parola", "chiave", "segreto", "wachtwoord", "sleutel", "haslo", "klucz", "losenord", "adgangskode", "salasana", "sifre", "пароль", "密码", "パスワード"} {
+		for _, form := range []string{label + ": opal marmot", "refused\n" + label + ":\nopal marmot"} {
+			if got := WordsAfterCredentials(form); !slices.Contains(got, "marmot") {
+				t.Errorf("%q: %q lacks the value's last word", form, got)
+			}
+		}
+	}
 }

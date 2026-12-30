@@ -13,9 +13,12 @@ func TestCodeNames(t *testing.T) {
 		{"placeholder", "ERROR Could not resolve placeholder 'mail.smtp.host' in value", "'mail.smtp.host'", "'mail.smtp.host'"},
 		{"setting", "ERROR worker.batch-size must be between 1 and 500", "worker.batch-size must be", "worker.batch-size must be"},
 		{"permission", "ERROR principal does not have permission storage.objects.get", "storage.objects.get", "storage.objects.get"},
-		{"library", "ERROR libgeos_c.so.1: cannot open shared object file", "libgeos_c.so.1", "libgeos_c.so.1"},
+		{"library", "ERROR libssl.so.3: cannot open shared object file", "libssl.so.3", "libssl.so.3"},
 		{"broker of the JVM", "ERROR Connection to node -1 (kafka-bootstrap.messaging.svc/10.0.3.3:9092) could not be established", "]:9092)", "10.0.x.x [IP-1]:9092)"},
 		{"version", "ERROR HTTP/1.1 502 from upstream", "HTTP/1.1 502", "HTTP/1.1 502"},
+		{"head of nginx", "2026/12/21 10:00:00 [error] 29#29: *1 connection refused", " 29#29: ", " 29#29: "},
+		{"head of klog", "E1221 10:00:00.123456 1 reflector.go:44] connection refused", "E1221 10:00:00", "E1221 10:00:00"},
+		{"framework", "ERROR django refused the connection", "django refused", "django refused"},
 		{"cluster epoch", "ERROR shard map epoch 17 is behind cluster epoch 19", "cluster epoch 19", "cluster epoch 19"},
 	} {
 		sent := bothModes(tc.line)

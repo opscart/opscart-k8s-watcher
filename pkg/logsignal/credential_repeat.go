@@ -3,6 +3,7 @@ package logsignal
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // A credential masked where a label names it may stand elsewhere in the same
@@ -29,6 +30,13 @@ var (
 	// batch with password opal was refused".
 	spokenValue = regexp.MustCompile(`(?i)\b(?:with|using|by|of)\s+(?:the\s+|a\s+|its\s+)?(?:password|passwd|passphrase|passcode|pin)\s+["'` + "`" + `]?([^\s"'` + "`" + `,;:]+)`)
 	afterLabel  = regexp.MustCompile(`(?i)(?:password|passwd|pwd|passphrase|passcode|pin|secret|token|api[ _-]?key|credentials?|cookie)(["']?\s*(?:is|was|=|:)?\s*["']?)([\pL\pN_-]{2,})`)
+	// handingLabel is a label for a credential, in any language the topic is
+	// known in, with the mark after which its value stands: "=", ":", "is",
+	// the "value" of a name and value pair, or the end of the line. A label
+	// in letters that are not ASCII may be a disguised one.
+	handingLabel = regexp.MustCompile(`(?i)(?:(?:` + credentialTopic.String() + `|password|passwd|pwd|passphrase|secret|token|api[ _-]?key|credentials?|cookie|\bauth\b)[\pL\pN_.-]*["'\\)\]]*` +
+		`(?:\s*(?:=>|[=:：＝])|\s+(?:is|was|es|est|ist|è|é|value)\b|\s*は|["',\s]+value["'\\]*\s*[:=]|\s*$)|[^\s=]*[^\x00-\x7F\s=][^\s=]*=)`)
+	handedWord  = regexp.MustCompile(`[\pL\pN_-]{2,}`)
 	cookieStart = regexp.MustCompile(`(?i)\bcookie["']?\s*[:=]`)
 	cookieValue = regexp.MustCompile(`(?i)[\w.-]*(?:sess|sid|auth|token|jwt|csrf)[\w.-]*=([^\s;,"']+)`)
 	nextField   = regexp.MustCompile(`\s\w+\s*=\s*$`)
@@ -136,20 +144,55 @@ func CredentialValues(line string) []Credential {
 	return out
 }
 
-// WordsAfterCredentials are the words that directly follow a word for a
-// credential and do not go on about it. They may be the credential, so no
-// vocabulary may vouch for them anywhere in the same excerpt.
-func WordsAfterCredentials(line string) []string {
-	line = plain(line)
-	if !containsAny(strings.ToLower(line), "pass", "pwd", "pin", "secret", "token", "key", "credential", "cookie") {
-		return nil
-	}
+// WordsAfterCredentials are the words of a log that may be a credential by
+// their place: the word directly after one for a credential, unless the
+// sentence goes on about it, and everything a label hands over up to the end
+// of its line, or on the next line when it ends its own. No vocabulary may
+// vouch for them anywhere in the same excerpt.
+func WordsAfterCredentials(log string) []string {
 	var out []string
-	for _, m := range afterLabel.FindAllStringSubmatch(line, maxValues) {
-		spoken := strings.TrimSpace(m[1]) == "" && (afterCredential.MatchString(m[2]) || credentialMatter.MatchString(m[2]))
-		if !spoken && !noCredential.MatchString(m[2]) {
-			out = append(out, m[2])
+	expected := false // a label at the end of a line announced a value
+	for line := range strings.SplitSeq(log, "\n") {
+		line = plain(line)
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if expected {
+			out = append(out, handedWord.FindAllString(line, -1)...)
+		}
+		expected = false
+		if !mayLabel(line) {
+			continue
+		}
+		for _, m := range afterLabel.FindAllStringSubmatch(line, maxValues) {
+			if !(strings.TrimSpace(m[1]) == "" && goesOnAbout(m[2])) && !noCredential.MatchString(m[2]) {
+				out = append(out, m[2])
+			}
+		}
+		line = plainKey.ReplaceAllString(line, " ") // identifies data
+		for _, at := range handingLabel.FindAllStringSubmatchIndex(line, maxValues) {
+			rest := line[at[1]:]
+			words := handedWord.FindAllString(rest, -1)
+			if len(words) == 0 {
+				expected = true
+			} else if strings.Contains(line[at[0]:at[1]], "=") || strings.IndexAny(strings.TrimSpace(rest), `"'\{[`) == 0 || !goesOnAbout(words[0]) {
+				out = append(out, words...)
+			}
 		}
 	}
 	return out
+}
+
+// labelStems are parts of every ASCII label that afterLabel and handingLabel
+// know. Most lines hold none, and reading them with the patterns is slow.
+var labelStems = []string{"pass", "pwd", "pin", "secret", "token", "key", "cred", "cookie", "auth", "otp", " code", "phrase", "mnemonic", "confidential", "private", "bearer",
+	"recovery", "backup", "verification", "unlock", "pairing", "one-time", "one time", "temporary", "contrasen", "clave", "senha", "segred", "identifiant", "jeton", "kennw",
+	"schlussel", "geheim", "parol", "chiav", "segret", "wachtwoord", "sleutel", "haslo", "hasla", "klucz", "losenord", "adgangskode", "salasana", "sifre"}
+
+func mayLabel(line string) bool {
+	return strings.IndexFunc(line, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 || containsAny(strings.ToLower(line), labelStems...)
+}
+
+func goesOnAbout(word string) bool {
+	return afterCredential.MatchString(word) || credentialMatter.MatchString(word)
 }

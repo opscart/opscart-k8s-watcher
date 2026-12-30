@@ -252,12 +252,12 @@ func (p externalPolicy) excerpt(body string) string {
 
 // fileOrType reports a dotted token that is a file or a library's type and
 // not a host: by its place in a path, or by a form no domain has.
-func fileOrType(before, token string) bool {
+func (p externalPolicy) fileOrType(before, token string) bool {
 	if strings.HasSuffix(before, "/") && !strings.HasSuffix(before, "//") {
 		return pathFile.MatchString(token) || token == "kubernetes.io"
 	}
-	return bareFile.MatchString(token) || libraryType.MatchString(token) || sharedLibrary.MatchString(token) ||
-		clockTime.MatchString(token) || versionNumber.MatchString(token)
+	return bareFile.MatchString(token) || libraryType.MatchString(token) || clockTime.MatchString(token) ||
+		versionNumber.MatchString(token) && versionLead.MatchString(before) || p.knownLibrary(token)
 }
 
 // maskNames replaces the network and machine names of a line, except where
@@ -289,7 +289,7 @@ func (p externalPolicy) maskTokens(line string, from, to int) string {
 			replacement = p.host(token)
 		case p.protected[strings.ToLower(token)] != "":
 			replacement = p.alias(p.protected[strings.ToLower(token)], token)
-		case fileOrType(line[:start], token):
+		case p.fileOrType(line[:start], token):
 		case strings.Contains(token, ":") && (strings.Count(token, ":") > 2 || strings.Contains(token, "::") || strings.Contains(token, ".")):
 			replacement = p.alias("IP", token)
 		case strings.Contains(token, "."):
@@ -297,9 +297,10 @@ func (p externalPolicy) maskTokens(line string, from, to int) string {
 			// logger, package or exception prefix could also be an internal domain.
 			name := token[strings.LastIndexByte(token, '.')+1:]
 			switch {
-			case sourceFileName.MatchString(token) && (strings.HasSuffix(line[:start], "(") && frameLocation.MatchString(line[end:]) || klogLocation.MatchString(line[end:]) || strings.HasSuffix(line[:start], "File \"")):
+			case sourceFileName.MatchString(token) && (strings.HasSuffix(line[:start], "(") && frameLocation.MatchString(line[end:]) || strings.HasSuffix(line[:start], "File \"")):
 			case httpVersion.MatchString(line[:end]):
-			case strings.HasSuffix(line[:start], "/") && callerFile.MatchString(token) && callerLine.MatchString(line[end:]):
+			case (strings.HasSuffix(line[:start], "/") && callerLine.MatchString(line[end:]) || klogLocation.MatchString(line[end:])) &&
+				callerFile.MatchString(token) && p.showsName(token[:strings.IndexByte(token, '.')]):
 			case exceptionName.MatchString(name):
 				replacement = name
 			default:

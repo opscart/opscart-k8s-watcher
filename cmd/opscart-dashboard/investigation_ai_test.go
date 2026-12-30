@@ -757,21 +757,23 @@ func TestInvestigationAICacheVersionBumpInvalidatesOldResults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const oldRuntimeKey = "openai\x00synthetic-model\x00warroom-ai-v2"
-	if oldRuntimeKey == srv.aiRuntime.key() {
-		t.Fatal("setup: old and current runtime keys must differ for this test to be meaningful")
-	}
-	srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
-		ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
-		resolvedPodUID: previewPodUID(scan, capture), // as every generation records
-		RuntimeKey:     oldRuntimeKey, IssueIdentity: selection.Identity,
-		Provider: "openai", Model: "synthetic-model",
-		EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(),
-		Response: *testWarRoomAIResponse(), Evidence: capture.Request.Evidence,
-	})
+	for _, version := range []string{"warroom-ai-v2", "warroom-ai-v21", "warroom-ai-v22"} {
+		oldRuntimeKey := "openai\x00synthetic-model\x00" + version
+		if oldRuntimeKey == srv.aiRuntime.key() {
+			t.Fatal("setup: old and current runtime keys must differ for this test to be meaningful")
+		}
+		srv.aiRuntime.cache.put(warRoomAICacheEntry{Policy: srv.disclosurePolicy(),
+			ClusterKey: "prod", Selector: selection.Selector, EvidenceHash: capture.Hash, BaseEvidenceHash: capture.Hash,
+			resolvedPodUID: previewPodUID(scan, capture), // as every generation records
+			RuntimeKey:     oldRuntimeKey, IssueIdentity: selection.Identity,
+			Provider: "openai", Model: "synthetic-model",
+			EvidenceCaptured: capture.CapturedAt, GeneratedAt: srv.aiRuntime.cache.now(),
+			Response: *testWarRoomAIResponse(), Evidence: capture.Request.Evidence,
+		})
 
-	page := srv.buildInvestigationAIPageData(scan, "prod", selection.Selector, "")
-	if page.Status != "NOT_GENERATED" || !page.CanGenerate || page.Regenerate {
-		t.Fatalf("old contract result must be suppressed, got %+v", page)
+		page := srv.buildInvestigationAIPageData(scan, "prod", selection.Selector, "")
+		if page.Status != "NOT_GENERATED" || !page.CanGenerate || page.Regenerate {
+			t.Fatalf("a result of %s must be suppressed, got %+v", version, page)
+		}
 	}
 }

@@ -136,12 +136,22 @@ func TestDiagnosticMeaning(t *testing.T) {
 	for _, mode := range []struct {
 		name     string
 		balanced bool
-		// The least that the last review found.
-		exact, preserved, lost int
-	}{{"strict", false, 164, 174, 1}, {"balanced", true, 190, 199, 0}} {
+		// The least that the last review found, and the incidents whose meaning
+		// it accepted as weakened or lost. docs/AI-Investigation.md says why.
+		exact, preserved int
+		short            []string
+	}{
+		{"strict", false, 162, 172, []string{"d-c-flag-unknown", "d-r-class-not-found", "r-b-roster-overlap", "r-t-native-lib"}},
+		{"balanced", true, 188, 197, []string{"d-c-flag-unknown", "d-m-retry-storm", "r-t-native-lib"}},
+	} {
 		c := measureMeaning(t, incidents, mode.balanced)
-		if len(c.ids[meaningExact]) < mode.exact || c.preserved() < mode.preserved || len(c.ids[meaningLost]) > mode.lost {
+		if len(c.ids[meaningExact]) < mode.exact || c.preserved() < mode.preserved {
 			t.Errorf("%s: less is preserved than reviewed", mode.name)
+		}
+		for _, id := range slices.Concat(c.ids[meaningWeakened], c.ids[meaningLost]) {
+			if !slices.Contains(mode.short, id) {
+				t.Errorf("%s: %s is newly weakened or lost", mode.name, id)
+			}
 		}
 		t.Logf("%s: %d of %d preserved (%d%%), %d%% of what may be sent", mode.name, c.preserved(), c.of, percent(c.preserved(), c.of), percent(c.preserved(), c.achievable()))
 		for m, ids := range c.ids {

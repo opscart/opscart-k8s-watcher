@@ -33,6 +33,11 @@ var fixedForms = []*regexp.Regexp{
 	regexp.MustCompile(`(/(?:var/)?run/secrets/kubernetes\.io/serviceaccount/(?:token|ca\.crt|namespace)["']?(?:: (?i:permission denied|no such file or directory|is a directory))?)[.,;)]? *$`),
 	regexp.MustCompile(`(?i)\b(keystore (?:was tampered with, or )?password was incorrect)`),
 	regexp.MustCompile(`\b(E11000) duplicate key`),
+	// What a logger prints at the head of a line: the process and thread as
+	// nginx numbers them, klog's level and date. Elsewhere the same forms can
+	// be an account or a clinical code.
+	regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[[a-z]+\] (\d{1,7}#\d{1,7}):`),
+	regexp.MustCompile(`^([EWIF](?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])) \d{2}:\d{2}:\d{2}\.\d{6} +\d+ [\w-]+\.go:\d+\] `),
 	// A client or component that prints its name before what it says.
 	regexp.MustCompile(`^(?:(?:\[[^\]]*\]|\d[\d:.,TZ+-]*|(?i:trace|debug|info|warn|warning|error|fatal|critical)) +)*(` + programName + `): `),
 }

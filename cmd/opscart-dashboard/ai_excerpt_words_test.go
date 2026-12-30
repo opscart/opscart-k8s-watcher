@@ -15,7 +15,7 @@ func bothModes(log string) map[string]string {
 
 func TestExcerptWords(t *testing.T) {
 	strict, balanced := excerptWords{}, excerptWords{balanced: true}
-	for _, word := range strings.Fields("acquire acquisition authentication certification altnames ENOTFOUND decrypt BatchSize retention_policy vhosts Verbindung conexión 1#1 E1221") {
+	for _, word := range strings.Fields("acquire acquisition authentication certification altnames ENOTFOUND decrypt BatchSize retention_policy vhosts Verbindung conexión") {
 		if word == "ENOTFOUND" {
 			continue // an error code, which logsignal knows by its form
 		}
@@ -28,7 +28,7 @@ func TestExcerptWords(t *testing.T) {
 			t.Errorf("%q is a business word: strict %v, balanced %v", word, strict.vouches(word), balanced.vouches(word))
 		}
 	}
-	for _, word := range strings.Fields("patient diagnosis consent payroll salary Contoso marmot tapioca Jansen billing-worker warehouse-eu 48213377 hunter2 x7Kq9") {
+	for _, word := range strings.Fields("patient diagnosis consent payroll salary Contoso marmot tapioca Jansen Jackson Ruby Cassandra F1020 4711#22 billing-worker warehouse-eu 48213377 hunter2 x7Kq9") {
 		if strict.vouches(word) || balanced.vouches(word) {
 			t.Errorf("%q must stay masked: strict %v, balanced %v", word, strict.vouches(word), balanced.vouches(word))
 		}
@@ -77,6 +77,35 @@ func TestKnownWordsAsCredentials(t *testing.T) {
 	}
 }
 
+// The policy's lists vouch for no word that may be a credential by its place,
+// here or on a later line. The closed vocabulary of logsignal is not asked.
+func TestWordsThatMayBeCredentials(t *testing.T) {
+	for _, f := range []struct{ name, line string }{
+		{"next line", "ERROR login failed\nPassword:\n@@"},
+		{"next line of JSON", "ERROR bad config\n{\n  \"password\":\n    \"@@\"\n}"},
+		{"name and value", "ERROR bad environment name: DB_PASSWORD value: @@"},
+		{"manifest", "ERROR bad environment\n- name: DB_PASSWORD\n  value: @@"},
+		{"name and value in JSON", `{"level":"error","msg":"bad environment","env":[{"name":"DB_PASSWORD","value":"@@"}]}`},
+		{"object", `{"level":"error","msg":"login failed","credentials":{"user":"svc","value":"@@"}}`},
+		{"list", `{"level":"error","msg":"login failed","credentials":["@@"]}`},
+		{"last of several words", "ERROR passphrase: marmot tapioca @@"},
+		{"Spanish", "ERROR la contraseña es @@"},
+		{"Portuguese", "ERROR senha: @@"},
+		{"Russian", "ERROR пароль: @@"},
+		{"Chinese", "ERROR 密码: @@"},
+		{"label in other letters", "ERROR p\u0430ssword=@@"},
+	} {
+		for _, value := range strings.Fields("padlock tensor warehouse settlement conexión 倉庫") {
+			log := strings.ReplaceAll(f.line, "@@", value) + "\nERROR cannot reuse " + value + " for retry"
+			for mode, sent := range bothModes(log) {
+				if strings.Contains(sent, value) {
+					t.Errorf("%s, %s: %q was sent\nlog  %s\nsent %s", mode, f.name, value, log, sent)
+				}
+			}
+		}
+	}
+}
+
 // wholeWord reports value standing by itself, not as part of a longer name.
 func wholeWord(text, value string) bool {
 	for rest := text; ; {
@@ -113,6 +142,26 @@ func TestPersonalValuesStayMasked(t *testing.T) {
 		{"module with an organization", "ERROR No module named 'acme_orders'", "acme"},
 		{"field with a customer", "ERROR missing field 'jansen_order_limit'", "jansen"},
 		{"property with a customer", "ERROR Could not resolve placeholder 'contoso.mail.host'", "contoso"},
+		{"customer of two words", "ERROR customer Freight Harbour refused", "Harbour"},
+		{"customer by name", "ERROR refused for customer name freight", "freight"},
+		{"customer called as a product", "ERROR customer Oracle refused", "Oracle"},
+		{"person called as a product", "ERROR record of Ruby Jackson not found", "Jackson"},
+		{"clinical code like klog's date", "ERROR claim rejected: code F1020 is not covered", "F1020"},
+		{"clinical code at the head", "I1120 rejected for visit", "I1120"},
+		{"account like nginx's process", "ERROR account 4711234#12 is blocked", "4711234#12"},
+		{"clinical code before a time", "F1020 10:00:00.000 visit refused", "F1020"},
+		{"person called as a framework", "ERROR record of Django not found", "Django"},
+		{"person with a surname", "ERROR Django Reinhardt was refused", "Django"},
+		{"login called as a framework", "ERROR user django was refused", "django"},
+		{"person in a field", "ERROR name=Maven refused", "Maven"},
+		{"person called as a business word", "ERROR payment refused for Price", "Price"},
+		{"surname called as a business word", "ERROR Mill Reinhardt was refused", "Mill"},
+		{"date of birth like a version", "ERROR record rejected: born 12.03.1985", "1985"},
+		{"amount like a version", "ERROR transfer of 4211.50 refused", "4211.50"},
+		{"flag with a customer", "ERROR unknown flag: --jansen-mode", "jansen"},
+		{"directive with a customer", `nginx: [emerg] unknown directive "jansen_limit" in /etc/nginx/nginx.conf:4`, "jansen"},
+		{"library with a customer", "ERROR cannot load libjansen_orders.so", "jansen"},
+		{"source file with a customer", "ERROR store/jansen.go:12 refused", "jansen"},
 		{"Japanese name", "ERROR 山田太郎の注文は無効です", "山田太郎"},
 	} {
 		for mode, sent := range bothModes(tc.line) {

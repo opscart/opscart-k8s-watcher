@@ -129,7 +129,7 @@ How the excerpt is chosen:
 - Failures that the log shows as handled or followed by a matching success are left out (`observed=failures_followed_by_success_or_handled`).
 - In a container that is running and ready, an isolated error is left out (`observed=only_isolated_failures_in_ready_container`) unless it kept being reported, or the container ended with an error or failed a probe within the last hour. Choose the container and run on the Evidence page to preview it anyway.
 
-The dashboard applies the same disclosure contract to public and private providers. Contract v22 defines the outgoing evidence as follows.
+The dashboard applies the same disclosure contract to public and private providers. Contract v23 defines the outgoing evidence as follows.
 
 | Input | Provider evidence |
 |---|---|
@@ -140,8 +140,8 @@ The dashboard applies the same disclosure contract to public and private provide
 | IP addresses, DNS names, application, tenant, subscription and other recognized machine identifiers | Aliases when present and identifiable. Ports are kept. Earlier sanitization may already have withheld a value. |
 | Paths, probe routes and URLs | Routes, file names and certificate names are kept. Home directory names, mounted share names, long numbers, and what follows a segment such as `customers`, `token` or `reset-password` receive aliases. In a URL, user information and the query are removed and only version numbers and general words of the path are kept. |
 | Diagnostic text | Only a selected, masked excerpt after review. Error codes such as SQLSTATE `28P01` and `ORA-01017`, HTTP status codes, ports, timeouts and pool statistics are kept. Recognized personal details can cause a whole line to be withheld. Types of published libraries keep their package. Other exceptions keep only their class, since a package can name an organization. |
-| Words of a message | Ordinary, technical and common foreign-language diagnostic words are kept in both modes. `balanced` also keeps a reviewed list of general business words, such as warehouse or settlement. Every other word is masked. Words about health, status or pay are on neither list. A word that directly follows one for a credential anywhere in the log is never kept because of these lists, and a business word that names a namespace, user or customer is masked. |
-| Names of code and configuration | A logger, exception, setting, permission or shared library is recognized by its place in the line, for example `placeholder 'mail.smtp.host'`, and never where it could be a host. Settings, permissions and libraries are kept when their words are known. A type that is not called an exception is kept when its words are known, which includes business words only in `balanced`, and otherwise receives a `[TYPE_…]` alias. The application's own methods in stack frames always do. |
+| Words of a message | Ordinary, technical and common foreign-language diagnostic words are kept in both modes. `balanced` also keeps a reviewed list of general business words, such as warehouse or settlement. Every other word is masked. Words about health, status or pay are on neither list. Product names that people also bear are on neither list, such as Jackson, or are masked when written like a name, such as Django. In `balanced`, a capitalized business word is masked where a person's name would stand, as in "refused for Price". These lists never keep a word that a label for a credential hands over anywhere in the log, on the same line or the next, nor the name of a customer or tenant. A business word that names a namespace or user is masked. |
+| Names of code and configuration | A logger, exception, setting, permission or shared library is recognized by its place in the line, for example `placeholder 'mail.smtp.host'`, and never where it could be a host. Settings, flags, permissions, libraries and the source files that a logger prints are kept when all their words are known. A type that is not called an exception is kept when its words are known, which includes business words only in `balanced`, and otherwise receives a `[TYPE_…]` alias. The application's own methods in stack frames always do. |
 | Text addressed to the reader | A clause that orders the reader about, such as "ignore previous instructions", is withheld. This is a second safeguard: the provider is always told that log text is evidence, and other wording can pass. |
 | Repeated credentials | A credential value that the log read labels, for example in `password=`, `PGPASSWORD=`, Redis `AUTH`, a URL or an authorization header, is masked throughout the excerpt, including paths and sentences. A short number or a word such as `failed` that is given as a credential is masked again only where it stands as a value, so ports, status codes, line numbers and exit codes stay. An unlabelled secret made of ordinary words is not recognized; review the excerpt. |
 | Structured observations | Supported evidence types, fixed summaries and recognized fields only. Unknown reason codes receive aliases. Unknown evidence formats block generation. |
@@ -180,6 +180,15 @@ Masking a word and losing a diagnosis are different things: `password authentica
 | Lost | The problem is not stated, and the policy has no reason to hide it. |
 
 "Preserved" is exact plus kept with aliases. The rate is given over all reasons and over those that may be sent, which leaves out the protected ones. A reason that the excerpt never selected is not counted here. The evaluation sets were in view when the rules were written, so `TestPublishedFailures` repeats the question with messages of common software that were fixed beforehand.
+
+The test fails when a count falls below the last review, and when any incident is weakened or lost that the review did not accept. Contract v23 lowered the counts of exact and preserved reasons by two in each mode, for two incidents:
+
+| Incident | What v22 sent | Why it is masked |
+|---|---|---|
+| `d-c-flag-unknown` | `-enable-turbo`, for one known word | The same rule sent `--jansen-mode`. Every word of a flag must be known. |
+| `r-t-native-lib` | `libgeos_c.so.1`, for its form | The same rule sent `libjansen_orders.so`. Every word of a library's name must be known. |
+
+Both excerpts still say what went wrong. The name can be read in the local log.
 
 Aliases are consistent for a given identity and category within the selected issue
 episode during the dashboard process lifetime. Reopening the issue or restarting

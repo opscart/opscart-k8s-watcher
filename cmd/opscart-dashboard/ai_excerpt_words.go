@@ -15,7 +15,8 @@ import (
 // masked afterwards, whatever word it is.
 //
 // A word belongs here when it says how software works or fails in general.
-// Names are recognized by their place instead (ai_excerpt_names.go).
+// Names are recognized by their place instead (ai_excerpt_names.go). A product
+// that shares its name with people, as Jackson does, stays off the list.
 
 func wordSet(list string) map[string]bool {
 	out := map[string]bool{}
@@ -39,9 +40,9 @@ var technicalWords = wordSet(`
 	padlock rebuild renewal replication retry successor predecessor simultaneous temperature trip unclosed unescaped unlikely unmet unparsable unrecoverable unresolvable unresolved unsupported unterminated unwritable upsert
 	appender autoscaler boot cgroup compiler container daemonset deployment dockerfile entrypoint executor garbage helm initializer kubelet kubernetes manifest middleware namespace orchestrator pod probe reconcile reconciler registry
 	rollout runc scraper statefulset taint toleration tracer sensor thumbnail
-	amqp ansible aws azure bash cassandra celery cloudfront containerd curl datadog debian django docker dotnet dynamodb elastic elasticsearch envoy envsubst etcd flask flyway gcp git glibc golang google gradle grafana gunicorn
-	hibernate hikari istio jackson javascript jedis jetty jupyter kafka kubectl kustomize lambda lettuce linux liquibase log4j mariadb maven memcached minio mongo mongodb musl mysql nats netty nginx node nodejs npm nuget numpy
-	psycopg psycopg2 openssl opensearch opentelemetry oracle otel pandas php pip postgres postgresql prisma prometheus psql pytest python pytorch rabbitmq rails rds redis ruby rust s3 sentinel sidekiq sns spark spring sqlalchemy sqlite sqlserver sqs
+	amqp ansible aws azure bash celery cloudfront containerd curl datadog debian django docker dotnet dynamodb elastic elasticsearch envoy envsubst etcd flask flyway gcp git glibc golang google gradle grafana gunicorn
+	hibernate istio javascript jedis jetty jupyter kafka kubectl kustomize lambda lettuce linux liquibase log4j mariadb maven memcached minio mongo mongodb musl mysql nats netty nginx node nodejs npm nuget numpy
+	psycopg psycopg2 openssl opensearch opentelemetry oracle otel pandas php pip postgres postgresql prisma prometheus psql pytest python pytorch rabbitmq rails rds redis rust s3 sentinel sidekiq sns spark spring sqlalchemy sqlite sqlserver sqs
 	statsd tensorflow terraform tomcat torch typescript ubuntu uvicorn webpack yarn zookeeper
 	caller crit desc emerg err fail id ms requestid sec secs statuscode traceid utf
 `)
@@ -74,6 +75,10 @@ var businessWords = wordSet(`
 	almacén asiento asientos ejercicio factura facturas fiscal inventario pedido pedidos bestellung lager rechnung währung zahlung commande entrepôt facture estoque fatura magazzino ordine fattura
 `)
 
+// namesakes are product names of technicalWords that people or their
+// companies bear too. Written like a name, "Django", none is vouched for.
+var namesakes = wordSet(`celery consul django elastic flask helm lambda maven oracle prisma rust sentinel spring`)
+
 // privateWords concern a person's health, status or pay. A type or a
 // setting with one of them is not shown.
 var privateWords = wordSet(`
@@ -82,9 +87,9 @@ var privateWords = wordSet(`
 `)
 
 var (
-	// loggedForm is what loggers print around a message: a process and
-	// thread as nginx numbers them, klog's level and date, a rule.
-	loggedForm = regexp.MustCompile(`^(?:\d{1,7}#\d{1,7}|[EWIF](?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])|-{2,4})$`)
+	properName = regexp.MustCompile(`^[A-Z][a-z]+$`)
+	// drawnRule is a rule that loggers print around a message.
+	drawnRule = regexp.MustCompile(`^-{2,4}$`)
 	// currencyCode is a code of ISO 4217 in common use.
 	currencyCode = regexp.MustCompile(`^(?:AUD|BRL|CAD|CHF|CNY|CZK|DKK|EUR|GBP|HKD|HUF|INR|JPY|KRW|MXN|NOK|NZD|PLN|SEK|SGD|TRY|USD|ZAR)$`)
 )
@@ -110,10 +115,10 @@ func (w excerptWords) knows(part string) bool {
 // vouches reports a word every part of which is known, such as
 // "acquisition", "BatchSize" or "retention_policy".
 func (w excerptWords) vouches(token string) bool {
-	if w.doubtful[strings.ToLower(token)] {
+	if w.doubtful[strings.ToLower(token)] || namesakes[strings.ToLower(token)] && properName.MatchString(token) {
 		return false
 	}
-	if loggedForm.MatchString(token) || w.balanced && currencyCode.MatchString(token) {
+	if drawnRule.MatchString(token) || w.balanced && currencyCode.MatchString(token) {
 		return true
 	}
 	if strings.Contains(token, "-") {
@@ -186,6 +191,16 @@ var (
 
 const longestPiece = 9 // characters
 
+// doubts reports a piece of a run that may be a credential.
+func (w excerptWords) doubts(piece string) bool {
+	for word := range w.doubtful {
+		if strings.Contains(word, piece) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w excerptWords) unspaced(run string) string {
 	var out strings.Builder
 	runes, masked := []rune(run), false
@@ -200,7 +215,7 @@ func (w excerptWords) unspaced(run string) string {
 			}
 		}
 		for size := min(longestPiece, len(runes)-i); size > 0 && n == 0; size-- {
-			if piece := string(runes[i : i+size]); unspacedPieces[piece] || w.balanced && unspacedBusiness[piece] {
+			if piece := string(runes[i : i+size]); (unspacedPieces[piece] || w.balanced && unspacedBusiness[piece]) && !w.doubts(piece) {
 				n = size
 			}
 		}

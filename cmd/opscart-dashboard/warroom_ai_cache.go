@@ -47,7 +47,9 @@ const (
 	// and open with the failure that local analysis cites.
 	// v22: they keep technical words, names of settings and code, and in
 	// Balanced general business words.
-	warRoomAIContractVersion = "warroom-ai-v22"
+	// v23: they mask words of v22 that are a name, a clinical code, a date, an
+	// amount or a credential by their place.
+	warRoomAIContractVersion = "warroom-ai-v23"
 )
 
 type warRoomAIRuntime struct {
