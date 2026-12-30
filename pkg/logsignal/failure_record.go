@@ -152,12 +152,12 @@ func segment(ctx context.Context, lines []logLine) []*report {
 			cur.detail(i, t)
 			continue
 		}
-		alone := cur != nil && cur.informational && !cur.awaiting && detached(lines[i:])
+		alone := cur != nil && cur.informational && !cur.awaiting && (detached(lines[i:]) || cur.first == cur.last && nodeError(cur.lines[0], lines[i:]))
 		if cur != nil && !alone && (cur.continues(l.text, t) || cur.message && messageLine(lines[i:])) {
 			cur.add(i, l.text, t)
 			continue
 		}
-		if raw, ok := cur.timedContinuation(l.text); ok {
+		if raw, ok := cur.timedContinuation(l.text); ok && !alone {
 			cur.add(i, raw, strings.TrimSpace(raw))
 			continue
 		}

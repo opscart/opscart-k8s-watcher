@@ -92,6 +92,40 @@ func detached(lines []logLine) bool {
 	return true
 }
 
+// toleratesError is a record about an error it goes on after, whose stack may
+// be printed below it.
+var toleratesError = regexp.MustCompile(`(?i)\b(?:retr(?:y|ies|ied|ying)|errors?|exceptions?|fail(?:s|ed|ure|ures|ing)?|caught|ignor(?:e|ed|ing)|handled|tolerat\w*|recover\w*|skipp(?:ed|ing)|fall(?:ing)? ?back|attempts?)\b`)
+
+// nodeError reports an error of Node, with its stack, on lines of its own
+// below an informational record that says nothing of an error. Node prints an
+// error that is logged with a message on the message's line, so this one was
+// printed by itself. Loggers of other runtimes print the exception of an
+// informational record below it: there the two cannot be told apart.
+func nodeError(record string, lines []logLine) bool {
+	raw := lineText(lines[0].text)
+	if raw == "" || raw[0] == ' ' || raw[0] == '\t' || !throwableHead.MatchString(raw) || toleratesError.MatchString(record) {
+		return false
+	}
+	for _, l := range lines[1:min(len(lines), maxTailLines+2)] {
+		t := strings.TrimSpace(lineText(l.text))
+		switch {
+		case l.claimed || l.cut || appPrefix.MatchString(t):
+			return false
+		case frameStart.MatchString(t):
+			return nodeFrame.MatchString(t)
+		}
+	}
+	return false
+}
+
+// lineText is a line without a date and time that stand alone before it.
+func lineText(raw string) string {
+	if m := lineTime.FindStringIndex(raw); m != nil && !appPrefix.MatchString(strings.TrimSpace(raw[m[1]:])) {
+		return raw[m[1]:]
+	}
+	return raw
+}
+
 // detailOf reports a line that labels a detail of the exception above it.
 func detailOf(raw, t string) bool {
 	return raw[0] != ' ' && raw[0] != '\t' && detailLine.MatchString(t) && !throwableHead.MatchString(t) && !attempt.MatchString(t)

@@ -104,3 +104,62 @@ func TestStrayFramesGiveNoLocation(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A failure on lines of its own below an informational record is that
+// record's detail only when its runtime's loggers could have printed it so.
+func TestFailureBelowInformationalRecord(t *testing.T) {
+	const refused = "Error: connect ECONNREFUSED 10.96.0.30:6379"
+	node := []string{"    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1638:16) {", "  errno: -111,", "  code: 'ECONNREFUSED',", "  port: 6379", "}"}
+	java := []string{"kennel.net.SlowBowlException: Read timed out", "\tat kennel.net.Bowl.read(Bowl.java:10)"}
+	typeError := []string{"TypeError: Cannot read properties of undefined (reading 'port')", "    at start (/app/server.js:12:9)"}
+	under := func(header string, lines ...string) []string { return append([]string{header}, lines...) }
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string // the exception, or "none"
+	}{
+		"node":            {under("INFO api starting", append([]string{refused}, node...)...), "Error"},
+		"node, bracketed": {under("[INFO] api listening on 3000", append([]string{refused}, node...)...), "Error"},
+		"node, timed":     {under("2026-12-20T10:00:00.000Z INFO api listening", typeError...), "TypeError"},
+		"node, every line timed": {[]string{"2026-12-20T10:00:00.000Z INFO api listening", "2026-12-20T10:00:01.000Z " + refused,
+			"2026-12-20T10:00:01.000Z     at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1638:16)"}, "Error"},
+		"node with a cause": {under("INFO api starting", "Error: Failed to load configuration /etc/app/config.json", "    at load (/app/config.js:12:9) {",
+			"  [cause]: Error: ENOENT: no such file or directory, open '/etc/app/config.json'", "      at open (node:fs:60:1)", "}"), "Error"},
+		"node goes on": {append(under("INFO api starting", typeError...), "INFO serving"), "TypeError"},
+		"python":       {under("INFO api starting", "Traceback (most recent call last):", `  File "/app/m.py", line 3, in <module>`, "KeyError: 'API_URL'"), "KeyError"},
+		"java":         {under("INFO api starting", `Exception in thread "main" java.lang.IllegalStateException: API_URL is not set`, "\tat kennel.App.main(App.java:5)"), "java.lang.IllegalStateException"},
+		"dotnet": {under("info: Kennel.App[0]", "      Starting", "Unhandled exception. System.IO.FileNotFoundException: Could not find file '/etc/app/a.json'.",
+			"   at Kennel.App.Main() in /src/App.cs:line 5"), "System.IO.FileNotFoundException"},
+		"ruby": {under("INFO api starting", "/app/boot.rb:3:in `fetch': key not found: \"API_URL\" (KeyError)", "\tfrom /app/boot.rb:3:in `<main>'"), "KeyError"},
+		"php":  {under("INFO api starting", "PHP Fatal error:  Uncaught RuntimeException: API_URL is not set in /app/a.php:3", "Stack trace:", "#0 {main}"), "RuntimeException"},
+		"go":   {under("INFO api starting", "panic: dial tcp 10.0.0.1:5432: connect: connection refused", "", "goroutine 1 [running]:", "main.main()"), ""},
+
+		"java logged with it":          {append(under("INFO cache is cold", java...), "INFO serving"), "none"},
+		"node, record tells of it":     {append(under("INFO retrying after error", append([]string{refused}, node...)...), "INFO serving"), "none"},
+		"node, announced":              {append(under("INFO last result:", typeError...), "INFO serving"), "none"},
+		"node, inline":                 {append(under("INFO cache is cold "+typeError[0], typeError[1]), "INFO serving"), "none"},
+		"node, structured":             {[]string{`{"level":"info","msg":"cache is cold","err":"TypeError: x"}`, "INFO serving"}, "none"},
+		"words of an ordinary record":  {[]string{"INFO error handler registered", "INFO 0 failed, 3 passed", "INFO failed over to replica 2", "INFO last error: none"}, "none"},
+		"lines of an ordinary record":  {[]string{"INFO routes:", "  Error: page /error", "  GET /failed", "INFO serving"}, "none"},
+		"node reconnected afterwards":  {append(under("INFO api starting", append([]string{"ERROR Failed to connect to redis-0:6379: connection refused"}, "INFO Reconnected to redis-0:6379 successfully")...), "INFO serving"), "none"},
+		"warning keeps its own detail": {under("WARN api slow", typeError...), "TypeError"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, obs := ended(EndingStopped, tc.lines...)
+			shown := obs[:0:0]
+			for _, o := range obs {
+				if o.Detail.Failure.Recovery != investigation.RecoveryRecovered {
+					shown = append(shown, o)
+				}
+			}
+			if tc.want == "none" {
+				if len(shown) != 0 {
+					t.Fatalf("reported %+v", shown)
+				}
+				return
+			}
+			if len(shown) != 1 || shown[0].Detail.Exception != tc.want {
+				t.Fatalf("want one %q, got %+v", tc.want, shown)
+			}
+		})
+	}
+}
