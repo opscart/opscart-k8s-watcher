@@ -140,10 +140,15 @@ func workbookParts(sheets []excelSheet) map[string]string {
 	return parts
 }
 
-// writeReviewXLSX builds a minimal SpreadsheetML workbook with the standard
-// library only; parts are written in a fixed order for reproducible output.
+// writeReviewXLSX writes the Resource Hygiene workbook. It is built with the
+// standard library only; parts are written in a fixed order for reproducible
+// output.
 func writeReviewXLSX(w io.Writer, report reviewReport) error {
-	sheets := reviewSheets(report)
+	return writeWorkbook(w, reviewSheets(report))
+}
+
+// writeWorkbook writes the sheets as a SpreadsheetML workbook.
+func writeWorkbook(w io.Writer, sheets []excelSheet) error {
 	parts := workbookParts(sheets)
 	order := []string{"[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml"}
 	for i := range sheets {
@@ -191,7 +196,8 @@ func excelCol(n int) string {
 
 func excelColumnWidth(header string) int {
 	switch header {
-	case "Observed state", "Inference", "Limitations", "Read-only verification":
+	case "Observed state", "Inference", "Limitations", "Read-only verification",
+		"Reference value", "Target value", "Container or path", "Notes":
 		return 54
 	default:
 		return 22
