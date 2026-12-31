@@ -23,8 +23,9 @@ const (
 	// AvailabilityStale: acquisition is failing; the inventory is the last
 	// one known before that.
 	AvailabilityStale Availability = "STALE"
-	// AvailabilityRecovering: acquisition works again, but changes missed
-	// during the failure may not have arrived yet.
+	// AvailabilityRecovering: acquisition works again, or its watch was
+	// interrupted without a failure, but missed changes may not have arrived
+	// yet.
 	AvailabilityRecovering Availability = "RECOVERING"
 	// AvailabilityCurrent: the inventory is complete, no failure is known,
 	// and after an earlier one the kind has proven that it caught up. It may

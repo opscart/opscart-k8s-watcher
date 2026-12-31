@@ -48,6 +48,9 @@ type recovery struct {
 	next   time.Time     // earliest next LIST
 	wait   time.Duration // current delay between attempts
 	target *proofTarget  // nil until a LIST succeeds
+	// awaitingWatch: no watch has been accepted since the stream was
+	// interrupted. A LIST then proves nothing about what changes after it.
+	awaitingWatch bool
 }
 
 // newRecovery waits one verification interval before the first LIST, so a
@@ -145,7 +148,7 @@ func (r *Runtime) dueRecoveries(now time.Time) map[clusterstate.ResourceKind]*re
 	for kind, rec := range r.recovering {
 		_, degraded := r.degradedKinds[kind]
 		_, failing := r.watchFailing[kind]
-		if !degraded && !failing && !now.Before(rec.next) {
+		if !degraded && !failing && !rec.awaitingWatch && !now.Before(rec.next) {
 			due[kind] = rec
 		}
 	}

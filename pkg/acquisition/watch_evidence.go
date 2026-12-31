@@ -2,6 +2,9 @@ package acquisition
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -66,7 +69,76 @@ type evidence struct {
 	report func(clusterstate.ResourceKind, error)
 }
 
-func (e evidence) observe(err error) { e.report(e.kind, err) }
+func (e evidence) observe(w watch.Interface, err error) (watch.Interface, error) {
+	e.report(e.kind, err)
+	if err != nil {
+		return w, err
+	}
+	return newWatchedStream(w, func() { e.report(e.kind, errStreamInterrupted) }), nil
+}
+
+// errStreamInterrupted reports that an accepted WATCH ended in a way after
+// which client-go backs off before it reads the kind again, although no
+// request failed. Without this the kind would stay current with no watch
+// running and changes missing.
+var errStreamInterrupted = errors.New("watch stream interrupted")
+
+// shortWatch is client-go's own limit: it treats a watch that ends sooner
+// without any event as an error. A longer one it renews at once.
+const shortWatch = time.Second
+
+// watchedStream forwards a watch unchanged. It calls interrupted before the
+// reflector can see an error event, such as 410 Gone, or the end of a short
+// watch. A stream the reflector stopped itself is not interrupted.
+type watchedStream struct {
+	watch.Interface
+	events chan watch.Event
+	done   chan struct{}
+	stop   sync.Once
+}
+
+func newWatchedStream(w watch.Interface, interrupted func()) *watchedStream {
+	s := &watchedStream{Interface: w, events: make(chan watch.Event), done: make(chan struct{})}
+	go s.forward(time.Now(), interrupted)
+	return s
+}
+
+// forward ends when the source closes or the reflector stops the watch, which
+// it always does once it has finished reading.
+func (s *watchedStream) forward(start time.Time, interrupted func()) {
+	defer close(s.events)
+	delivered := false
+	for event := range s.Interface.ResultChan() {
+		if event.Type == watch.Error && !s.stopped() {
+			interrupted()
+		}
+		select {
+		case s.events <- event:
+			delivered = true
+		case <-s.done:
+			return
+		}
+	}
+	if !delivered && time.Since(start) < shortWatch && !s.stopped() {
+		interrupted()
+	}
+}
+
+func (s *watchedStream) stopped() bool {
+	select {
+	case <-s.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *watchedStream) ResultChan() <-chan watch.Event { return s.events }
+
+func (s *watchedStream) Stop() {
+	s.stop.Do(func() { close(s.done) })
+	s.Interface.Stop()
+}
 
 type coreEvidence struct {
 	corev1.CoreV1Interface
@@ -165,8 +237,7 @@ type nodeEvidence struct {
 
 func (w nodeEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.NodeInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type podEvidence struct {
@@ -176,8 +247,7 @@ type podEvidence struct {
 
 func (w podEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.PodInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type namespaceEvidence struct {
@@ -187,8 +257,7 @@ type namespaceEvidence struct {
 
 func (w namespaceEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.NamespaceInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type pvcEvidence struct {
@@ -198,8 +267,7 @@ type pvcEvidence struct {
 
 func (w pvcEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.PersistentVolumeClaimInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type pvEvidence struct {
@@ -209,8 +277,7 @@ type pvEvidence struct {
 
 func (w pvEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.PersistentVolumeInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type serviceEvidence struct {
@@ -220,8 +287,7 @@ type serviceEvidence struct {
 
 func (w serviceEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.ServiceInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type eventEvidence struct {
@@ -231,8 +297,7 @@ type eventEvidence struct {
 
 func (w eventEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.EventInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type deploymentEvidence struct {
@@ -242,8 +307,7 @@ type deploymentEvidence struct {
 
 func (w deploymentEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.DeploymentInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type statefulSetEvidence struct {
@@ -253,8 +317,7 @@ type statefulSetEvidence struct {
 
 func (w statefulSetEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.StatefulSetInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type daemonSetEvidence struct {
@@ -264,8 +327,7 @@ type daemonSetEvidence struct {
 
 func (w daemonSetEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.DaemonSetInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type replicaSetEvidence struct {
@@ -275,8 +337,7 @@ type replicaSetEvidence struct {
 
 func (w replicaSetEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.ReplicaSetInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type ingressEvidence struct {
@@ -286,8 +347,7 @@ type ingressEvidence struct {
 
 func (w ingressEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.IngressInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type networkPolicyEvidence struct {
@@ -297,8 +357,7 @@ type networkPolicyEvidence struct {
 
 func (w networkPolicyEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.NetworkPolicyInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type jobEvidence struct {
@@ -308,8 +367,7 @@ type jobEvidence struct {
 
 func (w jobEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.JobInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type cronJobEvidence struct {
@@ -319,8 +377,7 @@ type cronJobEvidence struct {
 
 func (w cronJobEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.CronJobInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type hpaEvidence struct {
@@ -330,8 +387,7 @@ type hpaEvidence struct {
 
 func (w hpaEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.HorizontalPodAutoscalerInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }
 
 type endpointSliceEvidence struct {
@@ -341,6 +397,5 @@ type endpointSliceEvidence struct {
 
 func (w endpointSliceEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.EndpointSliceInterface.Watch(ctx, o)
-	w.ev.observe(err)
-	return wi, err
+	return w.ev.observe(wi, err)
 }

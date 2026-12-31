@@ -60,6 +60,10 @@ type fakeAPI struct {
 	// none. Other kinds are unaffected.
 	throttled atomic.Value // string
 
+	// expired names one resource whose WATCH requests are accepted and then
+	// answered with 410 Gone inside the stream; empty when none.
+	expired atomic.Value // string
+
 	// held names one resource whose LIST requests are not answered until the
 	// mode is next set. A fake clientset cannot do this: it runs every
 	// reactor under one lock, so one blocked LIST blocks them all.
@@ -70,6 +74,7 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	t.Helper()
 	f := &fakeAPI{release: make(chan struct{})}
 	f.throttled.Store("")
+	f.expired.Store("")
 	f.held.Store("")
 	f.listen(t, nil)
 	t.Cleanup(func() {
@@ -176,6 +181,13 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.watches.Add(1)
+		if resource == f.expired.Load().(string) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "ERROR", "object": map[string]any{
+				"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Expired", "code": http.StatusGone,
+			}})
+			return
+		}
 		f.holdWatch(w, r)
 		return
 	}

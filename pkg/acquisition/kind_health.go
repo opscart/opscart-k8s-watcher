@@ -10,8 +10,9 @@ import "github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 //   - loaded: the kind's complete initial list has been copied into
 //     ClusterState. HasSynced alone says it reached the informer cache, which
 //     happens before the event handlers copy it.
-//   - recovering: the kind's watch works again, but what it missed may still
-//     be on its way (recovery_proof.go).
+//   - recovering: the kind's watch works again or is about to be renewed
+//     after an interruption, but what it missed may still be on its way
+//     (recovery_proof.go).
 //
 // The result is stamped into ClusterSnapshot with the inventory it
 // describes. Reading a runtime's health before and after taking a snapshot

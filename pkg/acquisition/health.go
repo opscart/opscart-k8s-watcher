@@ -81,16 +81,18 @@ func (r *Runtime) markRecovered(kind clusterstate.ResourceKind) {
 // never cause one. It could make a comparison wrong, so the kind's own
 // availability stays recovering until a LIST proves it caught up
 // (recovery_proof.go). The same holds after a failed WATCH that was too brief
-// to degrade the kind: its backlog is just as undelivered. A kind that is
-// neither degraded nor still loading is left alone, so routine watch renewals
-// cost a few map lookups.
+// to degrade the kind, and after an interrupted stream (watchInterrupted):
+// the backlog is just as undelivered. A kind that is neither degraded nor
+// still loading is left alone, so routine watch renewals cost a few map
+// lookups.
 func (r *Runtime) watchEstablished(kind clusterstate.ResourceKind) {
 	if !r.auxiliary[kind] {
 		r.noteContact()
 	}
 	r.healthMu.Lock()
 	changed := false
-	if _, failed := r.watchFailing[kind]; failed {
+	_, failed := r.watchFailing[kind]
+	if rec := r.recovering[kind]; failed || (rec != nil && rec.awaitingWatch) {
 		delete(r.watchFailing, kind)
 		r.recovering[kind] = r.newRecovery()
 		changed = r.refreshKindsLocked()

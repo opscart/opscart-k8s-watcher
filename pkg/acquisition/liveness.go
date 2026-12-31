@@ -185,6 +185,10 @@ func (r *Runtime) watchResult(kind clusterstate.ResourceKind, err error) {
 		r.watchEstablished(kind)
 		return
 	}
+	if errors.Is(err, errStreamInterrupted) {
+		r.watchInterrupted(kind)
+		return
+	}
 	r.healthMu.Lock()
 	defer r.healthMu.Unlock()
 	wf, failing := r.watchFailing[kind]
@@ -193,6 +197,21 @@ func (r *Runtime) watchResult(kind clusterstate.ResourceKind, err error) {
 	}
 	wf.failure = ClassifyFailure(err)
 	r.watchFailing[kind] = wf
+}
+
+// watchInterrupted makes a kind prove that it caught up after its watch
+// stream was interrupted. It is no failure mark, so the aggregate state stays
+// as it is: client-go is about to read the kind again.
+func (r *Runtime) watchInterrupted(kind clusterstate.ResourceKind) {
+	r.healthMu.Lock()
+	rec := r.newRecovery()
+	rec.awaitingWatch = true
+	r.recovering[kind] = rec
+	changed := r.refreshKindsLocked()
+	r.healthMu.Unlock()
+	if changed {
+		r.state.PublishQuietly()
+	}
 }
 
 // expireWatchFailures degrades each kind whose WATCH has failed without a
