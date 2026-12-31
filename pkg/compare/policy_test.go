@@ -2,8 +2,10 @@ package compare
 
 import (
 	"maps"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -168,5 +170,26 @@ func TestExclusionsPerKind(t *testing.T) {
 	}
 	if slices.Contains(Exclusions(DaemonSet), CategoryHPA) {
 		t.Error("a DaemonSet has no autoscaler to leave out")
+	}
+}
+
+func TestPolicyDocumentNamesEveryFieldAndCategory(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/Workload-Comparison.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(doc)
+	for _, r := range Fields() {
+		if !strings.Contains(text, "`"+string(r.ID)+"`") {
+			t.Errorf("%s is not documented", r.ID)
+		}
+	}
+	for _, c := range Exclusions(StatefulSet) {
+		if !strings.Contains(text, "`"+string(c)+"`") {
+			t.Errorf("category %s is not documented", c)
+		}
+	}
+	if !strings.Contains(text, "Policy version: `"+string(CurrentPolicy)+"`") {
+		t.Error("the document is for another policy version")
 	}
 }
