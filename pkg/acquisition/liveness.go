@@ -35,20 +35,31 @@ import (
 // One kind can also fail alone while the API and the other kinds stay
 // healthy: its re-WATCH may be throttled (429) or refused, which client-go
 // retries without reporting. The evidence client therefore records every
-// failed WATCH call (watch_evidence.go). A kind whose WATCH has kept failing,
-// with no success in between, for longer than StaleAfter is marked degraded
-// at the next check. Only that kind's own successful WATCH clears it.
+// failed WATCH call (watch_evidence.go). The kind's own availability stops
+// being current with the first one. The aggregate state tolerates a brief
+// run: a kind whose WATCH has kept failing, with no success in between, for
+// longer than StaleAfter is marked degraded at the next check. Only that
+// kind's own successful WATCH clears it.
 //
-// Known limitation: a WATCH stream that stays open but silently stops
-// delivering events produces no evidence at all. Nothing fails, so neither
-// mechanism can tell it from a quiet resource kind. That kind's data stays
-// as fresh as its last event until client-go ends the watch at its timeout
-// (5–10 minutes, randomized per watch) and re-WATCHes. If that re-WATCH
-// fails, the failure is detected as above. A stall that affects the whole
-// connection (a black-holed path, a hung API server) is still caught,
-// because the probe shares the connection or the path. With HTTP/2,
-// client-go's connection health check (30s idle read + 15s ping) also
-// closes a dead connection, which ends its watches.
+// Known limitations:
+//
+// client-go's REST client repeats some failed WATCH requests itself, up to 10
+// times, before it returns: a 429 or 5xx with a Retry-After header after the
+// delay the server asked for, and a reset or timed-out connection after one
+// second. Until it returns, the kind stays current: about 10 seconds with a
+// delay of one second, longer when the server asks for more or attempts time
+// out.
+//
+// A WATCH stream that stays open but silently stops delivering events
+// produces no evidence at all. Nothing fails, so neither mechanism can tell
+// it from a quiet resource kind. That kind's data stays as fresh as its last
+// event until client-go ends the watch at its timeout (5–10 minutes,
+// randomized per watch) and re-WATCHes. If that re-WATCH fails, the failure
+// is detected as above. A stall that affects the whole connection (a
+// black-holed path, a hung API server) is still caught, because the probe
+// shares the connection or the path. With HTTP/2, client-go's connection
+// health check (30s idle read + 15s ping) also closes a dead connection,
+// which ends its watches.
 
 const (
 	defaultVerifyInterval = 15 * time.Second
@@ -89,15 +100,15 @@ func (l Liveness) withDefaults() Liveness {
 	return l
 }
 
-// DetectionBound is the longest an outage can go unreported. For lost
-// contact it is measured from the last contact evidence. For one kind's
-// failing WATCH it is measured from that kind's first failed call, which
-// client-go makes immediately after its watch drops. Both are checked by the
-// same verifier ticks, so one bound covers both. A check follows the previous one's end by at
-// most one jittered interval, and a probe fails within Timeout. The outage
-// is reported by the first failed probe that finds evidence older than
-// StaleAfter. A failure seen earlier than that is tolerated, and the next
-// check reports it:
+// DetectionBound is the longest an outage can go without changing the
+// aggregate state. For lost contact it is measured from the last contact
+// evidence. For one kind's failing WATCH it is measured from that kind's first
+// failed call, which client-go makes immediately after its watch drops. Both
+// are checked by the same verifier ticks, so one bound covers both. A check
+// follows the previous one's end by at most one jittered interval, and a probe
+// fails within Timeout. The outage is reported by the first failed probe that
+// finds evidence older than StaleAfter. A failure seen earlier than that is
+// tolerated, and the next check reports it:
 //
 //	max(StaleAfter, Interval+Timeout) + Interval×(1+jitter) + Timeout
 //
@@ -179,7 +190,9 @@ type watchFailure struct {
 	failure Failure
 }
 
-// watchResult receives every WATCH outcome from the evidence client.
+// watchResult receives every WATCH outcome from the evidence client. A failed
+// call ends the kind's own currency at once, without a signal; the aggregate
+// state waits for expireWatchFailures.
 func (r *Runtime) watchResult(kind clusterstate.ResourceKind, err error) {
 	if err == nil {
 		r.watchEstablished(kind)
@@ -190,13 +203,17 @@ func (r *Runtime) watchResult(kind clusterstate.ResourceKind, err error) {
 		return
 	}
 	r.healthMu.Lock()
-	defer r.healthMu.Unlock()
 	wf, failing := r.watchFailing[kind]
 	if !failing {
 		wf.since = time.Now()
 	}
 	wf.failure = ClassifyFailure(err)
 	r.watchFailing[kind] = wf
+	changed := r.refreshKindsLocked()
+	r.healthMu.Unlock()
+	if changed {
+		r.state.PublishQuietly()
+	}
 }
 
 // watchInterrupted makes a kind prove that it caught up after its watch

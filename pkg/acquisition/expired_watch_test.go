@@ -40,13 +40,20 @@ type interruptedKind struct {
 // named names, all at version 10, and waits until kind is current.
 func startInterruptible(t *testing.T, kind clusterstate.ResourceKind, names ...string) *interruptedKind {
 	t.Helper()
+	return startInterruptibleEvery(t, proofInterval, kind, names...)
+}
+
+// startInterruptibleEvery is startInterruptible with another verification
+// interval, the shortest time from a new watch to its proof.
+func startInterruptibleEvery(t *testing.T, interval time.Duration, kind clusterstate.ResourceKind, names ...string) *interruptedKind {
+	t.Helper()
 	k := &interruptedKind{client: fake.NewSimpleClientset(), kind: kind}
 	k.flakyKind = newFlakyKind(k.client, strings.ToLower(string(kind)))
 	for _, name := range names {
 		k.set(t, name, "10")
 	}
 	k.rt = NewRuntime("cluster-a", k.client)
-	k.rt.SetLiveness(Liveness{Interval: proofInterval, Timeout: time.Second, StaleAfter: time.Minute})
+	k.rt.SetLiveness(Liveness{Interval: interval, Timeout: time.Second, StaleAfter: time.Minute})
 	ctx, cancel := context.WithCancel(context.Background())
 	k.cancel = cancel
 	t.Cleanup(cancel)

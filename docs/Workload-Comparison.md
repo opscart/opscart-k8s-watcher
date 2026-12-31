@@ -27,8 +27,11 @@ Workloads pair by kind and exact name. The side that lacks a workload has to pro
 - The cluster's aggregate acquisition state is not used. It answers for kinds that a comparison does not read.
 - When the side that has the workload is not current, the row keeps its pairing and lists the reason.
 - "Missing" means missing from a current inventory at the snapshot's time.
-- A kind stops being `CURRENT` as soon as its watch stream reports an error, such as 410 Gone, or closes in under a second without an event. It is `RECOVERING` until a new watch runs and a separate LIST proves that the inventory caught up, so nothing is reported as missing or matching from it. A routine watch renewal changes nothing.
-- A watch request that fails is recognized only after acquisition's detection bound (`Liveness.DetectionBound`, about a minute by default). Until then the kind stays `CURRENT`, and a workload created in that time can be reported as missing.
+- A kind stops being `CURRENT` as soon as acquisition sees its watch fail: a watch request returns an error, such as a refused connection or HTTP 429, or the stream reports one, such as 410 Gone, or closes in under a second without an event. It is `RECOVERING` until a new watch runs and a separate LIST proves that the inventory caught up, so nothing is reported as missing or matching from it. A routine watch renewal changes nothing.
+- If watch requests keep failing, the kind becomes `STALE` with a failure category. That is also when a required kind makes the cluster's aggregate state `DEGRADED`: within `Liveness.DetectionBound`, about a minute by default. An error that client-go does not retry, such as 403, does both at once.
+- Two interruptions are seen late. Until then the kind stays `CURRENT`, so a workload created in that time can be reported as missing, a deleted one as present, and a changed one as matching:
+  - **Retries inside client-go.** Its REST client repeats a watch request up to 10 times before it reports a 429 or 5xx that has a `Retry-After` header, or a reset or timed-out connection. That takes about 10 seconds with a delay of one second, and longer if the server asks for more or attempts time out.
+  - **Silent interruptions.** When nothing fails, there is no error to see. A lost connection to the cluster is found by the contact check within `Liveness.DetectionBound`. A single stream that stays open but stops delivering is found only when the watch times out, after 5 to 10 minutes.
 
 ### Namespaces
 

@@ -12,7 +12,9 @@ import "github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 //     happens before the event handlers copy it.
 //   - recovering: the kind's watch works again or is about to be renewed
 //     after an interruption, but what it missed may still be on its way
-//     (recovery_proof.go).
+//     (recovery_proof.go). A kind whose WATCH requests fail, but not yet for
+//     long enough to degrade it (liveness.go), reads the same: changes may be
+//     missing, and a recovery follows.
 //
 // The result is stamped into ClusterSnapshot with the inventory it
 // describes. Reading a runtime's health before and after taking a snapshot
@@ -72,6 +74,7 @@ func (r *Runtime) availabilityLocked(kind clusterstate.ResourceKind) (clustersta
 		failure, failing = r.contactFailure, true
 	}
 	_, recovering := r.recovering[kind]
+	_, watchFailing := r.watchFailing[kind]
 	switch {
 	case failing && r.loaded[kind]:
 		return clusterstate.AvailabilityStale, failure
@@ -79,7 +82,7 @@ func (r *Runtime) availabilityLocked(kind clusterstate.ResourceKind) (clustersta
 		return clusterstate.AvailabilityUnavailable, failure
 	case !r.loaded[kind]:
 		return clusterstate.AvailabilityPending, FailureNone
-	case recovering:
+	case recovering || watchFailing:
 		return clusterstate.AvailabilityRecovering, FailureNone
 	default:
 		return clusterstate.AvailabilityCurrent, FailureNone
