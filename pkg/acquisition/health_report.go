@@ -9,8 +9,9 @@ import (
 )
 
 // HealthReport is a read-only view of one cluster's acquisition health for
-// diagnostics. It carries failure categories only, never raw errors,
-// endpoints or credentials. Times are zero when the event has not happened.
+// diagnostics. It covers the required kinds only, and carries failure
+// categories, never raw errors, endpoints or credentials. Times are zero when
+// the event has not happened.
 type HealthReport struct {
 	LastContact        time.Time
 	LastVerification   time.Time // last connectivity probe sent
@@ -52,7 +53,7 @@ func (v *verification) schedule(at time.Time) {
 
 // Health reports the runtime's current acquisition health.
 func (r *Runtime) Health() HealthReport {
-	report := HealthReport{LastContact: r.LastContact(), Failure: r.Failure(), Kinds: len(r.syncs)}
+	report := HealthReport{LastContact: r.LastContact(), Failure: r.Failure(), Kinds: len(r.synced)}
 	r.verification.mu.Lock()
 	report.LastVerification = r.verification.lastAttempt
 	report.LastVerified = r.verification.lastSuccess
@@ -62,9 +63,12 @@ func (r *Runtime) Health() HealthReport {
 
 	r.healthMu.Lock()
 	for kind := range r.syncs {
+		if r.auxiliary[kind] {
+			continue
+		}
 		if _, degraded := r.degradedKinds[kind]; degraded {
 			report.Degraded = append(report.Degraded, kind)
-		} else if r.hasSynced[kind]() {
+		} else if r.informers[kind].HasSynced() {
 			report.Synced++
 		}
 	}

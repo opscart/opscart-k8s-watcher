@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -12,8 +14,10 @@ import (
 	"github.com/opscart/opscart-k8s-watcher/pkg/store"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -317,4 +321,76 @@ func TestLegacyRefreshRequiresTrustworthyAcquisition(t *testing.T) {
 			t.Fatalf("refresh() failed after successful sync: %v", err)
 		}
 	})
+}
+
+// DaemonSets are collected for comparison only. An identity that may not
+// list them must get the same startup, incidents, availability and pages as
+// one that may.
+func TestDeniedDaemonSetsLeaveDashboardUnchanged(t *testing.T) {
+	type outcome struct {
+		issues         []warRoomIssue
+		availability   string
+		failure        acquisition.Failure
+		overview, room int
+	}
+	run := func(t *testing.T, denied bool) outcome {
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "web-0", CreationTimestamp: metav1.NewTime(time.Now().Add(-48 * time.Hour))},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "web"}}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "web", RestartCount: 40,
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			}}},
+		}
+		client := fake.NewSimpleClientset(pod,
+			&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "ops", Name: "agent"}})
+		if denied {
+			client.PrependReactor("list", "daemonsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "daemonsets"}, "", nil)
+			})
+		}
+		srv := newServer([]string{"cluster-a"}, store.NullStore{}, 0, false)
+		srv.auth = &authConfig{username: "operator", password: "test-password", source: authSourceEnv}
+		srv.kubeClientFor = func(string, *apiCounters) (kubernetes.Interface, error) { return client, nil }
+		ctx, cancel := context.WithCancel(context.Background())
+		defer stopStartup(t, cancel, srv)
+		if err := srv.startClusters(ctx); err != nil {
+			t.Fatalf("startup failed: %v", err)
+		}
+		state := srv.getState("cluster-a")
+		rt := state.acquisitionRuntime()
+		want := clusterstate.AvailabilityCurrent
+		if denied {
+			want = clusterstate.AvailabilityUnavailable
+		}
+		untilTrue(t, 5*time.Second, "DaemonSets to be "+string(want), func() bool {
+			return rt.ClusterState().Latest().KindHealth(clusterstate.ResourceDaemonSets).Availability == want
+		})
+		// A pod event still in flight during the first pass is analyzed by a
+		// later one, as with every other kind.
+		untilTrue(t, 10*time.Second, "the crash loop to be reported", func() bool {
+			state.mu.RLock()
+			defer state.mu.RUnlock()
+			return len(collectWarRoomIssues(state.scan, 0)) > 0
+		})
+		mux := srv.newMux()
+		state.mu.RLock()
+		issues := collectWarRoomIssues(state.scan, 0)
+		state.mu.RUnlock()
+		return outcome{
+			issues:       issues,
+			availability: fmt.Sprint(availabilityOf(srv, "cluster-a").State),
+			failure:      rt.Failure(),
+			overview:     serve(t, mux, http.MethodGet, "/").Code,
+			room:         serve(t, mux, http.MethodGet, "/warroom").Code,
+		}
+	}
+	allowed, denied := run(t, false), run(t, true)
+	if !reflect.DeepEqual(allowed, denied) {
+		t.Fatalf("denied DaemonSets changed the dashboard:\nallowed %+v\ndenied  %+v", allowed, denied)
+	}
+	if denied.availability != fmt.Sprint(availReporting) || denied.failure != acquisition.FailureNone ||
+		denied.overview != http.StatusOK || denied.room != http.StatusOK {
+		t.Fatalf("unexpected outcome: %+v", denied)
+	}
 }

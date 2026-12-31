@@ -6,22 +6,22 @@ import (
 	"net"
 	"net/url"
 
+	"github.com/opscart/opscart-k8s-watcher/pkg/clusterstate"
 	"github.com/opscart/opscart-k8s-watcher/pkg/kube/clientconfig"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// Failure is a sanitized diagnostic category for why a cluster's acquisition
-// is failing. Raw errors can carry endpoints, identities or provider text,
-// so they are classified at the source and never stored or displayed.
-type Failure string
+// Failure is clusterstate.Failure, the sanitized category snapshots carry
+// per resource kind. ClassifyFailure is its only source.
+type Failure = clusterstate.Failure
 
 const (
-	FailureNone           Failure = ""
-	FailureCredential     Failure = "credential-unavailable"
-	FailureAuthentication Failure = "authentication-failed"
-	FailurePermission     Failure = "permission-denied"
-	FailureUnreachable    Failure = "unreachable"
-	FailureUnknown        Failure = "unknown"
+	FailureNone           = clusterstate.FailureNone
+	FailureCredential     = clusterstate.FailureCredential
+	FailureAuthentication = clusterstate.FailureAuthentication
+	FailurePermission     = clusterstate.FailurePermission
+	FailureUnreachable    = clusterstate.FailureUnreachable
+	FailureUnknown        = clusterstate.FailureUnknown
 )
 
 // failurePriority orders categories when several kinds fail for different
@@ -49,8 +49,9 @@ func ClassifyFailure(err error) Failure {
 	}
 }
 
-// Failure reports the highest-priority category among the failing kinds and
-// lost API contact, or FailureNone when neither is failing.
+// Failure reports the highest-priority category among the failing required
+// kinds and lost API contact, or FailureNone when neither is failing. An
+// auxiliary kind's failure appears only in its own KindHealth.
 func (r *Runtime) Failure() Failure {
 	r.healthMu.Lock()
 	defer r.healthMu.Unlock()
@@ -58,8 +59,8 @@ func (r *Runtime) Failure() Failure {
 		if r.contactFailure == want {
 			return want
 		}
-		for _, got := range r.degradedKinds {
-			if got == want {
+		for kind, got := range r.degradedKinds {
+			if got == want && !r.auxiliary[kind] {
 				return want
 			}
 		}

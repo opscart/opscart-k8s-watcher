@@ -56,46 +56,62 @@ type Runtime struct {
 	state     *clusterstate.ClusterState
 
 	// factory serves the 15 resource kinds Phase 0 identified apart from
-	// Events. eventFactory serves only the filtered Pod Warning Event
-	// informer.
+	// Events, and the auxiliary DaemonSets. eventFactory serves only the
+	// filtered Pod Warning Event informer.
 	//
 	// Two factories, not one: a SharedInformerFactory's ListOptions tweak
 	// (informers.NewFilteredSharedInformerFactory's tweakListOptions) is a
 	// factory-wide setting applied to every informer that factory
 	// constructs — the generated per-group accessors (Core().V1(), etc.)
 	// have no per-informer override. Getting Events filtered without also
-	// filtering the other 15 therefore requires either a second factory
+	// filtering the others therefore requires either a second factory
 	// instance (this package's choice) or hand-building the Event informer
 	// from cache.NewSharedIndexInformer with a custom ListWatch. The second
 	// path re-implements what the generated factory/lister code already
 	// does correctly (option merging, pagination, watch bookmarks) for no
 	// benefit beyond one fewer struct field, so it was rejected.
 	//
-	// Ownership stays one-informer-per-resource regardless: each of the 16
-	// kinds has exactly one informer, in exactly one of these two
-	// factories, wired to ClusterState exactly once (resource_informers.go).
+	// Ownership stays one-informer-per-resource regardless: each kind has
+	// exactly one informer, in exactly one of these two factories, wired to
+	// ClusterState exactly once (resource_informers.go).
 	// Both factories are started and stopped together by this same Runtime
 	// (Start/Stop below) — they are one lifecycle unit, not two competing
 	// owners.
 	factory      informers.SharedInformerFactory
 	eventFactory informers.SharedInformerFactory
 
+	// synced holds the required kinds' sync checks. An auxiliary kind is
+	// never added: it must not hold back WaitForSync or HEALTHY.
 	synced []cache.InformerSynced
+
+	// auxiliary marks kinds whose failures stay out of the aggregate state,
+	// Failure, Health and contact evidence. Read-only after construction.
+	auxiliary map[clusterstate.ResourceKind]bool
 
 	// syncs holds each kind's closure that copies its informer cache into
 	// ClusterState. Populated during construction and read-only afterward.
 	syncs map[clusterstate.ResourceKind]func()
-	// hasSynced holds each kind's informer sync check, for Health.
-	hasSynced map[clusterstate.ResourceKind]cache.InformerSynced
+	// informers holds each kind's informer, for its sync check and store.
+	// Read-only after construction.
+	informers map[clusterstate.ResourceKind]cache.SharedIndexInformer
 
-	// healthMu guards degradedKinds and contactFailure — see health.go for
-	// the acquisition health model and liveness.go for contact evidence.
+	// healthMu guards the health fields below — see health.go for the
+	// acquisition health model, liveness.go for contact evidence,
+	// kind_health.go for loaded and recovery_proof.go for recovering.
 	healthMu       sync.Mutex
 	degradedKinds  map[clusterstate.ResourceKind]Failure
 	contactFailure Failure
 	// watchFailing holds kinds whose WATCH calls have failed since their
 	// last success (liveness.go).
 	watchFailing map[clusterstate.ResourceKind]watchFailure
+	loaded       map[clusterstate.ResourceKind]bool
+	recovering   map[clusterstate.ResourceKind]*recovery
+
+	// lists, refresh and proving belong to the recovery proof
+	// (recovery_proof.go). The maps are read-only after construction.
+	lists   map[clusterstate.ResourceKind]listFunc
+	refresh map[clusterstate.ResourceKind]func()
+	proving atomic.Bool
 
 	// probe, liveness, lastContact and verifierDone belong to the contact
 	// verifier (liveness.go). lastContact is Unix nanoseconds, zero until
@@ -111,7 +127,7 @@ type Runtime struct {
 }
 
 // NewRuntime creates the acquisition runtime for one cluster and registers
-// all 16 resource informers (see resource_informers.go). Registration only
+// every resource informer (see resource_informers.go). Registration only
 // wires up listers and event handlers — it performs no Kubernetes API
 // calls; those begin when Start runs the factories.
 func NewRuntime(clusterID string, client kubernetes.Interface) *Runtime {
@@ -121,7 +137,12 @@ func NewRuntime(clusterID string, client kubernetes.Interface) *Runtime {
 		degradedKinds: make(map[clusterstate.ResourceKind]Failure),
 		watchFailing:  make(map[clusterstate.ResourceKind]watchFailure),
 		syncs:         make(map[clusterstate.ResourceKind]func()),
-		hasSynced:     make(map[clusterstate.ResourceKind]cache.InformerSynced),
+		informers:     make(map[clusterstate.ResourceKind]cache.SharedIndexInformer),
+		auxiliary:     make(map[clusterstate.ResourceKind]bool),
+		loaded:        make(map[clusterstate.ResourceKind]bool),
+		recovering:    make(map[clusterstate.ResourceKind]*recovery),
+		lists:         proofLists(client),
+		refresh:       make(map[clusterstate.ResourceKind]func()),
 		probe:         versionProbe(client),
 		liveness:      Liveness{}.withDefaults(),
 		verifierDone:  make(chan struct{}),

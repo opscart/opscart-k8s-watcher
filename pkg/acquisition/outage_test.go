@@ -199,9 +199,9 @@ func TestShutdownCancelsConnectivityVerification(t *testing.T) {
 	rt.Start(ctx)
 	waitFor(t, 15*time.Second, func() bool { return acquisition(rt) == clusterstate.AcquisitionHealthy })
 	// HEALTHY means every LIST synced, not that every WATCH was sent. Hang
-	// only once all 16 are open: client-go v0.29 informers send LIST and
+	// only once all 17 are open: client-go v0.29 informers send LIST and
 	// WATCH with context.TODO(), so a hung one outlives shutdown.
-	waitFor(t, 15*time.Second, func() bool { return api.watches.Load() >= 16 })
+	waitFor(t, 15*time.Second, func() bool { return api.watches.Load() >= 17 })
 
 	api.setMode(apiHang)
 	waitFor(t, 5*time.Second, func() bool { return api.hanging.Load() > 0 })

@@ -38,7 +38,7 @@ var listKinds = map[string]string{
 	"deployments": "DeploymentList", "statefulsets": "StatefulSetList", "replicasets": "ReplicaSetList",
 	"services": "ServiceList", "ingresses": "IngressList", "networkpolicies": "NetworkPolicyList",
 	"jobs": "JobList", "cronjobs": "CronJobList", "horizontalpodautoscalers": "HorizontalPodAutoscalerList",
-	"endpointslices": "EndpointSliceList", "events": "EventList",
+	"endpointslices": "EndpointSliceList", "events": "EventList", "daemonsets": "DaemonSetList",
 }
 
 // fakeAPI is a local TLS Kubernetes API server: every watched kind lists
@@ -59,12 +59,18 @@ type fakeAPI struct {
 	// throttled names one resource whose WATCH requests get 429; empty when
 	// none. Other kinds are unaffected.
 	throttled atomic.Value // string
+
+	// held names one resource whose LIST requests are not answered until the
+	// mode is next set. A fake clientset cannot do this: it runs every
+	// reactor under one lock, so one blocked LIST blocks them all.
+	held atomic.Value // string
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
 	t.Helper()
 	f := &fakeAPI{release: make(chan struct{})}
 	f.throttled.Store("")
+	f.held.Store("")
 	f.listen(t, nil)
 	t.Cleanup(func() {
 		f.setMode(apiHealthy)
@@ -172,6 +178,13 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		f.watches.Add(1)
 		f.holdWatch(w, r)
 		return
+	}
+	if resource == f.held.Load().(string) {
+		select {
+		case <-f.hung():
+		case <-r.Context().Done():
+			return
+		}
 	}
 	f.lists.Add(1)
 	apiVersion := "v1"

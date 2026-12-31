@@ -220,17 +220,17 @@ func (r *Runtime) expireWatchFailures() {
 		log.Printf("[%s] acquisition: %s watch failing for over %s; its data is untrustworthy until it re-establishes",
 			r.clusterID, kind, r.liveness.StaleAfter)
 	}
-	if changed {
-		r.state.Publish()
-	}
+	r.publishChange(changed)
 }
 
 // verify runs one check: it expires failing watches, then probes only when
-// recent contact evidence is missing.
+// recent contact evidence is missing. Once contact is confirmed it starts
+// the proof recovering kinds are waiting for (recovery_proof.go).
 func (r *Runtime) verify(ctx context.Context) {
 	r.expireWatchFailures()
 	if time.Since(r.LastContact()) < r.liveness.Interval {
 		r.setContactFailure(FailureNone)
+		r.proveRecoveries(ctx)
 		return
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, r.liveness.Timeout)
@@ -243,6 +243,7 @@ func (r *Runtime) verify(ctx context.Context) {
 	if err == nil {
 		r.noteContact()
 		r.setContactFailure(FailureNone)
+		r.proveRecoveries(ctx)
 		return
 	}
 	if time.Since(r.LastContact()) < r.liveness.StaleAfter {
@@ -278,7 +279,5 @@ func (r *Runtime) setContactFailure(f Failure) {
 	default:
 		log.Printf("[%s] acquisition: API contact lost (%s); serving last known data as untrustworthy", r.clusterID, f)
 	}
-	if changed {
-		r.state.Publish()
-	}
+	r.publishChange(changed)
 }

@@ -106,6 +106,9 @@ func (c appsEvidence) Deployments(ns string) appsv1.DeploymentInterface {
 func (c appsEvidence) StatefulSets(ns string) appsv1.StatefulSetInterface {
 	return statefulSetEvidence{c.AppsV1Interface.StatefulSets(ns), evidence{clusterstate.ResourceStatefulSets, c.report}}
 }
+func (c appsEvidence) DaemonSets(ns string) appsv1.DaemonSetInterface {
+	return daemonSetEvidence{c.AppsV1Interface.DaemonSets(ns), evidence{clusterstate.ResourceDaemonSets, c.report}}
+}
 func (c appsEvidence) ReplicaSets(ns string) appsv1.ReplicaSetInterface {
 	return replicaSetEvidence{c.AppsV1Interface.ReplicaSets(ns), evidence{clusterstate.ResourceReplicaSets, c.report}}
 }
@@ -250,6 +253,17 @@ type statefulSetEvidence struct {
 
 func (w statefulSetEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	wi, err := w.StatefulSetInterface.Watch(ctx, o)
+	w.ev.observe(err)
+	return wi, err
+}
+
+type daemonSetEvidence struct {
+	appsv1.DaemonSetInterface
+	ev evidence
+}
+
+func (w daemonSetEvidence) Watch(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+	wi, err := w.DaemonSetInterface.Watch(ctx, o)
 	w.ev.observe(err)
 	return wi, err
 }
