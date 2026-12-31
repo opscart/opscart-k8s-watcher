@@ -349,6 +349,8 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/api/investigation/ai/refine", srv.handleAIRefine)
 	mux.HandleFunc("/warroom", srv.handleWarRoomPage)
 	mux.HandleFunc("/infrastructure", srv.handleInfrastructurePage)
+	mux.HandleFunc(comparePath, srv.handleComparePage)
+	mux.HandleFunc(compareNamespacesPath, srv.handleCompareNamespaces)
 	mux.HandleFunc("/infrastructure/capacity-placements", srv.handleCapacityPlacements)
 	mux.HandleFunc("/infrastructure/capacity-candidates", srv.handleCapacityCandidates)
 	mux.HandleFunc("/infrastructure/node-pods", srv.handleNodePods)
@@ -674,6 +676,8 @@ func countCriticalIssues(scan *clusterScan) int {
 
 func sidebarBasePath(activePage string) string {
 	switch activePage {
+	case "compare":
+		return comparePath
 	case "infrastructure":
 		return "/infrastructure"
 	case "namespaces":

@@ -1,0 +1,133 @@
+// Workload comparison: namespace lists, swap, stale-result handling and row
+// expansion. Everything read from the server is set as text.
+(() => {
+  const form = document.querySelector('.cmp-select');
+  if (!form) return;
+  const results = document.querySelector('[data-results]');
+  const message = name => document.querySelector(`[data-message="${name}"]`);
+  const sides = [...form.querySelectorAll('fieldset')].map(box => ({
+    box,
+    cluster: box.querySelector('[data-role=cluster]'),
+    namespace: box.querySelector('[data-role=namespace]'),
+    requested: 0,
+  }));
+  const selects = sides.flatMap(s => [s.cluster, s.namespace]);
+  const selection = () => selects.map(s => s.value);
+  // What the server rendered the results for.
+  const shown = selects.map(s => s.querySelector('option[selected]')?.value ?? '');
+
+  const review = () => {
+    const [refCluster, refNS, tgtCluster, tgtNS] = selection();
+    const identical = !!refNS && refCluster === tgtCluster && refNS === tgtNS;
+    const changed = selection().join('\n') !== shown.join('\n');
+    results.hidden = changed;
+    message('changed').hidden = !changed || identical;
+    message('identical').hidden = !identical;
+    form.querySelector('.cmp-compare').disabled = identical;
+    for (const link of form.querySelectorAll('[data-result]')) {
+      link.classList.toggle('off', changed);
+      if (changed) {
+        link.setAttribute('aria-disabled', 'true');
+        link.tabIndex = -1;
+      } else {
+        link.removeAttribute('aria-disabled');
+        link.removeAttribute('tabindex');
+      }
+    }
+  };
+
+  const describe = (side, state, note) => {
+    const line = side.box.querySelector('.cmp-availability');
+    line.dataset.state = state;
+    line.title = note;
+    line.querySelector('[data-role=state]').textContent = state || 'No cluster selected';
+    line.querySelector('[data-role=note]').textContent = note ? ` · ${note}` : '';
+  };
+
+  // Loads the cluster's namespaces. Only the newest request of a side may
+  // apply, and a namespace the new cluster does not list is dropped.
+  const loadNamespaces = async side => {
+    const request = ++side.requested;
+    const previous = side.namespace.value;
+    const cluster = side.cluster.value;
+    side.namespace.replaceChildren(new Option('Select a namespace', ''));
+    side.namespace.disabled = !!cluster;
+    describe(side, '', cluster ? 'Loading namespaces…' : '');
+    review();
+    if (!cluster) return;
+    let inventory;
+    try {
+      const response = await fetch(`/api/compare/namespaces?${new URLSearchParams({ cluster })}`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(response.status);
+      inventory = await response.json();
+    } catch {
+      inventory = { namespaces: [], availability: 'Unknown', note: 'The namespace list could not be loaded.' };
+    }
+    if (request !== side.requested) return;
+    for (const name of inventory.namespaces) side.namespace.add(new Option(name, name));
+    side.namespace.value = inventory.namespaces.includes(previous) ? previous : '';
+    side.namespace.disabled = false;
+    describe(side, inventory.availability, inventory.note || '');
+    review();
+  };
+
+  for (const side of sides) {
+    side.cluster.addEventListener('change', () => loadNamespaces(side));
+    side.namespace.addEventListener('change', review);
+  }
+
+  form.querySelector('.cmp-swap').addEventListener('click', () => {
+    const [a, b] = sides;
+    const take = side => ({
+      cluster: side.cluster.value,
+      options: [...side.namespace.options].map(o => new Option(o.textContent, o.value)),
+      namespace: side.namespace.value,
+      line: side.box.querySelector('.cmp-availability'),
+    });
+    const [first, second] = [take(a), take(b)];
+    const [firstState, secondState] = [first, second].map(t =>
+      [t.line.dataset.state, t.line.title]);
+    for (const [side, from, state] of [[a, second, secondState], [b, first, firstState]]) {
+      side.requested++;
+      side.cluster.value = from.cluster;
+      side.namespace.replaceChildren(...from.options);
+      side.namespace.value = from.namespace;
+      side.namespace.disabled = false;
+      describe(side, ...state);
+    }
+    review();
+  });
+
+  const loading = () => {
+    message('loading').hidden = false;
+    results.setAttribute('aria-busy', 'true');
+  };
+  form.addEventListener('submit', loading);
+  form.addEventListener('click', event => {
+    const link = event.target.closest('[data-result]');
+    if (!link) return;
+    if (link.getAttribute('aria-disabled') === 'true') event.preventDefault();
+    else if (!link.hasAttribute('download')) loading();
+  });
+
+  const filters = document.querySelector('.cmp-filters');
+  filters?.addEventListener('change', () => {
+    loading();
+    filters.requestSubmit();
+  });
+
+  document.querySelector('.cmp-panel table')?.addEventListener('click', event => {
+    const button = event.target.closest('.cmp-row button');
+    if (!button) return;
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(open));
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !open;
+  });
+
+  // Back and forward restore a page with its old form state and overlay.
+  window.addEventListener('pageshow', () => {
+    message('loading').hidden = true;
+    results.removeAttribute('aria-busy');
+    review();
+  });
+})();

@@ -1,0 +1,87 @@
+{{define "compare-results"}}
+{{if .Changed}}<p class="oc-panel cmp-note" role="alert">The inventory changed since you last looked. The results below are the new comparison.</p>{{end}}
+{{if .Notices}}<section class="oc-panel cmp-notices" aria-label="Evidence limits">
+  <ul>{{range .Notices}}<li><b>{{.Title}}.</b> {{.Text}}</li>{{end}}</ul>
+</section>{{end}}
+
+<nav class="oc-panel cmp-summary" aria-label="Comparison summary">
+  {{range .Tiles}}<a href="{{.Href}}" data-status="{{.Status}}"{{if .Current}} aria-current="true"{{end}}><strong>{{.Count}}</strong> <span>{{.Label}}</span></a>{{end}}
+</nav>
+{{if .PartialChanged}}<p class="cmp-hint">{{.PartialChanged}} of the changed workloads also have fields that could not be compared.</p>{{end}}
+
+<form class="cmp-filters" action="/compare" method="get" aria-label="Row filters">
+  <input type="hidden" name="ref_cluster" value="{{.Query.RefCluster}}">
+  <input type="hidden" name="ref_ns" value="{{.Query.RefNamespace}}">
+  <input type="hidden" name="tgt_cluster" value="{{.Query.TgtCluster}}">
+  <input type="hidden" name="tgt_ns" value="{{.Query.TgtNamespace}}">
+  <input type="hidden" name="rev" value="{{.Query.Rev}}">
+  {{if ne .Query.Size 20}}<input type="hidden" name="size" value="{{.Query.Size}}">{{end}}
+  <input type="search" name="q" value="{{.Query.Filter.Search}}" maxlength="253" placeholder="Search workloads" aria-label="Search workloads">
+  <select name="kind" aria-label="Kind"><option value="">All kinds</option>{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <select name="status" aria-label="Status"><option value="">All statuses</option>{{range .Statuses}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <select name="health" aria-label="Health"><option value="">All health</option>{{range .Healths}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <select name="field" aria-label="Changed field"><option value="">All changed fields</option>{{range .Fields}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <label class="cmp-check"><input type="checkbox" name="diff" value="1"{{if .Query.Filter.DiffOnly}} checked{{end}}> Differences only</label>
+  <select name="sort" aria-label="Sort by">{{range .Sorts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <noscript><button type="submit">Apply</button></noscript>
+  {{if .Pager.Filtered}}<a href="{{.ClearFiltersHref}}">Clear filters</a>{{end}}
+</form>
+{{if .HiddenEvidence}}<p class="cmp-hint" role="status">“Differences only” hides {{.HiddenEvidence}} rows that are incomplete or not comparable. They are not established differences. <a href="{{.ShowDiffEvidenceHref}}">Show all rows</a></p>{{end}}
+
+<div class="oc-panel cmp-panel">
+  {{if .Rows}}
+  <div class="cmp-scroll" tabindex="0" role="region" aria-label="Comparison table">
+    <table aria-label="Workload comparison">
+      <thead><tr>
+        <th scope="col">Workload</th><th scope="col">Kind</th><th scope="col">Status</th><th scope="col">Changed field</th>
+        <th scope="col">{{.RefHeading}} <small>{{.RefContext}}</small></th>
+        <th scope="col">{{.TgtHeading}} <small>{{.TgtContext}}</small></th>
+      </tr></thead>
+      <tbody>
+      {{range $i, $row := .Rows}}
+        <tr class="cmp-row" data-status="{{.Status}}">
+          <th scope="row"><button type="button" aria-expanded="false" aria-controls="cmp-detail-{{$i}}"><span class="cmp-chevron" aria-hidden="true">›</span> <span>{{.Name}}</span></button></th>
+          <td>{{.Kind}}</td>
+          <td><span class="cmp-status">{{.Status.Label}}</span>{{if .Partial}} <span class="cmp-partial" title="Some evidence is missing">partial</span>{{end}}</td>
+          <td>{{.Field}}{{if .Where}} <small>{{.Where}}</small>{{end}}</td>
+          <td class="cmp-value" data-state="{{.Reference.State}}">{{.Reference.Text}}</td>
+          <td class="cmp-value" data-state="{{.Target.State}}">{{.Target.Text}}</td>
+        </tr>
+        <tr class="cmp-detail" id="cmp-detail-{{$i}}" hidden><td colspan="6">
+          <dl class="cmp-facts">
+            <div><dt>Workload</dt><dd>{{.Kind}} {{.Name}}</dd></div>
+            <div><dt>Reference</dt><dd>{{$.Query.RefCluster}} / {{$.Query.RefNamespace}}</dd></div>
+            <div><dt>Target</dt><dd>{{$.Query.TgtCluster}} / {{$.Query.TgtNamespace}}</dd></div>
+            <div><dt>Fields compared</dt><dd>{{.Compared}} of {{.Applicable}} applicable</dd></div>
+            <div><dt>Runtime health</dt><dd>{{.Health}} · reference {{.RefState}} · target {{.TgtState}}</dd></div>
+            {{if .RefScaling}}<div><dt>Scaling</dt><dd>reference {{.RefScaling}} · target {{.TgtScaling}}</dd></div>{{end}}
+          </dl>
+          {{range .Reasons}}<p class="cmp-reason">{{.}}.</p>{{end}}
+          {{range .Groups}}
+          <table class="cmp-fields" aria-label="{{.Name}} of {{$row.Name}}">
+            <caption>{{.Name}}</caption>
+            <thead><tr><th scope="col">Field</th><th scope="col">Where</th><th scope="col">{{$.RefHeading}}</th><th scope="col">{{$.TgtHeading}}</th></tr></thead>
+            <tbody>{{range .Differences}}
+              <tr><th scope="row">{{.Label}}</th><td>{{.Where}}{{with .Images}}<small>{{.Reference}} → {{.Target}}</small>{{end}}</td>
+                <td class="cmp-value" data-state="{{.Reference.State}}">{{.Reference.Text}}</td><td class="cmp-value" data-state="{{.Target.State}}">{{.Target.Text}}</td></tr>{{end}}
+            </tbody>
+          </table>
+          {{end}}
+          {{if .Gaps}}<table class="cmp-fields" aria-label="Fields of {{.Name}} that were not compared">
+            <caption>Not compared: evidence missing</caption>
+            <thead><tr><th scope="col">Field</th><th scope="col">Where</th><th scope="col">Why</th></tr></thead>
+            <tbody>{{range .Gaps}}<tr><th scope="row">{{.Label}}</th><td>{{.Where}}</td><td>{{.Gap}}</td></tr>{{end}}</tbody>
+          </table>{{end}}
+          {{if and (not .Differences) (not .Gaps) (eq .Status.Label "Unchanged")}}<p>No compared field differs. Unchanged field values are not listed.</p>{{end}}
+          {{if .Limitations}}<p class="cmp-excluded">Not covered for this workload: {{range $j, $l := .Limitations}}{{if $j}}, {{end}}{{$l}}{{end}}. Some categories are never compared; see the workload comparison documentation.</p>{{end}}
+        </td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else if .EmptyText}}<p class="cmp-empty" role="status">{{.EmptyText}}</p>
+  {{else}}<p class="cmp-empty" role="status">No rows match the filters. <a href="{{.ClearFiltersHref}}">Clear filters</a></p>{{end}}
+  {{template "pager" .Pager}}
+</div>
+<p class="cmp-hint">Exports contain all {{.Matching}} filtered rows of {{.Total}}, on every page.</p>
+{{end}}

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Compare workloads</title>
+{{template "base" .}}
+<link rel="stylesheet" href="/static/dashboard.css">
+<link rel="stylesheet" href="/static/compare.css">
+<noscript><style>.cmp .cmp-detail[hidden]{display:table-row}.cmp .cmp-js{display:none}</style></noscript>
+<script defer src="/static/compare.js"></script>
+</head>
+<body>
+<div class="layout">
+{{template "sidebar.html" .}}
+<main class="main oc-ui cmp">
+  <header class="oc-head">
+    <h1>Compare workloads</h1>
+    {{if .HasResult}}<small>Compared {{.ComparedAt}} · policy {{.PolicyVersion}}</small>{{end}}
+  </header>
+
+  <form class="oc-panel cmp-select" action="/compare" method="get" aria-label="Comparison selection">
+    {{range $i, $side := .Sides}}
+    {{if $i}}<button type="button" class="cmp-swap cmp-js" aria-label="Swap reference and target" title="Swap reference and target">⇄</button>{{end}}
+    <fieldset data-side="{{.ClusterParam}}">
+      <legend>{{.Title}}</legend>
+      <label>Cluster
+        <select name="{{.ClusterParam}}" required data-role="cluster">
+          <option value="">Select a cluster</option>
+          {{range .Clusters}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      </label>
+      <label>Namespace
+        <select name="{{.NamespaceParam}}" required data-role="namespace">
+          <option value="">Select a namespace</option>
+          {{range .Namespaces}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      </label>
+      <p class="cmp-availability" data-state="{{.Availability}}" title="{{.Note}}"><span aria-hidden="true">●</span> <span data-role="state">{{if .Availability}}{{.Availability}}{{else}}No cluster selected{{end}}</span><span data-role="note">{{if .Note}} · {{.Note}}{{end}}</span></p>
+    </fieldset>
+    {{end}}
+    {{if ne .Query.Size 20}}<input type="hidden" name="size" value="{{.Query.Size}}">{{end}}
+    <div class="cmp-actions">
+      <button type="submit" class="oc-button cmp-compare">Compare</button>
+      {{if .HasResult}}
+      <a class="cmp-action" data-result href="{{.RefreshHref}}">Refresh</a>
+      {{else}}
+      <span class="cmp-action off">Refresh</span>
+      {{end}}
+    </div>
+  </form>
+
+  <p class="oc-panel cmp-note" data-message="identical" role="alert"{{if not .Identical}} hidden{{end}}>Reference and target are the same namespace of the same cluster. Choose a different namespace or cluster on one side.</p>
+  <p class="oc-panel cmp-note" data-message="changed" role="status" hidden>The selection changed. Select Compare to see its results.</p>
+  <p class="oc-panel cmp-note" data-message="loading" role="status" hidden>Loading comparison…</p>
+
+  <div data-results>
+  {{if .Error}}<p class="oc-panel cmp-note cmp-error" role="alert">{{.Error}}</p>{{end}}
+  {{if .HasResult}}{{template "compare-results" .}}
+  {{else if not (or .Error .Identical)}}
+  <section class="oc-panel cmp-empty" role="status">
+    <h2>No comparison selected</h2>
+    <p>Choose a reference and a target namespace, then select Compare.</p>
+  </section>
+  {{end}}
+  </div>
+</main>
+</div>
+</body>
+</html>

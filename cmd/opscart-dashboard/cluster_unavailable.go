@@ -69,6 +69,12 @@ func (srv *server) isFleetRequest(r *http.Request) bool {
 		(r.URL.Path == "/" && len(srv.clusterList) > 1 && !r.URL.Query().Has("cluster"))
 }
 
+// isCompareRequest reports whether r is served by the workload comparison,
+// which reads two chosen clusters and reports each one's state itself.
+func isCompareRequest(r *http.Request) bool {
+	return r.URL.Path == comparePath || strings.HasPrefix(r.URL.Path, comparePath+"/") || r.URL.Path == compareNamespacesPath
+}
+
 // withStaleNotice marks responses built from a cluster whose last successful
 // scan is older than staleAfter, or whose acquisition is failing, so
 // previously collected data is never mistaken for current evidence. HTML
@@ -78,7 +84,7 @@ func (srv *server) isFleetRequest(r *http.Request) bool {
 func (srv *server) withStaleNotice(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || srv.isFleetRequest(r) || (r.URL.Path == "/warroom" && r.URL.Query().Get("scope") == "all") || srv.isAggregatedNodesRequest(r) ||
-			srv.isAggregatedIncidentsRequest(r) || strings.HasPrefix(r.URL.Path, "/static/") {
+			srv.isAggregatedIncidentsRequest(r) || strings.HasPrefix(r.URL.Path, "/static/") || isCompareRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
