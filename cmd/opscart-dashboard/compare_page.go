@@ -84,7 +84,8 @@ func (srv *server) handleComparePage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Before a comparison is chosen, the cluster being viewed is preselected
-	// as the reference. It is shown, and nothing is compared with it.
+	// as the reference. It is shown, and nothing is compared with it. The
+	// selection never changes which cluster is being viewed.
 	viewed := srv.activeCtx(r)
 	selected := q.compareSelection
 	if selected.RefCluster == "" && err == nil {
@@ -92,9 +93,6 @@ func (srv *server) handleComparePage(w http.ResponseWriter, r *http.Request) {
 		if len(srv.clusterList) == 1 {
 			selected.TgtCluster = displayName(viewed)
 		}
-	}
-	if ctx, ok := srv.compareCluster(selected.RefCluster); ok {
-		viewed = ctx
 	}
 
 	data := comparePageData{

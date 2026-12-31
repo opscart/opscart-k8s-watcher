@@ -1,4 +1,5 @@
 {{define "compare-results"}}
+<div class="cmp-live" data-live="head">
 {{if .Changed}}<p class="oc-panel cmp-note" role="alert">The inventory changed since you last looked. The results below are the new comparison.</p>{{end}}
 {{if .Notices}}<section class="oc-panel cmp-notices" aria-label="Evidence limits">
   <ul>{{range .Notices}}<li><b>{{.Title}}.</b> {{.Text}}</li>{{end}}</ul>
@@ -8,6 +9,7 @@
   {{range .Tiles}}<a href="{{.Href}}" data-status="{{.Status}}"{{if .Current}} aria-current="true"{{end}}><strong>{{.Count}}</strong> <span>{{.Label}}</span></a>{{end}}
 </nav>
 {{if .PartialChanged}}<p class="cmp-hint">{{.PartialChanged}} of the changed workloads also have fields that could not be compared.</p>{{end}}
+</div>
 
 <form class="cmp-filters" action="/compare" method="get" aria-label="Row filters">
   <input type="hidden" name="ref_cluster" value="{{.Query.RefCluster}}">
@@ -15,8 +17,9 @@
   <input type="hidden" name="tgt_cluster" value="{{.Query.TgtCluster}}">
   <input type="hidden" name="tgt_ns" value="{{.Query.TgtNamespace}}">
   <input type="hidden" name="rev" value="{{.Query.Rev}}">
+  {{if .Query.Cluster}}<input type="hidden" name="cluster" value="{{.Query.Cluster}}">{{end}}
   {{if ne .Query.Size 20}}<input type="hidden" name="size" value="{{.Query.Size}}">{{end}}
-  <input type="search" name="q" value="{{.Query.Filter.Search}}" maxlength="253" placeholder="Search workloads" aria-label="Search workloads">
+  <input type="search" name="q" value="{{.Query.Filter.Search}}" maxlength="253" placeholder="Filter workloads" aria-label="Filter workloads">
   <select name="kind" aria-label="Kind"><option value="">All kinds</option>{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
   <select name="status" aria-label="Status"><option value="">All statuses</option>{{range .Statuses}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
   <select name="health" aria-label="Health"><option value="">All health</option>{{range .Healths}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
@@ -24,8 +27,9 @@
   <label class="cmp-check"><input type="checkbox" name="diff" value="1"{{if .Query.Filter.DiffOnly}} checked{{end}}> Differences only</label>
   <select name="sort" aria-label="Sort by">{{range .Sorts}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
   <noscript><button type="submit">Apply</button></noscript>
-  {{if .Pager.Filtered}}<a href="{{.ClearFiltersHref}}">Clear filters</a>{{end}}
+  <span data-live="clear">{{if .Pager.Filtered}}<a href="{{.ClearFiltersHref}}">Clear filters</a>{{end}}</span>
 </form>
+<div class="cmp-live" data-live="body">
 {{if .HiddenEvidence}}<p class="cmp-hint" role="status">“Differences only” hides {{.HiddenEvidence}} rows that are incomplete or not comparable. They are not established differences. <a href="{{.ShowDiffEvidenceHref}}">Show all rows</a></p>{{end}}
 
 <div class="oc-panel cmp-panel">
@@ -84,4 +88,5 @@
   {{template "pager" .Pager}}
 </div>
 <p class="cmp-hint">Exports contain all {{.Matching}} filtered rows of {{.Total}}, on every page.</p>
+</div>
 {{end}}

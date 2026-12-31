@@ -70,6 +70,9 @@ type compareQuery struct {
 	// HealthRev fingerprints the health of the rows a health filter keeps.
 	// Only export links carry it.
 	HealthRev string
+	// Cluster is the dashboard's active cluster, kept so that comparing does
+	// not change what the other pages show. It is not part of the selection.
+	Cluster string
 }
 
 // cluster resolves a displayed cluster name to a configured cluster.
@@ -92,6 +95,9 @@ func (srv *server) parseCompareQuery(values url.Values) (compareQuery, error) {
 		}
 	}
 	get := values.Get
+	if _, ok := srv.compareCluster(get("cluster")); ok {
+		q.Cluster = get("cluster")
+	}
 	q.compareSelection = compareSelection{get("ref_cluster"), get("ref_ns"), get("tgt_cluster"), get("tgt_ns")}
 	for _, name := range []string{q.RefCluster, q.TgtCluster} {
 		if _, ok := srv.compareCluster(name); name != "" && !ok {
@@ -160,6 +166,7 @@ func (q compareQuery) values() url.Values {
 			v.Set(key, value)
 		}
 	}
+	set("cluster", q.Cluster)
 	set("ref_cluster", q.RefCluster)
 	set("ref_ns", q.RefNamespace)
 	set("tgt_cluster", q.TgtCluster)

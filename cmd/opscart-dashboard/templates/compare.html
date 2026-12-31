@@ -16,7 +16,7 @@
 <main class="main oc-ui cmp">
   <header class="oc-head">
     <h1>Compare workloads</h1>
-    {{if .HasResult}}<small>Compared {{.ComparedAt}} · policy {{.PolicyVersion}}</small>{{end}}
+    {{if .HasResult}}<small data-live="when">Compared {{.ComparedAt}} · policy {{.PolicyVersion}}</small>{{end}}
   </header>
 
   <form class="oc-panel cmp-select" action="/compare" method="get" aria-label="Comparison selection">
@@ -39,6 +39,7 @@
       <p class="cmp-availability" data-state="{{.Availability}}" title="{{.Note}}"><span aria-hidden="true">●</span> <span data-role="state">{{if .Availability}}{{.Availability}}{{else}}No cluster selected{{end}}</span><span data-role="note">{{if .Note}} · {{.Note}}{{end}}</span></p>
     </fieldset>
     {{end}}
+    {{if .Query.Cluster}}<input type="hidden" name="cluster" value="{{.Query.Cluster}}">{{end}}
     {{if ne .Query.Size 20}}<input type="hidden" name="size" value="{{.Query.Size}}">{{end}}
     <div class="cmp-actions">
       <button type="submit" class="oc-button cmp-compare">Compare</button>
@@ -57,6 +58,8 @@
   <p class="oc-panel cmp-note" data-message="loading" role="status" hidden>Loading comparison…</p>
 
   <p class="oc-panel cmp-note cmp-error" data-message="export" role="alert" hidden><span data-role="text"></span> <a href="/compare">Refresh</a></p>
+
+  <p class="oc-panel cmp-note cmp-error" data-message="filter" role="alert" hidden>The filter could not be applied, so the rows below are unchanged. Press Enter in the filter box to try again.</p>
 
   <div data-results>
   {{if .Error}}<p class="oc-panel cmp-note cmp-error" role="alert">{{.Error}}</p>{{end}}

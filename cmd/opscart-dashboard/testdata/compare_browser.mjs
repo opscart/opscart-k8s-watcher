@@ -109,9 +109,21 @@ try {
       hidden: document.querySelector('[data-results]').hidden,
       selection: ['ref_cluster', 'ref_ns', 'tgt_cluster', 'tgt_ns'].map(value).join(' '),
       tiles: [...document.querySelectorAll('.cmp-summary a')].map(a => a.textContent.replace(/\\s+/g, ' ').trim()) };`);
-  const filter = (name, value) => navigate(`const c = document.querySelector('.cmp-filters [name="${name}"]');
-    if (c.type === 'checkbox') c.checked = ${JSON.stringify(value)}; else c.value = ${JSON.stringify(value)};
-    c.dispatchEvent(new Event('change', { bubbles: true }))`);
+  // Changes a filter control and waits for the replaced results, without a
+  // navigation.
+  const filter = async (name, value) => {
+    await js(`window.samePage = true; window.oldBody = document.querySelector('[data-live=body]');
+      const c = document.querySelector('.cmp-filters [name="${name}"]');
+      if (c.type === 'checkbox') c.checked = ${JSON.stringify(value)}; else c.value = ${JSON.stringify(value)};
+      c.dispatchEvent(new Event(c.type === 'search' ? 'input' : 'change', { bubbles: true })); return true;`);
+    await waitFor('window.samePage && document.querySelector("[data-live=body]") !== window.oldBody');
+  };
+  const press = async (key, code, text) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code,
+        text: type === 'keyDown' ? text : undefined });
+    }
+  };
 
   // Navigation and selection.
   await open('/settings?cluster=east');
@@ -219,6 +231,64 @@ try {
   await screenshot('export-refused');
   await navigate(`document.querySelector('[data-message=export] a').click()`);
   check('refresh after a refusal keeps the filter', (await state()).rows === 5);
+
+  // Typing in the workload filter.
+  await open('/compare?cluster=east&ref_cluster=west&ref_ns=orders&tgt_cluster=east&tgt_ns=orders&sort=name&size=50');
+  check('the cluster switcher is hidden here', await js(`return getComputedStyle(document.querySelector('.fleet-picker')).display === 'none';`));
+  check('comparing does not change the active cluster', await js(`return [...document.querySelectorAll('.sidebar .nav-item')]
+    .filter(a => a.href.includes('cluster=')).every(a => a.href.endsWith('cluster=east'));`));
+  const focusFilter = () => js(`window.samePage = true; const i = document.querySelector('.cmp-filters [type=search]');
+    i.focus(); i.select(); return true;`);
+  const at = () => js(`const e = document.activeElement; return { same: !!window.samePage, path: location.pathname,
+    params: location.search, label: e.getAttribute('aria-label'), caret: e.selectionStart, value: e.value,
+    scroll: scrollY, rows: document.querySelectorAll('.cmp-row').length,
+    csv: document.querySelector('[data-export][href*=csv]').getAttribute('href') };`);
+  await size(1440, 600);
+  await focusFilter();
+  await js(`scrollTo(0, 150); return true;`);
+  await send('Input.insertText', { text: 'steady' });
+  await sleep(100);
+  check('nothing is requested before the debounce', (await at()).rows === 32);
+  await waitFor(`document.querySelectorAll('.cmp-row').length === 25`);
+  let f = await at();
+  check('typing filters in place', f.same && f.path === '/compare' && f.label === 'Filter workloads' && f.caret === 6, JSON.stringify(f));
+  check('scroll position is kept', f.scroll === 150, f.scroll);
+  check('other choices, URL and export scope follow',
+    ['q=steady', 'sort=name', 'size=50', 'cluster=east'].every(p => f.params.includes(p) && f.csv.includes(p)), f.params + ' ' + f.csv);
+  await screenshot('interactive-search');
+  await focusFilter();
+  await send('Input.insertText', { text: 'pric' });
+  await press('Enter', 13, '\r');
+  await sleep(150);
+  f = await at();
+  check('Enter filters immediately, in place', f.same && f.rows === 1 && f.path === '/compare' && f.label === 'Filter workloads', JSON.stringify(f));
+  await focusFilter();
+  await send('Input.insertText', { text: 'check' });
+  await press('Tab', 9);
+  await sleep(600);
+  f = await at();
+  check('Tab moves focus without navigating', f.same && f.path === '/compare' && f.label === 'Kind' && f.rows === 1, JSON.stringify(f));
+
+  // A slow earlier reply must not replace a newer one.
+  hold = 'q=steady';
+  held = null;
+  await focusFilter();
+  await send('Input.insertText', { text: 'steady' });
+  for (let i = 0; i < 50 && !held; i++) await sleep(50);
+  hold = null;
+  await focusFilter();
+  await send('Input.insertText', { text: 'pric' });
+  await waitFor(`location.search.includes('q=pric')`);
+  await send('Fetch.continueRequest', { requestId: held }).catch(() => {});
+  await sleep(300);
+  check('a superseded reply is ignored', (await at()).rows === 1);
+  await focusFilter();
+  await press('Backspace', 8);
+  await waitFor(`document.querySelectorAll('.cmp-row').length === 32`);
+  f = await at();
+  check('clearing restores the rows', f.rows === 32 && !f.params.includes('q='), f.params);
+  await size(1440, 1000);
+  await open('/compare?ref_cluster=east&ref_ns=orders&tgt_cluster=west&tgt_ns=orders&status=changed');
 
   // Exports of the filtered rows.
   for (const label of ['CSV', 'Excel']) {

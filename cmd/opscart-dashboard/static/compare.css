@@ -2,6 +2,7 @@
 .cmp {padding:1.1rem 1.5rem;display:flex;flex-direction:column;gap:.6rem}
 .cmp [data-results] {display:flex;flex-direction:column;gap:.6rem;min-width:0}
 .cmp [hidden] {display:none}
+.cmp-live {display:contents}
 .cmp h1 {font-size:1.5rem}
 .cmp-select {display:flex;flex-wrap:wrap;align-items:flex-end;gap:.5rem .8rem;padding:.6rem .9rem}
 .cmp-select fieldset {display:grid;grid-template-columns:1fr 1fr;gap:.1rem .5rem;flex:1 1 320px;min-width:0;border:0}

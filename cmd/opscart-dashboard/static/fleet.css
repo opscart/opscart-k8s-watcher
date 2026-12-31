@@ -46,6 +46,7 @@
 .fleetbar summary,.fleet-main button,.fleet-main select{cursor:pointer;color:var(--fl-text);border:1px solid var(--fl-border-strong);background:var(--fl-bg);border-radius:6px;padding:.4rem .7rem;font:inherit;font-size:.84rem}
 .fleetbar summary:hover,.fleet-main button:hover,.fleet-main select:hover{background:var(--fl-elevated)}
 .fleet-picker{position:relative;min-width:150px;max-width:min(360px,50%)}
+.fleet-picker[hidden]{display:none}
 .fleet-picker summary{display:flex;align-items:center;gap:.5rem;list-style:none;padding:.45rem .65rem}
 .fleet-picker summary::-webkit-details-marker{display:none}
 .picker-icon,.picker-chevron{flex:none;color:var(--fl-text-2)}.picker-chevron{transition:transform .15s}

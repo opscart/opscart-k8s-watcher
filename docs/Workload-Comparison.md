@@ -28,11 +28,13 @@ A row must pass every filter. Filters narrow the rows shown and exported, never 
 
 | Filter | Keeps |
 |---|---|
-| Search | Names containing the text, ignoring case |
+| Filter workloads | Names containing the text, ignoring case |
 | Kind, status | Rows of that kind or status |
 | Health | Rows whose health is the same, different or unknown on the two sides |
 | Changed field | Rows with a difference in that field |
 | Differences only | Changed, reference-only and target-only rows. It hides incomplete and not-comparable rows, which are not established differences, and says how many |
+
+Filtering applies as you type, about 300 ms after the last keystroke, and on Enter. It replaces the results and keeps the keyboard focus and the URL in step; without scripts an Apply button reloads the page. The top bar’s search is the fleet search and is not affected. The top bar’s cluster switcher is hidden here, and comparing does not change the cluster the other pages show.
 
 Rows are sorted differences first, or by name or kind. A page holds 20, 50, 100 or 200 rows.
 

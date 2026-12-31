@@ -1,5 +1,5 @@
-// Workload comparison: namespace lists, swap, stale-result handling and row
-// expansion. Everything read from the server is set as text.
+// Workload comparison: namespace lists, swap, stale-result handling,
+// interactive filtering, exports and row expansion. Everything read from the server is set as text.
 (() => {
   const form = document.querySelector('.cmp-select');
   if (!form) return;
@@ -145,13 +145,68 @@
     } else loading();
   });
 
+  // Filtering replaces the live parts of the results and leaves the filter
+  // controls in place, so focus and the cursor stay where they are.
   const filters = document.querySelector('.cmp-filters');
-  filters?.addEventListener('change', () => {
-    loading();
-    filters.requestSubmit();
+  let timer, pending, latest = 0;
+  const filterURL = () => {
+    const params = new URLSearchParams();
+    for (const [key, value] of new FormData(filters)) {
+      if (value && !(key === 'sort' && value === 'status')) params.append(key, value);
+    }
+    return `/compare?${params}`;
+  };
+  // Only the newest request may apply.
+  const applyFilters = async () => {
+    clearTimeout(timer);
+    pending?.abort();
+    pending = new AbortController();
+    const request = ++latest;
+    const url = filterURL();
+    results.setAttribute('aria-busy', 'true');
+    message('filter').hidden = true;
+    try {
+      const response = await fetch(url, { cache: 'no-store', signal: pending.signal });
+      if (!response.ok) throw new Error(response.status);
+      const next = new DOMParser().parseFromString(await response.text(), 'text/html');
+      if (request !== latest) return;
+      if (!next.querySelector('.cmp-filters')) throw new Error('no results');
+      // Keeps the scroll position when the new list is shorter.
+      results.style.minHeight = `${Math.max(0, innerHeight - results.getBoundingClientRect().top)}px`;
+      for (const part of document.querySelectorAll('[data-live]')) {
+        const replacement = next.querySelector(`[data-live="${part.dataset.live}"]`);
+        if (replacement) part.replaceWith(replacement);
+      }
+      filters.elements.rev.value = next.querySelector('.cmp-filters [name=rev]').value;
+      const links = next.querySelectorAll('.cmp-actions a[data-result]');
+      form.querySelectorAll('a[data-result]').forEach((link, i) => {
+        link.setAttribute('href', links[i].getAttribute('href'));
+        link.title = links[i].title;
+      });
+      history.replaceState(null, '', url);
+      message('export').hidden = true;
+      review();
+    } catch (error) {
+      if (request !== latest || error.name === 'AbortError') return;
+      message('filter').hidden = false;
+    }
+    results.removeAttribute('aria-busy');
+  };
+  filters?.addEventListener('input', event => {
+    if (event.target.type !== 'search') return;
+    clearTimeout(timer);
+    timer = setTimeout(applyFilters, 300);
+  });
+  // Leaving the search box fires change; typing has already filtered.
+  filters?.addEventListener('change', event => {
+    if (event.target.type !== 'search') applyFilters();
+  });
+  filters?.addEventListener('submit', event => {
+    event.preventDefault();
+    applyFilters();
   });
 
-  document.querySelector('.cmp-panel table')?.addEventListener('click', event => {
+  results.addEventListener('click', event => {
     const button = event.target.closest('.cmp-row button');
     if (!button) return;
     const open = button.getAttribute('aria-expanded') !== 'true';
