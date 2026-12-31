@@ -1,0 +1,74 @@
+# 8 ConfigMaps that differ between the sides, and the one only the target side has.
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "database-config"
+data:
+  DB_HOST: "db.example.test"
+  DB_PORT: "6432"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "redis-config"
+data:
+  redis.conf: |
+    host cache.example.test
+    port 6380
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "kafka-config"
+data:
+  BOOTSTRAP: "kafka.example.test:9092"
+  COMPRESSION: "lz4"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "feature-flags"
+data:
+  NEW_CHECKOUT: "true"
+  BULK_EXPORT: "true"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "timeout-config"
+data:
+  CONNECT_TIMEOUT: "2s"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "application-yaml"
+data:
+  application.yaml: |
+    server:
+      port: 8080
+    limits:
+      pageSize: 100
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "application-json"
+data:
+  application.json: |
+    {"currency":"EUR","rounding":"half-even"}
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "regional-config"
+data:
+  REGION: "region-b"
+  ENDPOINT: "https://b.example.test"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "new-regional-config"
+data:
+  NOTE: "introduced with the regional rollout"

@@ -1,0 +1,46 @@
+# Paired DaemonSets (W17-W18). The node selector matches no node.
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata:
+  name: "node-monitor"
+spec:
+  selector:
+    matchLabels:
+      app: "node-monitor"
+  template:
+    metadata:
+      labels:
+        app: "node-monitor"
+    spec:
+      nodeSelector:
+        opscart.io/compare-lab-inventory-node: "none"
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/node-monitor:1.4.0"
+        resources:
+          requests:
+            cpu: "10m"
+            memory: "32Mi"
+---
+apiVersion: "apps/v1"
+kind: "DaemonSet"
+metadata:
+  name: "log-collector"
+spec:
+  updateStrategy:
+    type: "RollingUpdate"
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: "log-collector"
+  template:
+    metadata:
+      labels:
+        app: "log-collector"
+    spec:
+      nodeSelector:
+        opscart.io/compare-lab-inventory-node: "none"
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/log-collector:1.4.0"

@@ -1,0 +1,36 @@
+# W29-W30: reference side only.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "legacy-order-adapter"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "legacy-order-adapter"
+  template:
+    metadata:
+      labels:
+        app: "legacy-order-adapter"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/legacy-order-adapter:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "legacy-report-generator"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "legacy-report-generator"
+  template:
+    metadata:
+      labels:
+        app: "legacy-report-generator"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/legacy-report-generator:1.4.0"

@@ -1,0 +1,88 @@
+# Paired StatefulSets (W13-W16).
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata:
+  name: "queue-broker"
+spec:
+  replicas: 0
+  serviceName: "queue-broker"
+  updateStrategy:
+    type: "RollingUpdate"
+    rollingUpdate:
+      partition: 0
+  selector:
+    matchLabels:
+      app: "queue-broker"
+  template:
+    metadata:
+      labels:
+        app: "queue-broker"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/queue-broker:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata:
+  name: "inventory-cache"
+spec:
+  replicas: 0
+  serviceName: "inventory-cache"
+  selector:
+    matchLabels:
+      app: "inventory-cache"
+  template:
+    metadata:
+      labels:
+        app: "inventory-cache"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/inventory-cache:1.4.0"
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1024Mi"
+---
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata:
+  name: "session-store"
+spec:
+  replicas: 0
+  serviceName: "session-store"
+  podManagementPolicy: "Parallel"
+  selector:
+    matchLabels:
+      app: "session-store"
+  template:
+    metadata:
+      labels:
+        app: "session-store"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/session-store:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "StatefulSet"
+metadata:
+  name: "audit-store"
+spec:
+  replicas: 0
+  serviceName: "audit-store"
+  selector:
+    matchLabels:
+      app: "audit-store"
+  template:
+    metadata:
+      labels:
+        app: "audit-store"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/audit-store:1.4.0"
+      initContainers:
+      - name: "prepare"
+        image: "registry.example.test/shop/volume-prepare:1.0.0"

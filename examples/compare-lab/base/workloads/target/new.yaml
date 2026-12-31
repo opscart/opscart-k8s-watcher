@@ -1,0 +1,36 @@
+# W31-W32: target side only.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "order-events-v2"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "order-events-v2"
+  template:
+    metadata:
+      labels:
+        app: "order-events-v2"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/order-events-v2:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "reconciliation-worker"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "reconciliation-worker"
+  template:
+    metadata:
+      labels:
+        app: "reconciliation-worker"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/reconciliation-worker:1.4.0"

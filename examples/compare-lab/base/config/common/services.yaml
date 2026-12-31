@@ -1,0 +1,48 @@
+# Headless Services of the StatefulSets.
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "queue-broker"
+spec:
+  clusterIP: "None"
+  selector:
+    app: "queue-broker"
+  ports:
+  - name: "tcp"
+    port: 8080
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "inventory-cache"
+spec:
+  clusterIP: "None"
+  selector:
+    app: "inventory-cache"
+  ports:
+  - name: "tcp"
+    port: 8080
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "session-store"
+spec:
+  clusterIP: "None"
+  selector:
+    app: "session-store"
+  ports:
+  - name: "tcp"
+    port: 8080
+---
+apiVersion: "v1"
+kind: "Service"
+metadata:
+  name: "audit-store"
+spec:
+  clusterIP: "None"
+  selector:
+    app: "audit-store"
+  ports:
+  - name: "tcp"
+    port: 8080

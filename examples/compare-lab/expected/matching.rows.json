@@ -1,0 +1,10 @@
+[
+  {"id": "M", "kind": "Deployment", "name": "payments-api", "pairing": "reference-only", "configuration": "not-comparable", "health": "unknown"},
+  {"id": "M", "kind": "Deployment", "name": "payments-worker", "pairing": "reference-only", "configuration": "not-comparable", "health": "unknown"},
+  {"id": "M", "kind": "Deployment", "name": "payments-adapter", "pairing": "reference-only", "configuration": "not-comparable", "health": "unknown"},
+  {"id": "M", "kind": "Deployment", "name": "payments-scheduler", "pairing": "reference-only", "configuration": "not-comparable", "health": "unknown"},
+  {"id": "M", "kind": "Deployment", "name": "orders-blue", "pairing": "target-only", "configuration": "not-comparable", "health": "unknown"},
+  {"id": "M", "kind": "Deployment", "name": "orders-green", "pairing": "target-only", "configuration": "not-comparable", "health": "unknown"},
+  {"id": "M", "kind": "Deployment", "name": "payments-blue", "pairing": "target-only", "configuration": "not-comparable", "health": "unknown"},
+  {"id": "M", "kind": "Deployment", "name": "payments-green", "pairing": "target-only", "configuration": "not-comparable", "health": "unknown"}
+]

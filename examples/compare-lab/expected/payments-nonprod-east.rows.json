@@ -1,0 +1,6 @@
+[
+  {"id": "P01", "kind": "Deployment", "name": "payments-api", "pairing": "paired", "configuration": "different", "health": "same", "states": ["scaled-to-zero", "scaled-to-zero"], "differences": ["image.tag container:app"]},
+  {"id": "P02", "kind": "Deployment", "name": "payments-worker", "pairing": "paired", "configuration": "different", "health": "same", "states": ["ready", "ready"], "differences": ["scaling.mode"]},
+  {"id": "P03", "kind": "Deployment", "name": "payments-adapter", "pairing": "paired", "configuration": "match", "health": "same", "states": ["scaled-to-zero", "scaled-to-zero"]},
+  {"id": "P04", "kind": "Deployment", "name": "payments-scheduler", "pairing": "paired", "configuration": "match", "health": "same", "states": ["scaled-to-zero", "scaled-to-zero"]}
+]

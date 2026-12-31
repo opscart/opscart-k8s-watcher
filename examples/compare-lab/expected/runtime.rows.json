@@ -1,0 +1,5 @@
+[
+  {"id": "RT01", "kind": "Deployment", "name": "health-demo", "pairing": "paired", "configuration": "match", "health": "different", "states": ["ready", "down"], "limitations": ["configmap-contents"]},
+  {"id": "RT02", "kind": "Deployment", "name": "restart-demo", "pairing": "paired", "configuration": "match", "health": "different", "states": ["ready", "down"], "limitations": ["configmap-contents"]},
+  {"id": "RT03", "kind": "Deployment", "name": "image-digest-demo", "pairing": "paired", "configuration": "match", "health": "same", "states": ["ready", "ready"], "limitations": []}
+]

@@ -1,0 +1,1049 @@
+# The 16 ConfigMaps that are identical on both sides. All values are synthetic.
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "application-config"
+data:
+  APP_NAME: "demo-shop"
+  APP_CONFIG_VERSION: "1"
+  API_BASE_URL: "https://api.example.test"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "application-config-v2"
+data:
+  APP_NAME: "demo-shop"
+  APP_CONFIG_VERSION: "2"
+  API_BASE_URL: "https://api.example.test"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "common-config"
+data:
+  ENVIRONMENT_FAMILY: "demo"
+  SUPPORT_EMAIL: "support@example.test"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "logging-config"
+data:
+  logback.properties: |
+    root.level=INFO
+    appender.console.pattern=%d %-5level %msg%n
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "metrics-config"
+data:
+  METRICS_PORT: "9090"
+  METRICS_PATH: "/metrics"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "tracing-config"
+data:
+  tracing.json: |
+    {
+      "sampler": {"type": "ratio", "value": 0.1},
+      "endpoint": "http://collector.example.test:4317"
+    }
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "cache-config"
+data:
+  CACHE_TTL_SECONDS: "300"
+  CACHE_MAX_ENTRIES: "10000"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "retry-config"
+data:
+  retry.yaml: |
+    retry:
+      attempts: 3
+      backoff:
+        initial: 200ms
+        max: 5s
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "spring-properties"
+data:
+  application.properties: |
+    server.port=8080
+    spring.application.name=demo-shop
+    management.endpoints.web.exposure.include=health,info
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "nginx-config"
+data:
+  nginx.conf: |
+    server {
+      listen 8080;
+      server_name shop.example.test;
+      location /health { return 200; }
+    }
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "unicode-config"
+data:
+  greetings.properties: |
+    de=Grüße
+    ja=こんにちは
+    greek=Καλημέρα
+    emoji=📦
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "empty-config"
+data:
+  PRESENT_BUT_EMPTY: ""
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "large-config"
+data:
+  catalog.properties: |
+    catalog.entry.0000.url=https://catalog.example.test/items/0000
+    catalog.entry.0001.url=https://catalog.example.test/items/0001
+    catalog.entry.0002.url=https://catalog.example.test/items/0002
+    catalog.entry.0003.url=https://catalog.example.test/items/0003
+    catalog.entry.0004.url=https://catalog.example.test/items/0004
+    catalog.entry.0005.url=https://catalog.example.test/items/0005
+    catalog.entry.0006.url=https://catalog.example.test/items/0006
+    catalog.entry.0007.url=https://catalog.example.test/items/0007
+    catalog.entry.0008.url=https://catalog.example.test/items/0008
+    catalog.entry.0009.url=https://catalog.example.test/items/0009
+    catalog.entry.0010.url=https://catalog.example.test/items/0010
+    catalog.entry.0011.url=https://catalog.example.test/items/0011
+    catalog.entry.0012.url=https://catalog.example.test/items/0012
+    catalog.entry.0013.url=https://catalog.example.test/items/0013
+    catalog.entry.0014.url=https://catalog.example.test/items/0014
+    catalog.entry.0015.url=https://catalog.example.test/items/0015
+    catalog.entry.0016.url=https://catalog.example.test/items/0016
+    catalog.entry.0017.url=https://catalog.example.test/items/0017
+    catalog.entry.0018.url=https://catalog.example.test/items/0018
+    catalog.entry.0019.url=https://catalog.example.test/items/0019
+    catalog.entry.0020.url=https://catalog.example.test/items/0020
+    catalog.entry.0021.url=https://catalog.example.test/items/0021
+    catalog.entry.0022.url=https://catalog.example.test/items/0022
+    catalog.entry.0023.url=https://catalog.example.test/items/0023
+    catalog.entry.0024.url=https://catalog.example.test/items/0024
+    catalog.entry.0025.url=https://catalog.example.test/items/0025
+    catalog.entry.0026.url=https://catalog.example.test/items/0026
+    catalog.entry.0027.url=https://catalog.example.test/items/0027
+    catalog.entry.0028.url=https://catalog.example.test/items/0028
+    catalog.entry.0029.url=https://catalog.example.test/items/0029
+    catalog.entry.0030.url=https://catalog.example.test/items/0030
+    catalog.entry.0031.url=https://catalog.example.test/items/0031
+    catalog.entry.0032.url=https://catalog.example.test/items/0032
+    catalog.entry.0033.url=https://catalog.example.test/items/0033
+    catalog.entry.0034.url=https://catalog.example.test/items/0034
+    catalog.entry.0035.url=https://catalog.example.test/items/0035
+    catalog.entry.0036.url=https://catalog.example.test/items/0036
+    catalog.entry.0037.url=https://catalog.example.test/items/0037
+    catalog.entry.0038.url=https://catalog.example.test/items/0038
+    catalog.entry.0039.url=https://catalog.example.test/items/0039
+    catalog.entry.0040.url=https://catalog.example.test/items/0040
+    catalog.entry.0041.url=https://catalog.example.test/items/0041
+    catalog.entry.0042.url=https://catalog.example.test/items/0042
+    catalog.entry.0043.url=https://catalog.example.test/items/0043
+    catalog.entry.0044.url=https://catalog.example.test/items/0044
+    catalog.entry.0045.url=https://catalog.example.test/items/0045
+    catalog.entry.0046.url=https://catalog.example.test/items/0046
+    catalog.entry.0047.url=https://catalog.example.test/items/0047
+    catalog.entry.0048.url=https://catalog.example.test/items/0048
+    catalog.entry.0049.url=https://catalog.example.test/items/0049
+    catalog.entry.0050.url=https://catalog.example.test/items/0050
+    catalog.entry.0051.url=https://catalog.example.test/items/0051
+    catalog.entry.0052.url=https://catalog.example.test/items/0052
+    catalog.entry.0053.url=https://catalog.example.test/items/0053
+    catalog.entry.0054.url=https://catalog.example.test/items/0054
+    catalog.entry.0055.url=https://catalog.example.test/items/0055
+    catalog.entry.0056.url=https://catalog.example.test/items/0056
+    catalog.entry.0057.url=https://catalog.example.test/items/0057
+    catalog.entry.0058.url=https://catalog.example.test/items/0058
+    catalog.entry.0059.url=https://catalog.example.test/items/0059
+    catalog.entry.0060.url=https://catalog.example.test/items/0060
+    catalog.entry.0061.url=https://catalog.example.test/items/0061
+    catalog.entry.0062.url=https://catalog.example.test/items/0062
+    catalog.entry.0063.url=https://catalog.example.test/items/0063
+    catalog.entry.0064.url=https://catalog.example.test/items/0064
+    catalog.entry.0065.url=https://catalog.example.test/items/0065
+    catalog.entry.0066.url=https://catalog.example.test/items/0066
+    catalog.entry.0067.url=https://catalog.example.test/items/0067
+    catalog.entry.0068.url=https://catalog.example.test/items/0068
+    catalog.entry.0069.url=https://catalog.example.test/items/0069
+    catalog.entry.0070.url=https://catalog.example.test/items/0070
+    catalog.entry.0071.url=https://catalog.example.test/items/0071
+    catalog.entry.0072.url=https://catalog.example.test/items/0072
+    catalog.entry.0073.url=https://catalog.example.test/items/0073
+    catalog.entry.0074.url=https://catalog.example.test/items/0074
+    catalog.entry.0075.url=https://catalog.example.test/items/0075
+    catalog.entry.0076.url=https://catalog.example.test/items/0076
+    catalog.entry.0077.url=https://catalog.example.test/items/0077
+    catalog.entry.0078.url=https://catalog.example.test/items/0078
+    catalog.entry.0079.url=https://catalog.example.test/items/0079
+    catalog.entry.0080.url=https://catalog.example.test/items/0080
+    catalog.entry.0081.url=https://catalog.example.test/items/0081
+    catalog.entry.0082.url=https://catalog.example.test/items/0082
+    catalog.entry.0083.url=https://catalog.example.test/items/0083
+    catalog.entry.0084.url=https://catalog.example.test/items/0084
+    catalog.entry.0085.url=https://catalog.example.test/items/0085
+    catalog.entry.0086.url=https://catalog.example.test/items/0086
+    catalog.entry.0087.url=https://catalog.example.test/items/0087
+    catalog.entry.0088.url=https://catalog.example.test/items/0088
+    catalog.entry.0089.url=https://catalog.example.test/items/0089
+    catalog.entry.0090.url=https://catalog.example.test/items/0090
+    catalog.entry.0091.url=https://catalog.example.test/items/0091
+    catalog.entry.0092.url=https://catalog.example.test/items/0092
+    catalog.entry.0093.url=https://catalog.example.test/items/0093
+    catalog.entry.0094.url=https://catalog.example.test/items/0094
+    catalog.entry.0095.url=https://catalog.example.test/items/0095
+    catalog.entry.0096.url=https://catalog.example.test/items/0096
+    catalog.entry.0097.url=https://catalog.example.test/items/0097
+    catalog.entry.0098.url=https://catalog.example.test/items/0098
+    catalog.entry.0099.url=https://catalog.example.test/items/0099
+    catalog.entry.0100.url=https://catalog.example.test/items/0100
+    catalog.entry.0101.url=https://catalog.example.test/items/0101
+    catalog.entry.0102.url=https://catalog.example.test/items/0102
+    catalog.entry.0103.url=https://catalog.example.test/items/0103
+    catalog.entry.0104.url=https://catalog.example.test/items/0104
+    catalog.entry.0105.url=https://catalog.example.test/items/0105
+    catalog.entry.0106.url=https://catalog.example.test/items/0106
+    catalog.entry.0107.url=https://catalog.example.test/items/0107
+    catalog.entry.0108.url=https://catalog.example.test/items/0108
+    catalog.entry.0109.url=https://catalog.example.test/items/0109
+    catalog.entry.0110.url=https://catalog.example.test/items/0110
+    catalog.entry.0111.url=https://catalog.example.test/items/0111
+    catalog.entry.0112.url=https://catalog.example.test/items/0112
+    catalog.entry.0113.url=https://catalog.example.test/items/0113
+    catalog.entry.0114.url=https://catalog.example.test/items/0114
+    catalog.entry.0115.url=https://catalog.example.test/items/0115
+    catalog.entry.0116.url=https://catalog.example.test/items/0116
+    catalog.entry.0117.url=https://catalog.example.test/items/0117
+    catalog.entry.0118.url=https://catalog.example.test/items/0118
+    catalog.entry.0119.url=https://catalog.example.test/items/0119
+    catalog.entry.0120.url=https://catalog.example.test/items/0120
+    catalog.entry.0121.url=https://catalog.example.test/items/0121
+    catalog.entry.0122.url=https://catalog.example.test/items/0122
+    catalog.entry.0123.url=https://catalog.example.test/items/0123
+    catalog.entry.0124.url=https://catalog.example.test/items/0124
+    catalog.entry.0125.url=https://catalog.example.test/items/0125
+    catalog.entry.0126.url=https://catalog.example.test/items/0126
+    catalog.entry.0127.url=https://catalog.example.test/items/0127
+    catalog.entry.0128.url=https://catalog.example.test/items/0128
+    catalog.entry.0129.url=https://catalog.example.test/items/0129
+    catalog.entry.0130.url=https://catalog.example.test/items/0130
+    catalog.entry.0131.url=https://catalog.example.test/items/0131
+    catalog.entry.0132.url=https://catalog.example.test/items/0132
+    catalog.entry.0133.url=https://catalog.example.test/items/0133
+    catalog.entry.0134.url=https://catalog.example.test/items/0134
+    catalog.entry.0135.url=https://catalog.example.test/items/0135
+    catalog.entry.0136.url=https://catalog.example.test/items/0136
+    catalog.entry.0137.url=https://catalog.example.test/items/0137
+    catalog.entry.0138.url=https://catalog.example.test/items/0138
+    catalog.entry.0139.url=https://catalog.example.test/items/0139
+    catalog.entry.0140.url=https://catalog.example.test/items/0140
+    catalog.entry.0141.url=https://catalog.example.test/items/0141
+    catalog.entry.0142.url=https://catalog.example.test/items/0142
+    catalog.entry.0143.url=https://catalog.example.test/items/0143
+    catalog.entry.0144.url=https://catalog.example.test/items/0144
+    catalog.entry.0145.url=https://catalog.example.test/items/0145
+    catalog.entry.0146.url=https://catalog.example.test/items/0146
+    catalog.entry.0147.url=https://catalog.example.test/items/0147
+    catalog.entry.0148.url=https://catalog.example.test/items/0148
+    catalog.entry.0149.url=https://catalog.example.test/items/0149
+    catalog.entry.0150.url=https://catalog.example.test/items/0150
+    catalog.entry.0151.url=https://catalog.example.test/items/0151
+    catalog.entry.0152.url=https://catalog.example.test/items/0152
+    catalog.entry.0153.url=https://catalog.example.test/items/0153
+    catalog.entry.0154.url=https://catalog.example.test/items/0154
+    catalog.entry.0155.url=https://catalog.example.test/items/0155
+    catalog.entry.0156.url=https://catalog.example.test/items/0156
+    catalog.entry.0157.url=https://catalog.example.test/items/0157
+    catalog.entry.0158.url=https://catalog.example.test/items/0158
+    catalog.entry.0159.url=https://catalog.example.test/items/0159
+    catalog.entry.0160.url=https://catalog.example.test/items/0160
+    catalog.entry.0161.url=https://catalog.example.test/items/0161
+    catalog.entry.0162.url=https://catalog.example.test/items/0162
+    catalog.entry.0163.url=https://catalog.example.test/items/0163
+    catalog.entry.0164.url=https://catalog.example.test/items/0164
+    catalog.entry.0165.url=https://catalog.example.test/items/0165
+    catalog.entry.0166.url=https://catalog.example.test/items/0166
+    catalog.entry.0167.url=https://catalog.example.test/items/0167
+    catalog.entry.0168.url=https://catalog.example.test/items/0168
+    catalog.entry.0169.url=https://catalog.example.test/items/0169
+    catalog.entry.0170.url=https://catalog.example.test/items/0170
+    catalog.entry.0171.url=https://catalog.example.test/items/0171
+    catalog.entry.0172.url=https://catalog.example.test/items/0172
+    catalog.entry.0173.url=https://catalog.example.test/items/0173
+    catalog.entry.0174.url=https://catalog.example.test/items/0174
+    catalog.entry.0175.url=https://catalog.example.test/items/0175
+    catalog.entry.0176.url=https://catalog.example.test/items/0176
+    catalog.entry.0177.url=https://catalog.example.test/items/0177
+    catalog.entry.0178.url=https://catalog.example.test/items/0178
+    catalog.entry.0179.url=https://catalog.example.test/items/0179
+    catalog.entry.0180.url=https://catalog.example.test/items/0180
+    catalog.entry.0181.url=https://catalog.example.test/items/0181
+    catalog.entry.0182.url=https://catalog.example.test/items/0182
+    catalog.entry.0183.url=https://catalog.example.test/items/0183
+    catalog.entry.0184.url=https://catalog.example.test/items/0184
+    catalog.entry.0185.url=https://catalog.example.test/items/0185
+    catalog.entry.0186.url=https://catalog.example.test/items/0186
+    catalog.entry.0187.url=https://catalog.example.test/items/0187
+    catalog.entry.0188.url=https://catalog.example.test/items/0188
+    catalog.entry.0189.url=https://catalog.example.test/items/0189
+    catalog.entry.0190.url=https://catalog.example.test/items/0190
+    catalog.entry.0191.url=https://catalog.example.test/items/0191
+    catalog.entry.0192.url=https://catalog.example.test/items/0192
+    catalog.entry.0193.url=https://catalog.example.test/items/0193
+    catalog.entry.0194.url=https://catalog.example.test/items/0194
+    catalog.entry.0195.url=https://catalog.example.test/items/0195
+    catalog.entry.0196.url=https://catalog.example.test/items/0196
+    catalog.entry.0197.url=https://catalog.example.test/items/0197
+    catalog.entry.0198.url=https://catalog.example.test/items/0198
+    catalog.entry.0199.url=https://catalog.example.test/items/0199
+    catalog.entry.0200.url=https://catalog.example.test/items/0200
+    catalog.entry.0201.url=https://catalog.example.test/items/0201
+    catalog.entry.0202.url=https://catalog.example.test/items/0202
+    catalog.entry.0203.url=https://catalog.example.test/items/0203
+    catalog.entry.0204.url=https://catalog.example.test/items/0204
+    catalog.entry.0205.url=https://catalog.example.test/items/0205
+    catalog.entry.0206.url=https://catalog.example.test/items/0206
+    catalog.entry.0207.url=https://catalog.example.test/items/0207
+    catalog.entry.0208.url=https://catalog.example.test/items/0208
+    catalog.entry.0209.url=https://catalog.example.test/items/0209
+    catalog.entry.0210.url=https://catalog.example.test/items/0210
+    catalog.entry.0211.url=https://catalog.example.test/items/0211
+    catalog.entry.0212.url=https://catalog.example.test/items/0212
+    catalog.entry.0213.url=https://catalog.example.test/items/0213
+    catalog.entry.0214.url=https://catalog.example.test/items/0214
+    catalog.entry.0215.url=https://catalog.example.test/items/0215
+    catalog.entry.0216.url=https://catalog.example.test/items/0216
+    catalog.entry.0217.url=https://catalog.example.test/items/0217
+    catalog.entry.0218.url=https://catalog.example.test/items/0218
+    catalog.entry.0219.url=https://catalog.example.test/items/0219
+    catalog.entry.0220.url=https://catalog.example.test/items/0220
+    catalog.entry.0221.url=https://catalog.example.test/items/0221
+    catalog.entry.0222.url=https://catalog.example.test/items/0222
+    catalog.entry.0223.url=https://catalog.example.test/items/0223
+    catalog.entry.0224.url=https://catalog.example.test/items/0224
+    catalog.entry.0225.url=https://catalog.example.test/items/0225
+    catalog.entry.0226.url=https://catalog.example.test/items/0226
+    catalog.entry.0227.url=https://catalog.example.test/items/0227
+    catalog.entry.0228.url=https://catalog.example.test/items/0228
+    catalog.entry.0229.url=https://catalog.example.test/items/0229
+    catalog.entry.0230.url=https://catalog.example.test/items/0230
+    catalog.entry.0231.url=https://catalog.example.test/items/0231
+    catalog.entry.0232.url=https://catalog.example.test/items/0232
+    catalog.entry.0233.url=https://catalog.example.test/items/0233
+    catalog.entry.0234.url=https://catalog.example.test/items/0234
+    catalog.entry.0235.url=https://catalog.example.test/items/0235
+    catalog.entry.0236.url=https://catalog.example.test/items/0236
+    catalog.entry.0237.url=https://catalog.example.test/items/0237
+    catalog.entry.0238.url=https://catalog.example.test/items/0238
+    catalog.entry.0239.url=https://catalog.example.test/items/0239
+    catalog.entry.0240.url=https://catalog.example.test/items/0240
+    catalog.entry.0241.url=https://catalog.example.test/items/0241
+    catalog.entry.0242.url=https://catalog.example.test/items/0242
+    catalog.entry.0243.url=https://catalog.example.test/items/0243
+    catalog.entry.0244.url=https://catalog.example.test/items/0244
+    catalog.entry.0245.url=https://catalog.example.test/items/0245
+    catalog.entry.0246.url=https://catalog.example.test/items/0246
+    catalog.entry.0247.url=https://catalog.example.test/items/0247
+    catalog.entry.0248.url=https://catalog.example.test/items/0248
+    catalog.entry.0249.url=https://catalog.example.test/items/0249
+    catalog.entry.0250.url=https://catalog.example.test/items/0250
+    catalog.entry.0251.url=https://catalog.example.test/items/0251
+    catalog.entry.0252.url=https://catalog.example.test/items/0252
+    catalog.entry.0253.url=https://catalog.example.test/items/0253
+    catalog.entry.0254.url=https://catalog.example.test/items/0254
+    catalog.entry.0255.url=https://catalog.example.test/items/0255
+    catalog.entry.0256.url=https://catalog.example.test/items/0256
+    catalog.entry.0257.url=https://catalog.example.test/items/0257
+    catalog.entry.0258.url=https://catalog.example.test/items/0258
+    catalog.entry.0259.url=https://catalog.example.test/items/0259
+    catalog.entry.0260.url=https://catalog.example.test/items/0260
+    catalog.entry.0261.url=https://catalog.example.test/items/0261
+    catalog.entry.0262.url=https://catalog.example.test/items/0262
+    catalog.entry.0263.url=https://catalog.example.test/items/0263
+    catalog.entry.0264.url=https://catalog.example.test/items/0264
+    catalog.entry.0265.url=https://catalog.example.test/items/0265
+    catalog.entry.0266.url=https://catalog.example.test/items/0266
+    catalog.entry.0267.url=https://catalog.example.test/items/0267
+    catalog.entry.0268.url=https://catalog.example.test/items/0268
+    catalog.entry.0269.url=https://catalog.example.test/items/0269
+    catalog.entry.0270.url=https://catalog.example.test/items/0270
+    catalog.entry.0271.url=https://catalog.example.test/items/0271
+    catalog.entry.0272.url=https://catalog.example.test/items/0272
+    catalog.entry.0273.url=https://catalog.example.test/items/0273
+    catalog.entry.0274.url=https://catalog.example.test/items/0274
+    catalog.entry.0275.url=https://catalog.example.test/items/0275
+    catalog.entry.0276.url=https://catalog.example.test/items/0276
+    catalog.entry.0277.url=https://catalog.example.test/items/0277
+    catalog.entry.0278.url=https://catalog.example.test/items/0278
+    catalog.entry.0279.url=https://catalog.example.test/items/0279
+    catalog.entry.0280.url=https://catalog.example.test/items/0280
+    catalog.entry.0281.url=https://catalog.example.test/items/0281
+    catalog.entry.0282.url=https://catalog.example.test/items/0282
+    catalog.entry.0283.url=https://catalog.example.test/items/0283
+    catalog.entry.0284.url=https://catalog.example.test/items/0284
+    catalog.entry.0285.url=https://catalog.example.test/items/0285
+    catalog.entry.0286.url=https://catalog.example.test/items/0286
+    catalog.entry.0287.url=https://catalog.example.test/items/0287
+    catalog.entry.0288.url=https://catalog.example.test/items/0288
+    catalog.entry.0289.url=https://catalog.example.test/items/0289
+    catalog.entry.0290.url=https://catalog.example.test/items/0290
+    catalog.entry.0291.url=https://catalog.example.test/items/0291
+    catalog.entry.0292.url=https://catalog.example.test/items/0292
+    catalog.entry.0293.url=https://catalog.example.test/items/0293
+    catalog.entry.0294.url=https://catalog.example.test/items/0294
+    catalog.entry.0295.url=https://catalog.example.test/items/0295
+    catalog.entry.0296.url=https://catalog.example.test/items/0296
+    catalog.entry.0297.url=https://catalog.example.test/items/0297
+    catalog.entry.0298.url=https://catalog.example.test/items/0298
+    catalog.entry.0299.url=https://catalog.example.test/items/0299
+    catalog.entry.0300.url=https://catalog.example.test/items/0300
+    catalog.entry.0301.url=https://catalog.example.test/items/0301
+    catalog.entry.0302.url=https://catalog.example.test/items/0302
+    catalog.entry.0303.url=https://catalog.example.test/items/0303
+    catalog.entry.0304.url=https://catalog.example.test/items/0304
+    catalog.entry.0305.url=https://catalog.example.test/items/0305
+    catalog.entry.0306.url=https://catalog.example.test/items/0306
+    catalog.entry.0307.url=https://catalog.example.test/items/0307
+    catalog.entry.0308.url=https://catalog.example.test/items/0308
+    catalog.entry.0309.url=https://catalog.example.test/items/0309
+    catalog.entry.0310.url=https://catalog.example.test/items/0310
+    catalog.entry.0311.url=https://catalog.example.test/items/0311
+    catalog.entry.0312.url=https://catalog.example.test/items/0312
+    catalog.entry.0313.url=https://catalog.example.test/items/0313
+    catalog.entry.0314.url=https://catalog.example.test/items/0314
+    catalog.entry.0315.url=https://catalog.example.test/items/0315
+    catalog.entry.0316.url=https://catalog.example.test/items/0316
+    catalog.entry.0317.url=https://catalog.example.test/items/0317
+    catalog.entry.0318.url=https://catalog.example.test/items/0318
+    catalog.entry.0319.url=https://catalog.example.test/items/0319
+    catalog.entry.0320.url=https://catalog.example.test/items/0320
+    catalog.entry.0321.url=https://catalog.example.test/items/0321
+    catalog.entry.0322.url=https://catalog.example.test/items/0322
+    catalog.entry.0323.url=https://catalog.example.test/items/0323
+    catalog.entry.0324.url=https://catalog.example.test/items/0324
+    catalog.entry.0325.url=https://catalog.example.test/items/0325
+    catalog.entry.0326.url=https://catalog.example.test/items/0326
+    catalog.entry.0327.url=https://catalog.example.test/items/0327
+    catalog.entry.0328.url=https://catalog.example.test/items/0328
+    catalog.entry.0329.url=https://catalog.example.test/items/0329
+    catalog.entry.0330.url=https://catalog.example.test/items/0330
+    catalog.entry.0331.url=https://catalog.example.test/items/0331
+    catalog.entry.0332.url=https://catalog.example.test/items/0332
+    catalog.entry.0333.url=https://catalog.example.test/items/0333
+    catalog.entry.0334.url=https://catalog.example.test/items/0334
+    catalog.entry.0335.url=https://catalog.example.test/items/0335
+    catalog.entry.0336.url=https://catalog.example.test/items/0336
+    catalog.entry.0337.url=https://catalog.example.test/items/0337
+    catalog.entry.0338.url=https://catalog.example.test/items/0338
+    catalog.entry.0339.url=https://catalog.example.test/items/0339
+    catalog.entry.0340.url=https://catalog.example.test/items/0340
+    catalog.entry.0341.url=https://catalog.example.test/items/0341
+    catalog.entry.0342.url=https://catalog.example.test/items/0342
+    catalog.entry.0343.url=https://catalog.example.test/items/0343
+    catalog.entry.0344.url=https://catalog.example.test/items/0344
+    catalog.entry.0345.url=https://catalog.example.test/items/0345
+    catalog.entry.0346.url=https://catalog.example.test/items/0346
+    catalog.entry.0347.url=https://catalog.example.test/items/0347
+    catalog.entry.0348.url=https://catalog.example.test/items/0348
+    catalog.entry.0349.url=https://catalog.example.test/items/0349
+    catalog.entry.0350.url=https://catalog.example.test/items/0350
+    catalog.entry.0351.url=https://catalog.example.test/items/0351
+    catalog.entry.0352.url=https://catalog.example.test/items/0352
+    catalog.entry.0353.url=https://catalog.example.test/items/0353
+    catalog.entry.0354.url=https://catalog.example.test/items/0354
+    catalog.entry.0355.url=https://catalog.example.test/items/0355
+    catalog.entry.0356.url=https://catalog.example.test/items/0356
+    catalog.entry.0357.url=https://catalog.example.test/items/0357
+    catalog.entry.0358.url=https://catalog.example.test/items/0358
+    catalog.entry.0359.url=https://catalog.example.test/items/0359
+    catalog.entry.0360.url=https://catalog.example.test/items/0360
+    catalog.entry.0361.url=https://catalog.example.test/items/0361
+    catalog.entry.0362.url=https://catalog.example.test/items/0362
+    catalog.entry.0363.url=https://catalog.example.test/items/0363
+    catalog.entry.0364.url=https://catalog.example.test/items/0364
+    catalog.entry.0365.url=https://catalog.example.test/items/0365
+    catalog.entry.0366.url=https://catalog.example.test/items/0366
+    catalog.entry.0367.url=https://catalog.example.test/items/0367
+    catalog.entry.0368.url=https://catalog.example.test/items/0368
+    catalog.entry.0369.url=https://catalog.example.test/items/0369
+    catalog.entry.0370.url=https://catalog.example.test/items/0370
+    catalog.entry.0371.url=https://catalog.example.test/items/0371
+    catalog.entry.0372.url=https://catalog.example.test/items/0372
+    catalog.entry.0373.url=https://catalog.example.test/items/0373
+    catalog.entry.0374.url=https://catalog.example.test/items/0374
+    catalog.entry.0375.url=https://catalog.example.test/items/0375
+    catalog.entry.0376.url=https://catalog.example.test/items/0376
+    catalog.entry.0377.url=https://catalog.example.test/items/0377
+    catalog.entry.0378.url=https://catalog.example.test/items/0378
+    catalog.entry.0379.url=https://catalog.example.test/items/0379
+    catalog.entry.0380.url=https://catalog.example.test/items/0380
+    catalog.entry.0381.url=https://catalog.example.test/items/0381
+    catalog.entry.0382.url=https://catalog.example.test/items/0382
+    catalog.entry.0383.url=https://catalog.example.test/items/0383
+    catalog.entry.0384.url=https://catalog.example.test/items/0384
+    catalog.entry.0385.url=https://catalog.example.test/items/0385
+    catalog.entry.0386.url=https://catalog.example.test/items/0386
+    catalog.entry.0387.url=https://catalog.example.test/items/0387
+    catalog.entry.0388.url=https://catalog.example.test/items/0388
+    catalog.entry.0389.url=https://catalog.example.test/items/0389
+    catalog.entry.0390.url=https://catalog.example.test/items/0390
+    catalog.entry.0391.url=https://catalog.example.test/items/0391
+    catalog.entry.0392.url=https://catalog.example.test/items/0392
+    catalog.entry.0393.url=https://catalog.example.test/items/0393
+    catalog.entry.0394.url=https://catalog.example.test/items/0394
+    catalog.entry.0395.url=https://catalog.example.test/items/0395
+    catalog.entry.0396.url=https://catalog.example.test/items/0396
+    catalog.entry.0397.url=https://catalog.example.test/items/0397
+    catalog.entry.0398.url=https://catalog.example.test/items/0398
+    catalog.entry.0399.url=https://catalog.example.test/items/0399
+    catalog.entry.0400.url=https://catalog.example.test/items/0400
+    catalog.entry.0401.url=https://catalog.example.test/items/0401
+    catalog.entry.0402.url=https://catalog.example.test/items/0402
+    catalog.entry.0403.url=https://catalog.example.test/items/0403
+    catalog.entry.0404.url=https://catalog.example.test/items/0404
+    catalog.entry.0405.url=https://catalog.example.test/items/0405
+    catalog.entry.0406.url=https://catalog.example.test/items/0406
+    catalog.entry.0407.url=https://catalog.example.test/items/0407
+    catalog.entry.0408.url=https://catalog.example.test/items/0408
+    catalog.entry.0409.url=https://catalog.example.test/items/0409
+    catalog.entry.0410.url=https://catalog.example.test/items/0410
+    catalog.entry.0411.url=https://catalog.example.test/items/0411
+    catalog.entry.0412.url=https://catalog.example.test/items/0412
+    catalog.entry.0413.url=https://catalog.example.test/items/0413
+    catalog.entry.0414.url=https://catalog.example.test/items/0414
+    catalog.entry.0415.url=https://catalog.example.test/items/0415
+    catalog.entry.0416.url=https://catalog.example.test/items/0416
+    catalog.entry.0417.url=https://catalog.example.test/items/0417
+    catalog.entry.0418.url=https://catalog.example.test/items/0418
+    catalog.entry.0419.url=https://catalog.example.test/items/0419
+    catalog.entry.0420.url=https://catalog.example.test/items/0420
+    catalog.entry.0421.url=https://catalog.example.test/items/0421
+    catalog.entry.0422.url=https://catalog.example.test/items/0422
+    catalog.entry.0423.url=https://catalog.example.test/items/0423
+    catalog.entry.0424.url=https://catalog.example.test/items/0424
+    catalog.entry.0425.url=https://catalog.example.test/items/0425
+    catalog.entry.0426.url=https://catalog.example.test/items/0426
+    catalog.entry.0427.url=https://catalog.example.test/items/0427
+    catalog.entry.0428.url=https://catalog.example.test/items/0428
+    catalog.entry.0429.url=https://catalog.example.test/items/0429
+    catalog.entry.0430.url=https://catalog.example.test/items/0430
+    catalog.entry.0431.url=https://catalog.example.test/items/0431
+    catalog.entry.0432.url=https://catalog.example.test/items/0432
+    catalog.entry.0433.url=https://catalog.example.test/items/0433
+    catalog.entry.0434.url=https://catalog.example.test/items/0434
+    catalog.entry.0435.url=https://catalog.example.test/items/0435
+    catalog.entry.0436.url=https://catalog.example.test/items/0436
+    catalog.entry.0437.url=https://catalog.example.test/items/0437
+    catalog.entry.0438.url=https://catalog.example.test/items/0438
+    catalog.entry.0439.url=https://catalog.example.test/items/0439
+    catalog.entry.0440.url=https://catalog.example.test/items/0440
+    catalog.entry.0441.url=https://catalog.example.test/items/0441
+    catalog.entry.0442.url=https://catalog.example.test/items/0442
+    catalog.entry.0443.url=https://catalog.example.test/items/0443
+    catalog.entry.0444.url=https://catalog.example.test/items/0444
+    catalog.entry.0445.url=https://catalog.example.test/items/0445
+    catalog.entry.0446.url=https://catalog.example.test/items/0446
+    catalog.entry.0447.url=https://catalog.example.test/items/0447
+    catalog.entry.0448.url=https://catalog.example.test/items/0448
+    catalog.entry.0449.url=https://catalog.example.test/items/0449
+    catalog.entry.0450.url=https://catalog.example.test/items/0450
+    catalog.entry.0451.url=https://catalog.example.test/items/0451
+    catalog.entry.0452.url=https://catalog.example.test/items/0452
+    catalog.entry.0453.url=https://catalog.example.test/items/0453
+    catalog.entry.0454.url=https://catalog.example.test/items/0454
+    catalog.entry.0455.url=https://catalog.example.test/items/0455
+    catalog.entry.0456.url=https://catalog.example.test/items/0456
+    catalog.entry.0457.url=https://catalog.example.test/items/0457
+    catalog.entry.0458.url=https://catalog.example.test/items/0458
+    catalog.entry.0459.url=https://catalog.example.test/items/0459
+    catalog.entry.0460.url=https://catalog.example.test/items/0460
+    catalog.entry.0461.url=https://catalog.example.test/items/0461
+    catalog.entry.0462.url=https://catalog.example.test/items/0462
+    catalog.entry.0463.url=https://catalog.example.test/items/0463
+    catalog.entry.0464.url=https://catalog.example.test/items/0464
+    catalog.entry.0465.url=https://catalog.example.test/items/0465
+    catalog.entry.0466.url=https://catalog.example.test/items/0466
+    catalog.entry.0467.url=https://catalog.example.test/items/0467
+    catalog.entry.0468.url=https://catalog.example.test/items/0468
+    catalog.entry.0469.url=https://catalog.example.test/items/0469
+    catalog.entry.0470.url=https://catalog.example.test/items/0470
+    catalog.entry.0471.url=https://catalog.example.test/items/0471
+    catalog.entry.0472.url=https://catalog.example.test/items/0472
+    catalog.entry.0473.url=https://catalog.example.test/items/0473
+    catalog.entry.0474.url=https://catalog.example.test/items/0474
+    catalog.entry.0475.url=https://catalog.example.test/items/0475
+    catalog.entry.0476.url=https://catalog.example.test/items/0476
+    catalog.entry.0477.url=https://catalog.example.test/items/0477
+    catalog.entry.0478.url=https://catalog.example.test/items/0478
+    catalog.entry.0479.url=https://catalog.example.test/items/0479
+    catalog.entry.0480.url=https://catalog.example.test/items/0480
+    catalog.entry.0481.url=https://catalog.example.test/items/0481
+    catalog.entry.0482.url=https://catalog.example.test/items/0482
+    catalog.entry.0483.url=https://catalog.example.test/items/0483
+    catalog.entry.0484.url=https://catalog.example.test/items/0484
+    catalog.entry.0485.url=https://catalog.example.test/items/0485
+    catalog.entry.0486.url=https://catalog.example.test/items/0486
+    catalog.entry.0487.url=https://catalog.example.test/items/0487
+    catalog.entry.0488.url=https://catalog.example.test/items/0488
+    catalog.entry.0489.url=https://catalog.example.test/items/0489
+    catalog.entry.0490.url=https://catalog.example.test/items/0490
+    catalog.entry.0491.url=https://catalog.example.test/items/0491
+    catalog.entry.0492.url=https://catalog.example.test/items/0492
+    catalog.entry.0493.url=https://catalog.example.test/items/0493
+    catalog.entry.0494.url=https://catalog.example.test/items/0494
+    catalog.entry.0495.url=https://catalog.example.test/items/0495
+    catalog.entry.0496.url=https://catalog.example.test/items/0496
+    catalog.entry.0497.url=https://catalog.example.test/items/0497
+    catalog.entry.0498.url=https://catalog.example.test/items/0498
+    catalog.entry.0499.url=https://catalog.example.test/items/0499
+    catalog.entry.0500.url=https://catalog.example.test/items/0500
+    catalog.entry.0501.url=https://catalog.example.test/items/0501
+    catalog.entry.0502.url=https://catalog.example.test/items/0502
+    catalog.entry.0503.url=https://catalog.example.test/items/0503
+    catalog.entry.0504.url=https://catalog.example.test/items/0504
+    catalog.entry.0505.url=https://catalog.example.test/items/0505
+    catalog.entry.0506.url=https://catalog.example.test/items/0506
+    catalog.entry.0507.url=https://catalog.example.test/items/0507
+    catalog.entry.0508.url=https://catalog.example.test/items/0508
+    catalog.entry.0509.url=https://catalog.example.test/items/0509
+    catalog.entry.0510.url=https://catalog.example.test/items/0510
+    catalog.entry.0511.url=https://catalog.example.test/items/0511
+    catalog.entry.0512.url=https://catalog.example.test/items/0512
+    catalog.entry.0513.url=https://catalog.example.test/items/0513
+    catalog.entry.0514.url=https://catalog.example.test/items/0514
+    catalog.entry.0515.url=https://catalog.example.test/items/0515
+    catalog.entry.0516.url=https://catalog.example.test/items/0516
+    catalog.entry.0517.url=https://catalog.example.test/items/0517
+    catalog.entry.0518.url=https://catalog.example.test/items/0518
+    catalog.entry.0519.url=https://catalog.example.test/items/0519
+    catalog.entry.0520.url=https://catalog.example.test/items/0520
+    catalog.entry.0521.url=https://catalog.example.test/items/0521
+    catalog.entry.0522.url=https://catalog.example.test/items/0522
+    catalog.entry.0523.url=https://catalog.example.test/items/0523
+    catalog.entry.0524.url=https://catalog.example.test/items/0524
+    catalog.entry.0525.url=https://catalog.example.test/items/0525
+    catalog.entry.0526.url=https://catalog.example.test/items/0526
+    catalog.entry.0527.url=https://catalog.example.test/items/0527
+    catalog.entry.0528.url=https://catalog.example.test/items/0528
+    catalog.entry.0529.url=https://catalog.example.test/items/0529
+    catalog.entry.0530.url=https://catalog.example.test/items/0530
+    catalog.entry.0531.url=https://catalog.example.test/items/0531
+    catalog.entry.0532.url=https://catalog.example.test/items/0532
+    catalog.entry.0533.url=https://catalog.example.test/items/0533
+    catalog.entry.0534.url=https://catalog.example.test/items/0534
+    catalog.entry.0535.url=https://catalog.example.test/items/0535
+    catalog.entry.0536.url=https://catalog.example.test/items/0536
+    catalog.entry.0537.url=https://catalog.example.test/items/0537
+    catalog.entry.0538.url=https://catalog.example.test/items/0538
+    catalog.entry.0539.url=https://catalog.example.test/items/0539
+    catalog.entry.0540.url=https://catalog.example.test/items/0540
+    catalog.entry.0541.url=https://catalog.example.test/items/0541
+    catalog.entry.0542.url=https://catalog.example.test/items/0542
+    catalog.entry.0543.url=https://catalog.example.test/items/0543
+    catalog.entry.0544.url=https://catalog.example.test/items/0544
+    catalog.entry.0545.url=https://catalog.example.test/items/0545
+    catalog.entry.0546.url=https://catalog.example.test/items/0546
+    catalog.entry.0547.url=https://catalog.example.test/items/0547
+    catalog.entry.0548.url=https://catalog.example.test/items/0548
+    catalog.entry.0549.url=https://catalog.example.test/items/0549
+    catalog.entry.0550.url=https://catalog.example.test/items/0550
+    catalog.entry.0551.url=https://catalog.example.test/items/0551
+    catalog.entry.0552.url=https://catalog.example.test/items/0552
+    catalog.entry.0553.url=https://catalog.example.test/items/0553
+    catalog.entry.0554.url=https://catalog.example.test/items/0554
+    catalog.entry.0555.url=https://catalog.example.test/items/0555
+    catalog.entry.0556.url=https://catalog.example.test/items/0556
+    catalog.entry.0557.url=https://catalog.example.test/items/0557
+    catalog.entry.0558.url=https://catalog.example.test/items/0558
+    catalog.entry.0559.url=https://catalog.example.test/items/0559
+    catalog.entry.0560.url=https://catalog.example.test/items/0560
+    catalog.entry.0561.url=https://catalog.example.test/items/0561
+    catalog.entry.0562.url=https://catalog.example.test/items/0562
+    catalog.entry.0563.url=https://catalog.example.test/items/0563
+    catalog.entry.0564.url=https://catalog.example.test/items/0564
+    catalog.entry.0565.url=https://catalog.example.test/items/0565
+    catalog.entry.0566.url=https://catalog.example.test/items/0566
+    catalog.entry.0567.url=https://catalog.example.test/items/0567
+    catalog.entry.0568.url=https://catalog.example.test/items/0568
+    catalog.entry.0569.url=https://catalog.example.test/items/0569
+    catalog.entry.0570.url=https://catalog.example.test/items/0570
+    catalog.entry.0571.url=https://catalog.example.test/items/0571
+    catalog.entry.0572.url=https://catalog.example.test/items/0572
+    catalog.entry.0573.url=https://catalog.example.test/items/0573
+    catalog.entry.0574.url=https://catalog.example.test/items/0574
+    catalog.entry.0575.url=https://catalog.example.test/items/0575
+    catalog.entry.0576.url=https://catalog.example.test/items/0576
+    catalog.entry.0577.url=https://catalog.example.test/items/0577
+    catalog.entry.0578.url=https://catalog.example.test/items/0578
+    catalog.entry.0579.url=https://catalog.example.test/items/0579
+    catalog.entry.0580.url=https://catalog.example.test/items/0580
+    catalog.entry.0581.url=https://catalog.example.test/items/0581
+    catalog.entry.0582.url=https://catalog.example.test/items/0582
+    catalog.entry.0583.url=https://catalog.example.test/items/0583
+    catalog.entry.0584.url=https://catalog.example.test/items/0584
+    catalog.entry.0585.url=https://catalog.example.test/items/0585
+    catalog.entry.0586.url=https://catalog.example.test/items/0586
+    catalog.entry.0587.url=https://catalog.example.test/items/0587
+    catalog.entry.0588.url=https://catalog.example.test/items/0588
+    catalog.entry.0589.url=https://catalog.example.test/items/0589
+    catalog.entry.0590.url=https://catalog.example.test/items/0590
+    catalog.entry.0591.url=https://catalog.example.test/items/0591
+    catalog.entry.0592.url=https://catalog.example.test/items/0592
+    catalog.entry.0593.url=https://catalog.example.test/items/0593
+    catalog.entry.0594.url=https://catalog.example.test/items/0594
+    catalog.entry.0595.url=https://catalog.example.test/items/0595
+    catalog.entry.0596.url=https://catalog.example.test/items/0596
+    catalog.entry.0597.url=https://catalog.example.test/items/0597
+    catalog.entry.0598.url=https://catalog.example.test/items/0598
+    catalog.entry.0599.url=https://catalog.example.test/items/0599
+    catalog.entry.0600.url=https://catalog.example.test/items/0600
+    catalog.entry.0601.url=https://catalog.example.test/items/0601
+    catalog.entry.0602.url=https://catalog.example.test/items/0602
+    catalog.entry.0603.url=https://catalog.example.test/items/0603
+    catalog.entry.0604.url=https://catalog.example.test/items/0604
+    catalog.entry.0605.url=https://catalog.example.test/items/0605
+    catalog.entry.0606.url=https://catalog.example.test/items/0606
+    catalog.entry.0607.url=https://catalog.example.test/items/0607
+    catalog.entry.0608.url=https://catalog.example.test/items/0608
+    catalog.entry.0609.url=https://catalog.example.test/items/0609
+    catalog.entry.0610.url=https://catalog.example.test/items/0610
+    catalog.entry.0611.url=https://catalog.example.test/items/0611
+    catalog.entry.0612.url=https://catalog.example.test/items/0612
+    catalog.entry.0613.url=https://catalog.example.test/items/0613
+    catalog.entry.0614.url=https://catalog.example.test/items/0614
+    catalog.entry.0615.url=https://catalog.example.test/items/0615
+    catalog.entry.0616.url=https://catalog.example.test/items/0616
+    catalog.entry.0617.url=https://catalog.example.test/items/0617
+    catalog.entry.0618.url=https://catalog.example.test/items/0618
+    catalog.entry.0619.url=https://catalog.example.test/items/0619
+    catalog.entry.0620.url=https://catalog.example.test/items/0620
+    catalog.entry.0621.url=https://catalog.example.test/items/0621
+    catalog.entry.0622.url=https://catalog.example.test/items/0622
+    catalog.entry.0623.url=https://catalog.example.test/items/0623
+    catalog.entry.0624.url=https://catalog.example.test/items/0624
+    catalog.entry.0625.url=https://catalog.example.test/items/0625
+    catalog.entry.0626.url=https://catalog.example.test/items/0626
+    catalog.entry.0627.url=https://catalog.example.test/items/0627
+    catalog.entry.0628.url=https://catalog.example.test/items/0628
+    catalog.entry.0629.url=https://catalog.example.test/items/0629
+    catalog.entry.0630.url=https://catalog.example.test/items/0630
+    catalog.entry.0631.url=https://catalog.example.test/items/0631
+    catalog.entry.0632.url=https://catalog.example.test/items/0632
+    catalog.entry.0633.url=https://catalog.example.test/items/0633
+    catalog.entry.0634.url=https://catalog.example.test/items/0634
+    catalog.entry.0635.url=https://catalog.example.test/items/0635
+    catalog.entry.0636.url=https://catalog.example.test/items/0636
+    catalog.entry.0637.url=https://catalog.example.test/items/0637
+    catalog.entry.0638.url=https://catalog.example.test/items/0638
+    catalog.entry.0639.url=https://catalog.example.test/items/0639
+    catalog.entry.0640.url=https://catalog.example.test/items/0640
+    catalog.entry.0641.url=https://catalog.example.test/items/0641
+    catalog.entry.0642.url=https://catalog.example.test/items/0642
+    catalog.entry.0643.url=https://catalog.example.test/items/0643
+    catalog.entry.0644.url=https://catalog.example.test/items/0644
+    catalog.entry.0645.url=https://catalog.example.test/items/0645
+    catalog.entry.0646.url=https://catalog.example.test/items/0646
+    catalog.entry.0647.url=https://catalog.example.test/items/0647
+    catalog.entry.0648.url=https://catalog.example.test/items/0648
+    catalog.entry.0649.url=https://catalog.example.test/items/0649
+    catalog.entry.0650.url=https://catalog.example.test/items/0650
+    catalog.entry.0651.url=https://catalog.example.test/items/0651
+    catalog.entry.0652.url=https://catalog.example.test/items/0652
+    catalog.entry.0653.url=https://catalog.example.test/items/0653
+    catalog.entry.0654.url=https://catalog.example.test/items/0654
+    catalog.entry.0655.url=https://catalog.example.test/items/0655
+    catalog.entry.0656.url=https://catalog.example.test/items/0656
+    catalog.entry.0657.url=https://catalog.example.test/items/0657
+    catalog.entry.0658.url=https://catalog.example.test/items/0658
+    catalog.entry.0659.url=https://catalog.example.test/items/0659
+    catalog.entry.0660.url=https://catalog.example.test/items/0660
+    catalog.entry.0661.url=https://catalog.example.test/items/0661
+    catalog.entry.0662.url=https://catalog.example.test/items/0662
+    catalog.entry.0663.url=https://catalog.example.test/items/0663
+    catalog.entry.0664.url=https://catalog.example.test/items/0664
+    catalog.entry.0665.url=https://catalog.example.test/items/0665
+    catalog.entry.0666.url=https://catalog.example.test/items/0666
+    catalog.entry.0667.url=https://catalog.example.test/items/0667
+    catalog.entry.0668.url=https://catalog.example.test/items/0668
+    catalog.entry.0669.url=https://catalog.example.test/items/0669
+    catalog.entry.0670.url=https://catalog.example.test/items/0670
+    catalog.entry.0671.url=https://catalog.example.test/items/0671
+    catalog.entry.0672.url=https://catalog.example.test/items/0672
+    catalog.entry.0673.url=https://catalog.example.test/items/0673
+    catalog.entry.0674.url=https://catalog.example.test/items/0674
+    catalog.entry.0675.url=https://catalog.example.test/items/0675
+    catalog.entry.0676.url=https://catalog.example.test/items/0676
+    catalog.entry.0677.url=https://catalog.example.test/items/0677
+    catalog.entry.0678.url=https://catalog.example.test/items/0678
+    catalog.entry.0679.url=https://catalog.example.test/items/0679
+    catalog.entry.0680.url=https://catalog.example.test/items/0680
+    catalog.entry.0681.url=https://catalog.example.test/items/0681
+    catalog.entry.0682.url=https://catalog.example.test/items/0682
+    catalog.entry.0683.url=https://catalog.example.test/items/0683
+    catalog.entry.0684.url=https://catalog.example.test/items/0684
+    catalog.entry.0685.url=https://catalog.example.test/items/0685
+    catalog.entry.0686.url=https://catalog.example.test/items/0686
+    catalog.entry.0687.url=https://catalog.example.test/items/0687
+    catalog.entry.0688.url=https://catalog.example.test/items/0688
+    catalog.entry.0689.url=https://catalog.example.test/items/0689
+    catalog.entry.0690.url=https://catalog.example.test/items/0690
+    catalog.entry.0691.url=https://catalog.example.test/items/0691
+    catalog.entry.0692.url=https://catalog.example.test/items/0692
+    catalog.entry.0693.url=https://catalog.example.test/items/0693
+    catalog.entry.0694.url=https://catalog.example.test/items/0694
+    catalog.entry.0695.url=https://catalog.example.test/items/0695
+    catalog.entry.0696.url=https://catalog.example.test/items/0696
+    catalog.entry.0697.url=https://catalog.example.test/items/0697
+    catalog.entry.0698.url=https://catalog.example.test/items/0698
+    catalog.entry.0699.url=https://catalog.example.test/items/0699
+    catalog.entry.0700.url=https://catalog.example.test/items/0700
+    catalog.entry.0701.url=https://catalog.example.test/items/0701
+    catalog.entry.0702.url=https://catalog.example.test/items/0702
+    catalog.entry.0703.url=https://catalog.example.test/items/0703
+    catalog.entry.0704.url=https://catalog.example.test/items/0704
+    catalog.entry.0705.url=https://catalog.example.test/items/0705
+    catalog.entry.0706.url=https://catalog.example.test/items/0706
+    catalog.entry.0707.url=https://catalog.example.test/items/0707
+    catalog.entry.0708.url=https://catalog.example.test/items/0708
+    catalog.entry.0709.url=https://catalog.example.test/items/0709
+    catalog.entry.0710.url=https://catalog.example.test/items/0710
+    catalog.entry.0711.url=https://catalog.example.test/items/0711
+    catalog.entry.0712.url=https://catalog.example.test/items/0712
+    catalog.entry.0713.url=https://catalog.example.test/items/0713
+    catalog.entry.0714.url=https://catalog.example.test/items/0714
+    catalog.entry.0715.url=https://catalog.example.test/items/0715
+    catalog.entry.0716.url=https://catalog.example.test/items/0716
+    catalog.entry.0717.url=https://catalog.example.test/items/0717
+    catalog.entry.0718.url=https://catalog.example.test/items/0718
+    catalog.entry.0719.url=https://catalog.example.test/items/0719
+    catalog.entry.0720.url=https://catalog.example.test/items/0720
+    catalog.entry.0721.url=https://catalog.example.test/items/0721
+    catalog.entry.0722.url=https://catalog.example.test/items/0722
+    catalog.entry.0723.url=https://catalog.example.test/items/0723
+    catalog.entry.0724.url=https://catalog.example.test/items/0724
+    catalog.entry.0725.url=https://catalog.example.test/items/0725
+    catalog.entry.0726.url=https://catalog.example.test/items/0726
+    catalog.entry.0727.url=https://catalog.example.test/items/0727
+    catalog.entry.0728.url=https://catalog.example.test/items/0728
+    catalog.entry.0729.url=https://catalog.example.test/items/0729
+    catalog.entry.0730.url=https://catalog.example.test/items/0730
+    catalog.entry.0731.url=https://catalog.example.test/items/0731
+    catalog.entry.0732.url=https://catalog.example.test/items/0732
+    catalog.entry.0733.url=https://catalog.example.test/items/0733
+    catalog.entry.0734.url=https://catalog.example.test/items/0734
+    catalog.entry.0735.url=https://catalog.example.test/items/0735
+    catalog.entry.0736.url=https://catalog.example.test/items/0736
+    catalog.entry.0737.url=https://catalog.example.test/items/0737
+    catalog.entry.0738.url=https://catalog.example.test/items/0738
+    catalog.entry.0739.url=https://catalog.example.test/items/0739
+    catalog.entry.0740.url=https://catalog.example.test/items/0740
+    catalog.entry.0741.url=https://catalog.example.test/items/0741
+    catalog.entry.0742.url=https://catalog.example.test/items/0742
+    catalog.entry.0743.url=https://catalog.example.test/items/0743
+    catalog.entry.0744.url=https://catalog.example.test/items/0744
+    catalog.entry.0745.url=https://catalog.example.test/items/0745
+    catalog.entry.0746.url=https://catalog.example.test/items/0746
+    catalog.entry.0747.url=https://catalog.example.test/items/0747
+    catalog.entry.0748.url=https://catalog.example.test/items/0748
+    catalog.entry.0749.url=https://catalog.example.test/items/0749
+    catalog.entry.0750.url=https://catalog.example.test/items/0750
+    catalog.entry.0751.url=https://catalog.example.test/items/0751
+    catalog.entry.0752.url=https://catalog.example.test/items/0752
+    catalog.entry.0753.url=https://catalog.example.test/items/0753
+    catalog.entry.0754.url=https://catalog.example.test/items/0754
+    catalog.entry.0755.url=https://catalog.example.test/items/0755
+    catalog.entry.0756.url=https://catalog.example.test/items/0756
+    catalog.entry.0757.url=https://catalog.example.test/items/0757
+    catalog.entry.0758.url=https://catalog.example.test/items/0758
+    catalog.entry.0759.url=https://catalog.example.test/items/0759
+    catalog.entry.0760.url=https://catalog.example.test/items/0760
+    catalog.entry.0761.url=https://catalog.example.test/items/0761
+    catalog.entry.0762.url=https://catalog.example.test/items/0762
+    catalog.entry.0763.url=https://catalog.example.test/items/0763
+    catalog.entry.0764.url=https://catalog.example.test/items/0764
+    catalog.entry.0765.url=https://catalog.example.test/items/0765
+    catalog.entry.0766.url=https://catalog.example.test/items/0766
+    catalog.entry.0767.url=https://catalog.example.test/items/0767
+    catalog.entry.0768.url=https://catalog.example.test/items/0768
+    catalog.entry.0769.url=https://catalog.example.test/items/0769
+    catalog.entry.0770.url=https://catalog.example.test/items/0770
+    catalog.entry.0771.url=https://catalog.example.test/items/0771
+    catalog.entry.0772.url=https://catalog.example.test/items/0772
+    catalog.entry.0773.url=https://catalog.example.test/items/0773
+    catalog.entry.0774.url=https://catalog.example.test/items/0774
+    catalog.entry.0775.url=https://catalog.example.test/items/0775
+    catalog.entry.0776.url=https://catalog.example.test/items/0776
+    catalog.entry.0777.url=https://catalog.example.test/items/0777
+    catalog.entry.0778.url=https://catalog.example.test/items/0778
+    catalog.entry.0779.url=https://catalog.example.test/items/0779
+    catalog.entry.0780.url=https://catalog.example.test/items/0780
+    catalog.entry.0781.url=https://catalog.example.test/items/0781
+    catalog.entry.0782.url=https://catalog.example.test/items/0782
+    catalog.entry.0783.url=https://catalog.example.test/items/0783
+    catalog.entry.0784.url=https://catalog.example.test/items/0784
+    catalog.entry.0785.url=https://catalog.example.test/items/0785
+    catalog.entry.0786.url=https://catalog.example.test/items/0786
+    catalog.entry.0787.url=https://catalog.example.test/items/0787
+    catalog.entry.0788.url=https://catalog.example.test/items/0788
+    catalog.entry.0789.url=https://catalog.example.test/items/0789
+    catalog.entry.0790.url=https://catalog.example.test/items/0790
+    catalog.entry.0791.url=https://catalog.example.test/items/0791
+    catalog.entry.0792.url=https://catalog.example.test/items/0792
+    catalog.entry.0793.url=https://catalog.example.test/items/0793
+    catalog.entry.0794.url=https://catalog.example.test/items/0794
+    catalog.entry.0795.url=https://catalog.example.test/items/0795
+    catalog.entry.0796.url=https://catalog.example.test/items/0796
+    catalog.entry.0797.url=https://catalog.example.test/items/0797
+    catalog.entry.0798.url=https://catalog.example.test/items/0798
+    catalog.entry.0799.url=https://catalog.example.test/items/0799
+    catalog.entry.0800.url=https://catalog.example.test/items/0800
+    catalog.entry.0801.url=https://catalog.example.test/items/0801
+    catalog.entry.0802.url=https://catalog.example.test/items/0802
+    catalog.entry.0803.url=https://catalog.example.test/items/0803
+    catalog.entry.0804.url=https://catalog.example.test/items/0804
+    catalog.entry.0805.url=https://catalog.example.test/items/0805
+    catalog.entry.0806.url=https://catalog.example.test/items/0806
+    catalog.entry.0807.url=https://catalog.example.test/items/0807
+    catalog.entry.0808.url=https://catalog.example.test/items/0808
+    catalog.entry.0809.url=https://catalog.example.test/items/0809
+    catalog.entry.0810.url=https://catalog.example.test/items/0810
+    catalog.entry.0811.url=https://catalog.example.test/items/0811
+    catalog.entry.0812.url=https://catalog.example.test/items/0812
+    catalog.entry.0813.url=https://catalog.example.test/items/0813
+    catalog.entry.0814.url=https://catalog.example.test/items/0814
+    catalog.entry.0815.url=https://catalog.example.test/items/0815
+    catalog.entry.0816.url=https://catalog.example.test/items/0816
+    catalog.entry.0817.url=https://catalog.example.test/items/0817
+    catalog.entry.0818.url=https://catalog.example.test/items/0818
+    catalog.entry.0819.url=https://catalog.example.test/items/0819
+    catalog.entry.0820.url=https://catalog.example.test/items/0820
+    catalog.entry.0821.url=https://catalog.example.test/items/0821
+    catalog.entry.0822.url=https://catalog.example.test/items/0822
+    catalog.entry.0823.url=https://catalog.example.test/items/0823
+    catalog.entry.0824.url=https://catalog.example.test/items/0824
+    catalog.entry.0825.url=https://catalog.example.test/items/0825
+    catalog.entry.0826.url=https://catalog.example.test/items/0826
+    catalog.entry.0827.url=https://catalog.example.test/items/0827
+    catalog.entry.0828.url=https://catalog.example.test/items/0828
+    catalog.entry.0829.url=https://catalog.example.test/items/0829
+    catalog.entry.0830.url=https://catalog.example.test/items/0830
+    catalog.entry.0831.url=https://catalog.example.test/items/0831
+    catalog.entry.0832.url=https://catalog.example.test/items/0832
+    catalog.entry.0833.url=https://catalog.example.test/items/0833
+    catalog.entry.0834.url=https://catalog.example.test/items/0834
+    catalog.entry.0835.url=https://catalog.example.test/items/0835
+    catalog.entry.0836.url=https://catalog.example.test/items/0836
+    catalog.entry.0837.url=https://catalog.example.test/items/0837
+    catalog.entry.0838.url=https://catalog.example.test/items/0838
+    catalog.entry.0839.url=https://catalog.example.test/items/0839
+    catalog.entry.0840.url=https://catalog.example.test/items/0840
+    catalog.entry.0841.url=https://catalog.example.test/items/0841
+    catalog.entry.0842.url=https://catalog.example.test/items/0842
+    catalog.entry.0843.url=https://catalog.example.test/items/0843
+    catalog.entry.0844.url=https://catalog.example.test/items/0844
+    catalog.entry.0845.url=https://catalog.example.test/items/0845
+    catalog.entry.0846.url=https://catalog.example.test/items/0846
+    catalog.entry.0847.url=https://catalog.example.test/items/0847
+    catalog.entry.0848.url=https://catalog.example.test/items/0848
+    catalog.entry.0849.url=https://catalog.example.test/items/0849
+    catalog.entry.0850.url=https://catalog.example.test/items/0850
+    catalog.entry.0851.url=https://catalog.example.test/items/0851
+    catalog.entry.0852.url=https://catalog.example.test/items/0852
+    catalog.entry.0853.url=https://catalog.example.test/items/0853
+    catalog.entry.0854.url=https://catalog.example.test/items/0854
+    catalog.entry.0855.url=https://catalog.example.test/items/0855
+    catalog.entry.0856.url=https://catalog.example.test/items/0856
+    catalog.entry.0857.url=https://catalog.example.test/items/0857
+    catalog.entry.0858.url=https://catalog.example.test/items/0858
+    catalog.entry.0859.url=https://catalog.example.test/items/0859
+    catalog.entry.0860.url=https://catalog.example.test/items/0860
+    catalog.entry.0861.url=https://catalog.example.test/items/0861
+    catalog.entry.0862.url=https://catalog.example.test/items/0862
+    catalog.entry.0863.url=https://catalog.example.test/items/0863
+    catalog.entry.0864.url=https://catalog.example.test/items/0864
+    catalog.entry.0865.url=https://catalog.example.test/items/0865
+    catalog.entry.0866.url=https://catalog.example.test/items/0866
+    catalog.entry.0867.url=https://catalog.example.test/items/0867
+    catalog.entry.0868.url=https://catalog.example.test/items/0868
+    catalog.entry.0869.url=https://catalog.example.test/items/0869
+    catalog.entry.0870.url=https://catalog.example.test/items/0870
+    catalog.entry.0871.url=https://catalog.example.test/items/0871
+    catalog.entry.0872.url=https://catalog.example.test/items/0872
+    catalog.entry.0873.url=https://catalog.example.test/items/0873
+    catalog.entry.0874.url=https://catalog.example.test/items/0874
+    catalog.entry.0875.url=https://catalog.example.test/items/0875
+    catalog.entry.0876.url=https://catalog.example.test/items/0876
+    catalog.entry.0877.url=https://catalog.example.test/items/0877
+    catalog.entry.0878.url=https://catalog.example.test/items/0878
+    catalog.entry.0879.url=https://catalog.example.test/items/0879
+    catalog.entry.0880.url=https://catalog.example.test/items/0880
+    catalog.entry.0881.url=https://catalog.example.test/items/0881
+    catalog.entry.0882.url=https://catalog.example.test/items/0882
+    catalog.entry.0883.url=https://catalog.example.test/items/0883
+    catalog.entry.0884.url=https://catalog.example.test/items/0884
+    catalog.entry.0885.url=https://catalog.example.test/items/0885
+    catalog.entry.0886.url=https://catalog.example.test/items/0886
+    catalog.entry.0887.url=https://catalog.example.test/items/0887
+    catalog.entry.0888.url=https://catalog.example.test/items/0888
+    catalog.entry.0889.url=https://catalog.example.test/items/0889
+    catalog.entry.0890.url=https://catalog.example.test/items/0890
+    catalog.entry.0891.url=https://catalog.example.test/items/0891
+    catalog.entry.0892.url=https://catalog.example.test/items/0892
+    catalog.entry.0893.url=https://catalog.example.test/items/0893
+    catalog.entry.0894.url=https://catalog.example.test/items/0894
+    catalog.entry.0895.url=https://catalog.example.test/items/0895
+    catalog.entry.0896.url=https://catalog.example.test/items/0896
+    catalog.entry.0897.url=https://catalog.example.test/items/0897
+    catalog.entry.0898.url=https://catalog.example.test/items/0898
+    catalog.entry.0899.url=https://catalog.example.test/items/0899
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "binary-config"
+binaryData:
+  logo.bin: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/wABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w=="
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "export-safety-config"
+data:
+  formula: "=1+1"
+  plus: "+SUM(A1:A2)"
+  minus: "-2+3"
+  at: "@example"
+  link: "=HYPERLINK(\"https://example.test\",\"open\")"
+  quoted: "a,\"b\",c"
+---
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "sensitive-config"
+data:
+  DB_PASSWORD: "CANARY-CM-PASSWORD-5be1"
+  API_TOKEN: "CANARY-CM-TOKEN-91aa"
+  connection: "postgres://demo:CANARY-CM-URL-44d0@db.example.test:5432/shop"

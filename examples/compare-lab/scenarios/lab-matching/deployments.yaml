@@ -1,0 +1,88 @@
+# Two candidates per application, for future workload mapping and ambiguity tests.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "orders-blue"
+  labels:
+    app.kubernetes.io/name: "orders"
+    example.test/colour: "blue"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "orders-blue"
+  template:
+    metadata:
+      labels:
+        app: "orders-blue"
+        app.kubernetes.io/name: "orders"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/orders:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "orders-green"
+  labels:
+    app.kubernetes.io/name: "orders"
+    example.test/colour: "green"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "orders-green"
+  template:
+    metadata:
+      labels:
+        app: "orders-green"
+        app.kubernetes.io/name: "orders"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/orders:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payments-blue"
+  labels:
+    app.kubernetes.io/name: "payments"
+    example.test/colour: "blue"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "payments-blue"
+  template:
+    metadata:
+      labels:
+        app: "payments-blue"
+        app.kubernetes.io/name: "payments"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/payments:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payments-green"
+  labels:
+    app.kubernetes.io/name: "payments"
+    example.test/colour: "green"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "payments-green"
+  template:
+    metadata:
+      labels:
+        app: "payments-green"
+        app.kubernetes.io/name: "payments"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/payments:1.4.0"

@@ -1,0 +1,184 @@
+apiVersion: "kustomize.config.k8s.io/v1beta1"
+kind: "Kustomization"
+resources:
+- "../common"
+- "new.yaml"
+patches:
+- target:
+    kind: "Deployment"
+    name: "order-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/resources/requests/cpu"
+      value: "1"
+- target:
+    kind: "Deployment"
+    name: "order-validator"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/resources/requests/memory"
+      value: "1Gi"
+- target:
+    kind: "Deployment"
+    name: "customer-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/resources/requests/memory"
+      value: "1073741824"
+- target:
+    kind: "Deployment"
+    name: "customer-profile"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/env"
+      value:
+      - name: "LOCALE"
+        value: "en"
+      - name: "PAGE_SIZE"
+        value: "50"
+      - name: "LOG_LEVEL"
+        value: "info"
+- target:
+    kind: "Deployment"
+    name: "authentication-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers"
+      value:
+      - name: "metrics"
+        image: "registry.example.test/shop/metrics-agent:3.0.0"
+      - name: "app"
+        image: "registry.example.test/shop/authentication-service:1.4.0"
+- target:
+    kind: "Deployment"
+    name: "cart-service"
+  patch: |
+    - op: "add"
+      path: "/spec/strategy"
+      value:
+        type: "RollingUpdate"
+        rollingUpdate:
+          maxSurge: "25%"
+          maxUnavailable: "25%"
+    - op: "add"
+      path: "/spec/revisionHistoryLimit"
+      value: 10
+    - op: "add"
+      path: "/spec/progressDeadlineSeconds"
+      value: 600
+    - op: "add"
+      path: "/spec/template/spec/restartPolicy"
+      value: "Always"
+    - op: "add"
+      path: "/spec/template/spec/serviceAccountName"
+      value: "default"
+    - op: "add"
+      path: "/spec/template/spec/containers/0/imagePullPolicy"
+      value: "IfNotPresent"
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/readinessProbe"
+      value:
+        httpGet:
+          path: "/ready"
+          port: 8080
+          scheme: "HTTP"
+        periodSeconds: 10
+        timeoutSeconds: 1
+        successThreshold: 1
+        failureThreshold: 3
+- target:
+    kind: "Deployment"
+    name: "reporting-service"
+  patch: |
+    - op: "add"
+      path: "/metadata/annotations"
+      value:
+        example.test/owner: "team-reporting"
+        example.test/change-ticket: "DEMO-1234"
+    - op: "add"
+      path: "/metadata/labels"
+      value:
+        example.test/tier: "reporting"
+    - op: "add"
+      path: "/spec/template/metadata/annotations"
+      value:
+        example.test/build: "synthetic-42"
+- target:
+    kind: "StatefulSet"
+    name: "inventory-cache"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/resources/requests"
+      value:
+        cpu: "0.5"
+        memory: "1Gi"
+- target:
+    kind: "Deployment"
+    name: "checkout-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/image"
+      value: "registry.example.test/shop/checkout-service:1.5.0"
+- target:
+    kind: "Deployment"
+    name: "payment-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/replicas"
+      value: 2
+- target:
+    kind: "Deployment"
+    name: "payment-validator"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/resources/requests/cpu"
+      value: "500m"
+- target:
+    kind: "Deployment"
+    name: "inventory-service"
+  patch: |
+    - op: "remove"
+      path: "/spec/template/spec/containers/0/resources/limits"
+- target:
+    kind: "Deployment"
+    name: "inventory-reservation"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/livenessProbe/httpGet/path"
+      value: "/health"
+- target:
+    kind: "Deployment"
+    name: "pricing-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/env/0/value"
+      value: "CANARY-ENV-TARGET-c2d804"
+- target:
+    kind: "Deployment"
+    name: "discount-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/envFrom/0/configMapRef/name"
+      value: "application-config-v2"
+- target:
+    kind: "Deployment"
+    name: "notification-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/env/0/valueFrom/secretKeyRef/name"
+      value: "notification-secret-v2"
+- target:
+    kind: "Deployment"
+    name: "email-service"
+  patch: |
+    - op: "add"
+      path: "/spec/strategy"
+      value:
+        type: "Recreate"
+- target:
+    kind: "Deployment"
+    name: "document-service"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/initContainers/0/image"
+      value: "registry.example.test/shop/schema-migrate:8.0.0"

@@ -1,0 +1,13 @@
+apiVersion: "kustomize.config.k8s.io/v1beta1"
+kind: "Kustomization"
+resources:
+- "../base"
+- "hpa.yaml"
+patches:
+- target:
+    kind: "Deployment"
+    name: "payments-api"
+  patch: |
+    - op: "replace"
+      path: "/spec/template/spec/containers/0/image"
+      value: "registry.example.test/shop/payments-api:2.0.0"

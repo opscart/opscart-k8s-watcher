@@ -1,0 +1,117 @@
+# Identical in both clusters. Only runtime-config and the local image content differ.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "health-demo"
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 30
+  selector:
+    matchLabels:
+      app: "health-demo"
+  template:
+    metadata:
+      labels:
+        app: "health-demo"
+    spec:
+      containers:
+      - name: "app"
+        image: "busybox:1.37.0"
+        command:
+        - "sh"
+        - "-c"
+        - "exec sleep 2147483647"
+        resources:
+          requests:
+            cpu: "5m"
+            memory: "8Mi"
+          limits:
+            memory: "32Mi"
+        env:
+        - name: "HEALTH_READY"
+          valueFrom:
+            configMapKeyRef:
+              name: "runtime-config"
+              key: "health-ready"
+        readinessProbe:
+          exec:
+            command:
+            - "sh"
+            - "-c"
+            - "test \"$HEALTH_READY\" = \"true\""
+          periodSeconds: 5
+      terminationGracePeriodSeconds: 1
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "restart-demo"
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 30
+  selector:
+    matchLabels:
+      app: "restart-demo"
+  template:
+    metadata:
+      labels:
+        app: "restart-demo"
+    spec:
+      containers:
+      - name: "app"
+        image: "busybox:1.37.0"
+        command:
+        - "sh"
+        - "-c"
+        - "if [ \"$STARTUP_MODE\" = \"fail\" ]; then echo \"synthetic startup failure\"; exit 1; fi; exec sleep 2147483647"
+        # Without a probe the crashing container counts as ready for a moment,
+        # and the rollout can be recorded as complete.
+        readinessProbe:
+          exec:
+            command:
+            - "true"
+          initialDelaySeconds: 3
+        resources:
+          requests:
+            cpu: "5m"
+            memory: "8Mi"
+          limits:
+            memory: "32Mi"
+        env:
+        - name: "STARTUP_MODE"
+          valueFrom:
+            configMapKeyRef:
+              name: "runtime-config"
+              key: "startup-mode"
+      terminationGracePeriodSeconds: 1
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "image-digest-demo"
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 30
+  selector:
+    matchLabels:
+      app: "image-digest-demo"
+  template:
+    metadata:
+      labels:
+        app: "image-digest-demo"
+    spec:
+      containers:
+      - name: "app"
+        image: "opscart-compare-lab/digest-demo:1.0.0"
+        command:
+        - "sh"
+        - "-c"
+        - "exec sleep 2147483647"
+        resources:
+          requests:
+            cpu: "5m"
+            memory: "8Mi"
+          limits:
+            memory: "32Mi"
+        imagePullPolicy: "Never"
+      terminationGracePeriodSeconds: 1

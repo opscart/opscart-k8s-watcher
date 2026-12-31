@@ -1,0 +1,484 @@
+# Paired Deployments (W01-W12, W19-W28) as the reference side declares them.
+# The target side changes them in ../target/kustomization.yaml.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "api-gateway"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "api-gateway"
+  template:
+    metadata:
+      labels:
+        app: "api-gateway"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/api-gateway:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "order-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "order-service"
+  template:
+    metadata:
+      labels:
+        app: "order-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/order-service:1.4.0"
+        resources:
+          requests:
+            cpu: "1000m"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "order-validator"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "order-validator"
+  template:
+    metadata:
+      labels:
+        app: "order-validator"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/order-validator:1.4.0"
+        resources:
+          requests:
+            memory: "1024Mi"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "customer-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "customer-service"
+  template:
+    metadata:
+      labels:
+        app: "customer-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/customer-service:1.4.0"
+        resources:
+          requests:
+            memory: "1Gi"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "customer-profile"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "customer-profile"
+  template:
+    metadata:
+      labels:
+        app: "customer-profile"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/customer-profile:1.4.0"
+        env:
+        - name: "LOG_LEVEL"
+          value: "info"
+        - name: "PAGE_SIZE"
+          value: "50"
+        - name: "LOCALE"
+          value: "en"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "authentication-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "authentication-service"
+  template:
+    metadata:
+      labels:
+        app: "authentication-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/authentication-service:1.4.0"
+      - name: "metrics"
+        image: "registry.example.test/shop/metrics-agent:3.0.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "authorization-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "authorization-service"
+  template:
+    metadata:
+      labels:
+        app: "authorization-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/authorization-service:1.4.0"
+        livenessProbe:
+          httpGet:
+            path: "/health/live"
+            port: 8080
+        readinessProbe:
+          httpGet:
+            path: "/health/ready"
+            port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "token-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "token-service"
+  template:
+    metadata:
+      labels:
+        app: "token-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/token-service:1.4.0"
+        env:
+        - name: "SIGNING_KEY"
+          valueFrom:
+            secretKeyRef:
+              name: "token-signing"
+              key: "value"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "product-catalog"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "product-catalog"
+  template:
+    metadata:
+      labels:
+        app: "product-catalog"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/product-catalog:1.4.0"
+        envFrom:
+        - configMapRef:
+            name: "application-config"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "product-search"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "product-search"
+  template:
+    metadata:
+      labels:
+        app: "product-search"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/product-search:1.4.0"
+        volumeMounts:
+        - name: "config"
+          mountPath: "/etc/app"
+          readOnly: true
+        - name: "scratch"
+          mountPath: "/tmp"
+      volumes:
+      - name: "config"
+        configMap:
+          name: "common-config"
+      - name: "scratch"
+        emptyDir: {}
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "cart-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "cart-service"
+  template:
+    metadata:
+      labels:
+        app: "cart-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/cart-service:1.4.0"
+        readinessProbe:
+          httpGet:
+            path: "/ready"
+            port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "reporting-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "reporting-service"
+  template:
+    metadata:
+      labels:
+        app: "reporting-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/reporting-service:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "checkout-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "checkout-service"
+  template:
+    metadata:
+      labels:
+        app: "checkout-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/checkout-service:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payment-service"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: "payment-service"
+  template:
+    metadata:
+      labels:
+        app: "payment-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "busybox:1.37.0"
+        command:
+        - "sh"
+        - "-c"
+        - "exec sleep 2147483647"
+        resources:
+          requests:
+            cpu: "5m"
+            memory: "8Mi"
+      terminationGracePeriodSeconds: 1
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payment-validator"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "payment-validator"
+  template:
+    metadata:
+      labels:
+        app: "payment-validator"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/payment-validator:1.4.0"
+        resources:
+          requests:
+            cpu: "250m"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "inventory-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "inventory-service"
+  template:
+    metadata:
+      labels:
+        app: "inventory-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/inventory-service:1.4.0"
+        resources:
+          requests:
+            memory: "256Mi"
+          limits:
+            memory: "512Mi"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "inventory-reservation"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "inventory-reservation"
+  template:
+    metadata:
+      labels:
+        app: "inventory-reservation"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/inventory-reservation:1.4.0"
+        livenessProbe:
+          httpGet:
+            path: "/health/live"
+            port: 8080
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "pricing-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "pricing-service"
+  template:
+    metadata:
+      labels:
+        app: "pricing-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/pricing-service:1.4.0"
+        env:
+        - name: "PAYMENT_GATEWAY_KEY"
+          value: "CANARY-ENV-REFERENCE-7f3a91"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "discount-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "discount-service"
+  template:
+    metadata:
+      labels:
+        app: "discount-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/discount-service:1.4.0"
+        envFrom:
+        - configMapRef:
+            name: "application-config"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "notification-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "notification-service"
+  template:
+    metadata:
+      labels:
+        app: "notification-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/notification-service:1.4.0"
+        env:
+        - name: "SMTP_PASSWORD"
+          valueFrom:
+            secretKeyRef:
+              name: "notification-secret-v1"
+              key: "value"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "email-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "email-service"
+  template:
+    metadata:
+      labels:
+        app: "email-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/email-service:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "document-service"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "document-service"
+  template:
+    metadata:
+      labels:
+        app: "document-service"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/document-service:1.4.0"
+      initContainers:
+      - name: "migrate"
+        image: "registry.example.test/shop/schema-migrate:7.0.0"

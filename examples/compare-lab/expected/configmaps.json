@@ -1,0 +1,18 @@
+{
+  "note": "Future assertions for ConfigMap comparison. No engine implements them yet. The pairs are those of COMP-01 and COMP-02.",
+  "matching": ["application-config", "application-config-v2", "common-config", "logging-config", "metrics-config", "tracing-config", "cache-config", "retry-config", "spring-properties", "nginx-config", "unicode-config", "empty-config", "large-config", "binary-config", "export-safety-config", "sensitive-config"],
+  "different": {
+    "database-config": "value of DB_PORT",
+    "redis-config": "port inside redis.conf",
+    "kafka-config": "LINGER_MS removed, COMPRESSION added",
+    "feature-flags": "value of NEW_CHECKOUT",
+    "timeout-config": "IDLE_TIMEOUT empty on the reference, missing on the target",
+    "application-yaml": "limits.pageSize inside application.yaml",
+    "application-json": "rounding inside application.json",
+    "regional-config": "REGION and ENDPOINT"
+  },
+  "reference_only": ["legacy-config"],
+  "target_only": ["new-regional-config"],
+  "rows": 26,
+  "cluster_generated_not_counted": ["kube-root-ca.crt"]
+}

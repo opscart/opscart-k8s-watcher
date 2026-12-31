@@ -1,0 +1,85 @@
+# Nonprod form of the payments application.
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payments-api"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "payments-api"
+  template:
+    metadata:
+      labels:
+        app: "payments-api"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/payments-api:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payments-worker"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: "payments-worker"
+  template:
+    metadata:
+      labels:
+        app: "payments-worker"
+    spec:
+      containers:
+      - name: "app"
+        image: "busybox:1.37.0"
+        command:
+        - "sh"
+        - "-c"
+        - "exec sleep 2147483647"
+        resources:
+          requests:
+            cpu: "5m"
+            memory: "8Mi"
+      terminationGracePeriodSeconds: 1
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payments-adapter"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "payments-adapter"
+  template:
+    metadata:
+      labels:
+        app: "payments-adapter"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/payments-adapter:1.4.0"
+---
+apiVersion: "apps/v1"
+kind: "Deployment"
+metadata:
+  name: "payments-scheduler"
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: "payments-scheduler"
+  template:
+    metadata:
+      labels:
+        app: "payments-scheduler"
+    spec:
+      containers:
+      - name: "app"
+        image: "registry.example.test/shop/payments-scheduler:1.4.0"
+        livenessProbe:
+          httpGet:
+            path: "/health/live"
+            port: 8080

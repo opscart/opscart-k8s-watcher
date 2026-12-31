@@ -1,0 +1,7 @@
+apiVersion: "v1"
+kind: "ConfigMap"
+metadata:
+  name: "runtime-config"
+data:
+  health-ready: "true"
+  startup-mode: "run"
