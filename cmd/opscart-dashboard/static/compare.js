@@ -21,6 +21,7 @@
     const identical = !!refNS && refCluster === tgtCluster && refNS === tgtNS;
     const changed = selection().join('\n') !== shown.join('\n');
     results.hidden = changed;
+    if (changed) message('export').hidden = true;
     message('changed').hidden = !changed || identical;
     message('identical').hidden = !identical;
     form.querySelector('.cmp-compare').disabled = identical;
@@ -102,12 +103,46 @@
     message('loading').hidden = false;
     results.setAttribute('aria-busy', 'true');
   };
+  // Downloads through fetch, so that a refusal is shown here and nothing is
+  // saved. Without scripts the link opens the server's explanation.
+  const notify = (text, refresh) => {
+    const box = message('export');
+    box.querySelector('[data-role=text]').textContent = text;
+    box.querySelector('a').href = refresh || location.href;
+    box.hidden = false;
+  };
+  const download = async link => {
+    message('export').hidden = true;
+    link.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch(link.href, { cache: 'no-store', headers: { Accept: 'application/json' } });
+      if (!response.ok) {
+        const refusal = response.status === 409 ? await response.json() : {};
+        notify(`Nothing was exported. ${refusal.message || `The server answered ${response.status}.`}`, refusal.refresh);
+        return;
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const save = document.createElement('a');
+      save.href = url;
+      save.download = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || '';
+      save.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      notify('Nothing was exported. The dashboard could not be reached.');
+    } finally {
+      link.removeAttribute('aria-busy');
+    }
+  };
+
   form.addEventListener('submit', loading);
   form.addEventListener('click', event => {
     const link = event.target.closest('[data-result]');
     if (!link) return;
     if (link.getAttribute('aria-disabled') === 'true') event.preventDefault();
-    else if (!link.hasAttribute('download')) loading();
+    else if (link.hasAttribute('data-export')) {
+      event.preventDefault();
+      download(link);
+    } else loading();
   });
 
   const filters = document.querySelector('.cmp-filters');

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -21,12 +22,16 @@ type compareReport struct {
 	Result      *compare.Result
 	Revision    string
 	GeneratedAt string
-	Total       []compareRow // every row, for the summary counts
-	Rows        []compareRow
+	// HealthReadAt is when runtime health was read, which is at export time
+	// and can differ from what the page showed.
+	HealthReadAt string
+	Total        []compareRow // every row, for the summary counts
+	Rows         []compareRow
 }
 
-// handleCompareExport recomputes the comparison and writes it only if it is
-// still the one the operator reviewed. Nothing the browser sends is exported.
+// handleCompareExport recomputes the comparison and writes it only if what was
+// reviewed still holds (compare_revision.go). Nothing the browser sends is
+// exported.
 func (srv *server) handleCompareExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "use GET", http.StatusMethodNotAllowed)
@@ -43,18 +48,20 @@ func (srv *server) handleCompareExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the comparison failed", http.StatusInternalServerError)
 		return
 	}
+	read := time.Now().UTC()
 	view := buildCompareView(result)
+	rows := filterCompareRows(view.Rows, q.Filter, q.Sort)
 	w.Header().Set("Cache-Control", "no-store")
-	if view.Revision != q.Rev {
-		http.Error(w, "Nothing was exported: the inventory changed after this comparison was shown. "+
-			"Open "+compareReloadHref(r.URL.Query())+" to review the new result, then export it.", http.StatusConflict)
+	if refusal, refused := reviewRefusal(q, view.Revision, compareHealthRevision(q.Filter, rows)); refused {
+		refusal.Refresh = compareReloadHref(r.URL.Query())
+		refuseCompareExport(w, r, refusal)
 		return
 	}
 
 	now := time.Now().UTC()
 	report := compareReport{
 		Query: q, Result: result, Revision: view.Revision, GeneratedAt: now.Format(exportTimeFormat),
-		Total: view.Rows, Rows: filterCompareRows(view.Rows, q.Filter, q.Sort),
+		HealthReadAt: read.Format(exportTimeFormat), Total: view.Rows, Rows: rows,
 	}
 	var buf bytes.Buffer
 	extension, contentType := "csv", "text/csv; charset=utf-8"
@@ -75,6 +82,20 @@ func (srv *server) handleCompareExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(buf.Bytes())
+}
+
+// refuseCompareExport answers the page's script with JSON it can show, and a
+// direct visit with text the browser displays. Neither is a download.
+func refuseCompareExport(w http.ResponseWriter, r *http.Request, refusal compareRefusal) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(refusal)
+		return
+	}
+	http.Error(w, "Nothing was exported. "+refusal.Message+" Open "+refusal.Refresh+
+		" to review the new result, then export it.", http.StatusConflict)
 }
 
 func filenamePart(s string) string {
@@ -201,7 +222,7 @@ var compareCSVHeader = []string{
 	"Target cluster", "Target namespace", "Target namespace state",
 	"Generated at", "Policy version", "Comparison revision", "Applied filters",
 	"Evidence availability (reference / target)",
-	"Workload", "Kind", "Status", "Row evidence", "Runtime health", "Record type",
+	"Workload", "Kind", "Status", "Row evidence", "Runtime health", "Runtime health read at", "Record type",
 	"Field ID", "Field", "Container or path", "Reference value", "Reference state", "Target value", "Target state",
 	"Notes",
 }
@@ -220,7 +241,7 @@ func writeCompareCSV(w io.Writer, report compareReport) error {
 	for _, record := range compareRecords(report.Rows) {
 		row, d := record.Row, record.Field
 		values := append(append([]string(nil), context...),
-			row.Name, string(row.Kind), row.Status.Label(), compareEvidence(row), string(row.Health), record.Type,
+			row.Name, string(row.Kind), row.Status.Label(), compareEvidence(row), string(row.Health), report.HealthReadAt, record.Type,
 			string(d.ID), d.Label, d.Where, d.Reference.Text, d.Reference.State, d.Target.Text, d.Target.State,
 			compareRowNotes(row, d))
 		for i := range values {
@@ -252,6 +273,8 @@ func compareSheets(report compareReport) []excelSheet {
 	text("Generated at (UTC)", report.GeneratedAt)
 	text("Comparison policy version", string(result.Policy))
 	text("Comparison revision", report.Revision)
+	text("Runtime health read at (UTC)", report.HealthReadAt)
+	text("Runtime health note", "Health is as of export time and can differ from the page reviewed")
 	counts := map[compareStatus]int{}
 	for _, row := range report.Total {
 		counts[row.Status]++

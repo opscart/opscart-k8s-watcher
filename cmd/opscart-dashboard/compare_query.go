@@ -67,6 +67,9 @@ type compareQuery struct {
 	Size   int
 	// Rev is the fingerprint of the result the operator is looking at.
 	Rev string
+	// HealthRev fingerprints the health of the rows a health filter keeps.
+	// Only export links carry it.
+	HealthRev string
 }
 
 // cluster resolves a displayed cluster name to a configured cluster.
@@ -136,9 +139,11 @@ func (srv *server) parseCompareQuery(values url.Values) (compareQuery, error) {
 		}
 		q.Page = n
 	}
-	q.Rev = get("rev")
-	if len(q.Rev) > 64 || strings.Trim(q.Rev, "0123456789abcdef") != "" {
-		return q, errCompareQuery
+	q.Rev, q.HealthRev = get("rev"), get("hrev")
+	for _, digest := range []string{q.Rev, q.HealthRev} {
+		if len(digest) > 64 || strings.Trim(digest, "0123456789abcdef") != "" {
+			return q, errCompareQuery
+		}
 	}
 	return q, nil
 }
@@ -177,6 +182,7 @@ func (q compareQuery) values() url.Values {
 		set("page", strconv.Itoa(q.Page))
 	}
 	set("rev", q.Rev)
+	set("hrev", q.HealthRev)
 	return v
 }
 

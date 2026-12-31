@@ -40,7 +40,17 @@ Rows are sorted differences first, or by name or kind. A page holds 20, 50, 100 
 
 **Excel** (`.xlsx`: Summary, Workloads and Differences sheets) and **CSV** (one record per differing field, per field that could not be compared, and per workload with neither) contain every row that passes the filters, on all pages. They include the scopes, generation time, policy version and evidence availability, and protected values stay protected. Text that a spreadsheet could run as a formula is prefixed with `'`.
 
-An export recomputes the comparison and is refused if it differs from the one on screen. Select Refresh, review the new result and export again.
+An export recomputes the comparison and writes it only if what you reviewed still holds:
+
+| Changed since the page was shown | Export |
+|---|---|
+| Evidence availability of a resource kind, or a namespace state | Refused |
+| Configuration, pairing or coverage of any workload, including filtered-out ones | Refused |
+| Runtime health, without a health filter | Written, with health as of the export |
+| Health of the workloads a health filter keeps, or which workloads it keeps | Refused |
+| Health of workloads that stay outside a health filter | Written |
+
+A refusal saves no file. The page says which of these changed and offers Refresh. Runtime health in a file is read when the file is made: the CSV column **Runtime health read at** and the workbook's Summary sheet give that time, and it can differ from the health you reviewed.
 
 ## Request
 

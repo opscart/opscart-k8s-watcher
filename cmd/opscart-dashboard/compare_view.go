@@ -1,13 +1,8 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/opscart/opscart-k8s-watcher/pkg/compare"
 )
@@ -164,8 +159,8 @@ type compareRowGroup struct {
 // result, so it holds nothing the engine protects.
 type compareView struct {
 	Rows []compareRow
-	// Revision identifies what is shown. An export of another result has
-	// another one. It does not cover times.
+	// Revision identifies the reviewed evidence and configuration. An export
+	// of another one is refused. See compare_revision.go.
 	Revision string
 }
 
@@ -276,17 +271,4 @@ func scalingText(s compare.SideScaling) string {
 		return "autoscaler association ambiguous"
 	}
 	return "autoscaler evidence unknown"
-}
-
-func compareRevision(result *compare.Result, rows []compareRow) string {
-	evidence := slices.Clone(result.Evidence)
-	for i := range evidence {
-		evidence[i].Reference.Since, evidence[i].Target.Since = time.Time{}, time.Time{}
-	}
-	body, err := json.Marshal([]any{result.Policy, result.Reference, result.Target, evidence, rows})
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(body)
-	return hex.EncodeToString(sum[:8])
 }

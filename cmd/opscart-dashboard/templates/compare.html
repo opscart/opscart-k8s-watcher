@@ -44,8 +44,8 @@
       <button type="submit" class="oc-button cmp-compare">Compare</button>
       {{if .HasResult}}
       <a class="cmp-action" data-result href="{{.RefreshHref}}">Refresh</a>
-      <a class="cmp-action" data-result href="{{.XLSXHref}}" download title="Export all {{.Matching}} filtered rows as an Excel workbook">Excel</a>
-      <a class="cmp-action" data-result href="{{.CSVHref}}" download title="Export all {{.Matching}} filtered rows as CSV">CSV</a>
+      <a class="cmp-action" data-result href="{{.XLSXHref}}" data-export title="Export all {{.Matching}} filtered rows as an Excel workbook">Excel</a>
+      <a class="cmp-action" data-result href="{{.CSVHref}}" data-export title="Export all {{.Matching}} filtered rows as CSV">CSV</a>
       {{else}}
       <span class="cmp-action off">Refresh</span><span class="cmp-action off">Excel</span><span class="cmp-action off">CSV</span>
       {{end}}
@@ -55,6 +55,8 @@
   <p class="oc-panel cmp-note" data-message="identical" role="alert"{{if not .Identical}} hidden{{end}}>Reference and target are the same namespace of the same cluster. Choose a different namespace or cluster on one side.</p>
   <p class="oc-panel cmp-note" data-message="changed" role="status" hidden>The selection changed. Select Compare to see its results.</p>
   <p class="oc-panel cmp-note" data-message="loading" role="status" hidden>Loading comparison…</p>
+
+  <p class="oc-panel cmp-note cmp-error" data-message="export" role="alert" hidden><span data-role="text"></span> <a href="/compare">Refresh</a></p>
 
   <div data-results>
   {{if .Error}}<p class="oc-panel cmp-note cmp-error" role="alert">{{.Error}}</p>{{end}}

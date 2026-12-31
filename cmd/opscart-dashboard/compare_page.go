@@ -166,7 +166,7 @@ func (d *comparePageData) fill(result *compare.Result, view compareView, q compa
 	d.RefHeading, d.TgtHeading, d.RefContext, d.TgtContext = compareHeadings(q.compareSelection)
 	d.Notices = compareNotices(result)
 	d.Changed = q.Rev != "" && q.Rev != view.Revision
-	q.Rev = view.Revision
+	q.Rev, q.HealthRev = view.Revision, ""
 	d.Query = q
 
 	filtered := filterCompareRows(view.Rows, q.Filter, q.Sort)
@@ -206,8 +206,9 @@ func (d *comparePageData) fill(result *compare.Result, view compareView, q compa
 	}
 
 	current := d.Query
+	current.HealthRev = compareHealthRevision(q.Filter, filtered)
 	d.CSVHref, d.XLSXHref = current.href(compareCSVPath), current.href(compareXLSXPath)
-	current.Rev = ""
+	current.Rev, current.HealthRev = "", ""
 	d.RefreshHref = current.href(comparePath)
 	d.ClearFiltersHref = link(func(n *compareQuery) { n.Filter = compareFilter{} })
 }
@@ -362,6 +363,7 @@ func (srv *server) handleCompareNamespaces(w http.ResponseWriter, r *http.Reques
 // revision.
 func compareReloadHref(values url.Values) string {
 	values.Del("rev")
+	values.Del("hrev")
 	values.Del("page")
 	return comparePath + "?" + values.Encode()
 }

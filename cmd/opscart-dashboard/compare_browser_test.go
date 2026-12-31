@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/csv"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -28,7 +30,22 @@ func TestCompareBrowser(t *testing.T) {
 		clusters[name].publish(cluster.runtime.ClusterState().Latest().Resources())
 	}
 	srv.states["north"] = &dashboardState{ctx: "north"}
-	ts := httptest.NewServer(srv.newMux())
+	// /__test/change alters a changed workload between a review and its export.
+	handler := http.NewServeMux()
+	handler.Handle("/", srv.newMux())
+	handler.HandleFunc("/__test/change", func(http.ResponseWriter, *http.Request) {
+		resources := clusters["west"].runtime.ClusterState().Latest().Resources()
+		changed := slices.Clone(resources.Deployments)
+		for i, d := range changed {
+			if d.Name == "checkout" {
+				changed[i] = d.DeepCopy()
+				changed[i].Spec.Template.Spec.Containers[0].Image = "registry.example.test/shop/app:1.6.0"
+			}
+		}
+		resources.Deployments = changed
+		clusters["west"].publish(resources)
+	})
+	ts := httptest.NewServer(handler)
 	defer ts.Close()
 
 	shots := os.Getenv("OPSCART_COMPARE_SCREENSHOTS")

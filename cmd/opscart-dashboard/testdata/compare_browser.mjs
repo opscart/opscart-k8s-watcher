@@ -209,9 +209,20 @@ try {
   s = await state();
   check('a summary count filters the table', s.rows === 5 && s.tiles[0] === '32 Total workloads', s.rows);
 
+  // An export of an outdated review is refused on the page, and nothing is
+  // saved. Refresh makes it work.
+  await js(`await fetch('/__test/change'); [...document.querySelectorAll('[data-export]')].find(a => a.textContent.trim() === 'CSV').click(); return true;`);
+  check('a refused export explains why', await waitFor(`!document.querySelector('[data-message=export]').hidden &&
+    document.querySelector('[data-message=export]').textContent.includes('Configuration, workload pairing or coverage changed')`));
+  await sleep(300);
+  check('a refused export saves nothing', readdirSync(downloads).length === 0, readdirSync(downloads));
+  await screenshot('export-refused');
+  await navigate(`document.querySelector('[data-message=export] a').click()`);
+  check('refresh after a refusal keeps the filter', (await state()).rows === 5);
+
   // Exports of the filtered rows.
   for (const label of ['CSV', 'Excel']) {
-    await js(`[...document.querySelectorAll('.cmp-action')].find(a => a.textContent === '${label}').click(); return true;`);
+    await js(`[...document.querySelectorAll('.cmp-action')].find(a => a.textContent.trim() === '${label}').click(); return true;`);
   }
   for (let i = 0; i < 80 && readdirSync(downloads).filter(f => /\.(csv|xlsx)$/.test(f)).length < 2; i++) await sleep(100);
   check('both exports download', readdirSync(downloads).filter(f => /\.(csv|xlsx)$/.test(f)).length === 2, readdirSync(downloads));
@@ -234,6 +245,10 @@ try {
 } catch (error) {
   check('browser run', false, error.stack);
 } finally {
+  // The test removes the profile directory, so Chrome must be gone first.
+  const gone = new Promise(resolve => chrome.once('exit', resolve));
   chrome.kill();
+  await Promise.race([gone, sleep(5000)]);
+  await sleep(200);
   process.exit(failures ? 1 : 0);
 }
