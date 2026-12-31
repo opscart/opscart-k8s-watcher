@@ -6,6 +6,10 @@
 // The result holds only projected fields, so it can be rendered, exported or
 // serialized as it is. What is compared, normalized, protected and left out
 // is defined in docs/Workload-Comparison.md and policy.go.
+//
+// CompareConfigMaps does the same for two ConfigMap inventories. A reader
+// outside this package reads them for one request and passes them without
+// their values; see docs/ConfigMap-Comparison.md.
 package compare
 
 import (

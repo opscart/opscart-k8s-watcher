@@ -11,6 +11,18 @@ or AI call, keeps no state, logs nothing and never modifies a snapshot object. A
 `Result` holds only projected fields. Two namespaces of one cluster use the same
 snapshot instance.
 
+`CompareConfigMaps` is the one exception to the input rule, and equally pure. It
+takes ConfigMaps that a reader outside this package read for one request, next to
+the snapshots that prove the namespaces. See
+[docs/ConfigMap-Comparison.md](../../docs/ConfigMap-Comparison.md).
+
+- Workload comparison keeps using snapshots only.
+- ConfigMaps enter only as `ReducedConfigMap`, without values, and both sides from
+  one `ConfigMapReducer`. Do not keep a reducer or its output beyond the request.
+- Digests stay in that input. Results, errors and formatted output never hold one.
+- A failed or partial read says so. It is never an empty inventory.
+- Do not add Secrets.
+
 ## Matching and evidence
 
 - Workloads pair by kind and exact name. Derive nothing from names.

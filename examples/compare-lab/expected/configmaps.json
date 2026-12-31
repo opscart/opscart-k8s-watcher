@@ -1,5 +1,5 @@
 {
-  "note": "Future assertions for ConfigMap comparison. No engine implements them yet. The pairs are those of COMP-01 and COMP-02.",
+  "note": "Expected ConfigMap comparison of COMP-01 and COMP-02. The tests of pkg/compare check it against these manifests. The runner does not compare ConfigMaps, so live clusters are not checked.",
   "matching": ["application-config", "application-config-v2", "common-config", "logging-config", "metrics-config", "tracing-config", "cache-config", "retry-config", "spring-properties", "nginx-config", "unicode-config", "empty-config", "large-config", "binary-config", "export-safety-config", "sensitive-config"],
   "different": {
     "database-config": "value of DB_PORT",
