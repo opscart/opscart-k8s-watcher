@@ -15,7 +15,7 @@ import (
 )
 
 var comparePageTemplate = sync.OnceValue(func() *template.Template {
-	return template.Must(template.New("compare.html").ParseFS(templateFS,
+	return template.Must(template.New("compare.html").Funcs(template.FuncMap{"breaks": breakable}).ParseFS(templateFS,
 		"templates/base.html", "templates/sidebar.html", "templates/pager.html",
 		"templates/compare.html", "templates/compare_table.html"))
 })
@@ -106,14 +106,14 @@ func (srv *server) handleComparePage(w http.ResponseWriter, r *http.Request) {
 	case q.identical():
 		data.Identical = true
 	case q.complete():
-		result, err := srv.runComparison(q.compareSelection)
+		result, containers, err := srv.runComparison(q.compareSelection)
 		if err != nil {
 			log.Printf("compare: %v", err)
 			status = http.StatusInternalServerError
 			data.Error = "The comparison failed. Select Refresh; if it fails again, check the dashboard log."
 			break
 		}
-		data.fill(result, buildCompareView(result), q)
+		data.fill(result, buildCompareView(result, containers), q)
 	}
 
 	var buf bytes.Buffer
@@ -244,9 +244,9 @@ func (d *comparePageData) fillFilterOptions(rows []compareRow, q compareQuery) {
 		d.Statuses = append(d.Statuses, option(string(s), s.Label(), q.Filter.Status))
 	}
 	for _, h := range []struct{ value, label string }{
-		{string(compare.HealthSame), "Same health"},
-		{string(compare.HealthDifferent), "Different health"},
-		{string(compare.HealthUnknown), "Unknown health"},
+		{string(compare.HealthSame), "Health agrees"},
+		{string(compare.HealthDifferent), "Health differs"},
+		{string(compare.HealthUnknown), "Health unknown"},
 	} {
 		d.Healths = append(d.Healths, option(h.value, h.label, q.Filter.Health))
 	}

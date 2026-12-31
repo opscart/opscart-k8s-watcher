@@ -305,10 +305,39 @@ try {
   await open('/compare?ref_cluster=east&ref_ns=empty&tgt_cluster=west&tgt_ns=empty');
   check('empty namespaces', await js(`return document.body.textContent.includes('Both namespaces are empty');`));
 
-  // Narrow layout.
+  // The page is the only vertical scroller, and the header stays with it.
+  const shop = '/compare?ref_cluster=east&ref_ns=orders&tgt_cluster=west&tgt_ns=orders';
+  await size(1366, 768);
+  await open(shop);
+  await js(`document.querySelector('.cmp-row button').click(); scrollTo(0, 450); return true;`);
+  await sleep(100);
+  check('sticky header without a nested scroller', await js(`const s = document.querySelector('.cmp-scroll');
+    const head = s.querySelector('thead th').getBoundingClientRect();
+    return Math.abs(head.top) < 2 && s.scrollHeight === s.clientHeight && getComputedStyle(s).overflowY === 'visible';`));
+  check('detail columns align across groups', await js(`const d = document.querySelector('.cmp-detail:not([hidden]) .cmp-fields');
+    const lefts = [...d.querySelectorAll('tbody tr:not(.cmp-group)')].map(r => Math.round(r.cells[r.cells.length - 1].getBoundingClientRect().left));
+    return lefts.length > 1 && new Set(lefts).size === 1;`));
+
+  // Tablet: the sidebar collapses, and both value columns fit.
+  await size(820, 1180);
+  await open(shop);
+  await sleep(200);
+  check('the sidebar starts collapsed on a tablet', await js(`return document.querySelector('.layout').classList.contains('rail');`));
+  check('both value columns fit on a tablet', await js(`const s = document.querySelector('.cmp-scroll');
+    return s.scrollWidth <= s.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1;`));
+  check('no tablet cell spills into the next', await js(`return [...document.querySelectorAll('.cmp-row>*')]
+    .every(c => c.scrollWidth <= c.clientWidth + 1);`));
+  await screenshot('tablet');
+
+  // Phone: each row shows both values.
   await size(390, 844);
-  await open('/compare?ref_cluster=east&ref_ns=orders&tgt_cluster=west&tgt_ns=orders');
+  await open(shop);
   check('no page overflow on a narrow screen', await js(`return document.documentElement.scrollWidth <= innerWidth + 1;`));
+  check('a phone row labels both values', await js(`const cells = [...document.querySelector('.cmp-row').querySelectorAll('.cmp-value')];
+    return cells.length === 2 && cells.every(c => c.getBoundingClientRect().right <= innerWidth && c.dataset.label);`));
+  await js(`document.querySelector('.cmp-row button').click(); return true;`);
+  check('phone details fit', await js(`return document.querySelector('.cmp-detail:not([hidden]) .cmp-fields').getBoundingClientRect().right <= innerWidth + 1;`));
+  await screenshot('phone');
 
   check('no script errors', exceptions.length === 0, exceptions.join(' | '));
   check('no external requests', foreign.length === 0, foreign.join(' '));

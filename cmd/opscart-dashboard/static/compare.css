@@ -1,18 +1,20 @@
 /* Workload comparison. Shared components come from dashboard.css. */
-.cmp {padding:1.1rem 1.5rem;display:flex;flex-direction:column;gap:.6rem}
-.cmp [data-results] {display:flex;flex-direction:column;gap:.6rem;min-width:0}
+.cmp {padding:.7rem 1.5rem;display:flex;flex-direction:column;gap:.5rem;overflow:visible}
+.cmp [data-results] {display:flex;flex-direction:column;gap:.5rem;min-width:0}
 .cmp [hidden] {display:none}
 .cmp-live {display:contents}
-.cmp h1 {font-size:1.5rem}
-.cmp-select {display:flex;flex-wrap:wrap;align-items:flex-end;gap:.5rem .8rem;padding:.6rem .9rem}
-.cmp-select fieldset {display:grid;grid-template-columns:1fr 1fr;gap:.1rem .5rem;flex:1 1 320px;min-width:0;border:0}
+/* The page title matches Fleet overview. */
+.cmp h1 {font-size:1.9rem;line-height:1.2}
+.cmp-select {display:flex;flex-wrap:wrap;align-items:flex-end;gap:.5rem .8rem;padding:.45rem .9rem .55rem}
+.cmp-select fieldset {display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);align-content:start;gap:.1rem .5rem;flex:1 1 320px;min-width:0;border:0}
 .cmp-select legend {font-size:.74rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--quiet)}
 .cmp-select label {display:flex;flex-direction:column;min-width:0;font-size:.74rem;color:var(--quiet)}
 .cmp select,.cmp input[type=search] {
   min-width:0;max-width:100%;padding:.32rem .5rem;border:1px solid var(--edge);border-radius:6px;
   background:var(--raised);color:var(--ink);font:inherit;font-size:.86rem;
 }
-.cmp-availability {grid-column:1/-1;font-size:.74rem;color:var(--quiet);line-height:1.3}
+.cmp-availability {margin-left:.5rem;font-weight:400;letter-spacing:0;text-transform:none;color:var(--quiet)}
+.cmp-full {font-size:.72rem;line-height:1.3;color:var(--ink);overflow-wrap:anywhere}
 .cmp-availability>span:first-child {color:var(--quiet)}
 .cmp-availability[data-state=Reporting]>span:first-child {color:var(--green)}
 .cmp-availability[data-state=Stale]>span:first-child {color:var(--yellow)}
@@ -20,14 +22,14 @@
 .cmp-swap {align-self:center;padding:.3rem .65rem;border:1px solid var(--edge);border-radius:6px;background:var(--raised);color:var(--ink);font-size:1rem;cursor:pointer}
 .cmp-actions {display:flex;flex-wrap:wrap;gap:.4rem;align-self:center}
 .cmp-actions .oc-button {cursor:pointer}
-.cmp .cmp-action {padding:.42rem .75rem;border:1px solid var(--edge);border-radius:6px;background:var(--raised);color:var(--ink);font-size:.86rem;font-weight:600}
+.cmp .cmp-action {display:inline-flex;align-items:center;gap:.35rem;padding:.42rem .75rem;border:1px solid var(--edge);border-radius:6px;background:var(--raised);color:var(--ink);font-size:.86rem;font-weight:600}
 .cmp .cmp-action.off {opacity:.45}
 .cmp-note,.cmp-notices {border-color:#8a6d2b;font-size:.88rem}
 .cmp-error {border-color:var(--red)}
 .cmp-notices ul {list-style:none}
 .cmp-empty {text-align:center;padding:2rem 1rem;color:var(--quiet)}
 .cmp-summary {display:flex;flex-wrap:wrap;gap:0;padding:.25rem .4rem}
-.cmp .cmp-summary a {display:flex;flex:1 1 auto;align-items:baseline;justify-content:center;gap:.45rem;padding:.3rem .8rem;border-radius:6px;color:var(--ink);font-weight:500;font-size:.86rem}
+.cmp .cmp-summary a {border-radius:0;display:flex;flex:1 1 auto;align-items:baseline;justify-content:center;gap:.45rem;padding:.2rem .8rem;color:var(--ink);font-weight:500;font-size:.86rem}
 .cmp-summary a+a {border-left:1px solid var(--rule)}
 .cmp .cmp-summary a:hover,.cmp .cmp-summary a[aria-current] {background:var(--raised);text-decoration:none}
 .cmp-summary strong {font-size:1.35rem}
@@ -39,44 +41,67 @@
 .cmp [data-status=incomplete],.cmp [data-status=not-comparable] {--tone:#c3b6e8}
 .cmp-summary strong {color:var(--tone,var(--ink))}
 .cmp-filters {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .5rem;font-size:.86rem}
-.cmp-filters input[type=search] {flex:1 1 180px;max-width:280px}
+.cmp-filters input[type=search] {flex:1 1 140px;max-width:280px}
 .cmp-check {display:flex;align-items:center;gap:.35rem}
 .cmp-hint {font-size:.8rem;color:var(--quiet)}
-.cmp-panel {padding:0;overflow:hidden}
-.cmp-scroll {overflow:auto;max-height:max(340px,calc(100vh - 190px))}
-.cmp-scroll>table {min-width:860px}
-.cmp-scroll>table>thead th {position:sticky;top:0;z-index:1;text-transform:none;font-size:.8rem}
+.cmp-panel {padding:0}
+.cmp-scroll {overflow-x:auto}
+/* With room for every column the page is the only vertical scroller, so the
+   table header stays at the top of the window and details are never boxed in. */
+@media(min-width:1101px){.cmp-scroll {overflow:visible}}
+.cmp-scroll>table {min-width:680px;table-layout:fixed}
+.cmp-col-name {width:20%}.cmp-col-kind {width:10%}.cmp-col-status {width:11%}.cmp-col-field {width:19%}.cmp-col-value {width:20%}
+.cmp-scroll>table>thead th {position:sticky;top:0;z-index:2;text-transform:none;font-size:.8rem;overflow-wrap:break-word}
 .cmp-scroll>table>thead th:nth-child(-n+4) {text-transform:uppercase}
 .cmp-scroll thead small {font-weight:400;margin-left:.3rem}
-.cmp .cmp-scroll>table>tbody>tr>:is(th,td) {padding:.17rem .7rem;font-size:.84rem;line-height:1.3;vertical-align:top}
-.cmp-row>th {font-weight:600}
-.cmp-row button {display:inline-flex;gap:.4rem;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
-.cmp-chevron {display:inline-block;width:.6rem;color:var(--quiet)}
+/* Names and values wrap at the marked boundaries, and inside a word only if
+   one part is wider than its column. */
+.cmp .cmp-scroll>table>tbody>tr>:is(th,td) {padding:.17rem .6rem;font-size:.84rem;line-height:1.3;vertical-align:top;overflow-wrap:break-word}
+.cmp .cmp-scroll>table>tbody>tr>th {background:transparent;color:var(--ink);text-transform:none;font-weight:600}
+.cmp-row button {display:flex;align-items:flex-start;gap:.4rem;width:100%;padding:0;border:0;background:none;color:var(--ink);font:inherit;line-height:inherit;text-align:left;cursor:pointer}
+.cmp-row button>span:last-child {min-width:0}
+.cmp-chevron {flex:none;width:.6rem;color:var(--quiet);text-align:center;transform-origin:center}
 .cmp-row [aria-expanded=true] .cmp-chevron {transform:rotate(90deg)}
 .cmp-row:hover {background:#15263f}
+.cmp-row:has([aria-expanded=true]) {background:#1a2c4a}
+.cmp-row:has([aria-expanded=true])>th {box-shadow:inset 3px 0 0 var(--reference)}
 .cmp-status {display:inline-block;white-space:nowrap;font-weight:700;color:var(--tone)}
 .cmp-status::before {content:"●";margin-right:.3rem;font-size:.7em}
 .cmp-partial {font-size:.7rem;padding:0 .3rem;border:1px dashed var(--yellow);border-radius:4px;color:var(--yellow)}
 .cmp-row small {font-size:.76rem;margin-left:.25rem}
-.cmp-value {max-width:26rem;overflow-wrap:anywhere;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.cmp-value {font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+/* A changed value is tinted by side. The status and the column headings say
+   the same in words. */
+.cmp :is(.cmp-row[data-status=changed],.cmp-diff)>.cmp-ref[data-state=declared] {color:#c9b8ff}
+.cmp :is(.cmp-row[data-status=changed],.cmp-diff)>.cmp-tgt[data-state=declared] {color:#ffc55c}
 .cmp-value:is([data-state=absent],[data-state=unknown],[data-state=unavailable],[data-state=none]) {color:var(--quiet);font-family:inherit}
-.cmp-value[data-state=protected] {color:var(--yellow);font-family:inherit;font-style:italic}
-.cmp .cmp-detail>td {padding:.6rem 1.6rem .9rem;background:#0a1626}
-.cmp-facts {display:flex;flex-wrap:wrap;gap:.3rem 1.6rem;margin-bottom:.5rem}
-.cmp-facts dt {font-size:.7rem;text-transform:uppercase;color:var(--quiet)}
-.cmp-fields {margin:.4rem 0}
-.cmp-fields caption {text-align:left;font-weight:700;padding:.2rem 0;font-size:.84rem}
-.cmp .cmp-fields :is(th,td) {padding:.2rem .6rem;font-size:.82rem;text-align:left;text-transform:none;vertical-align:top}
+.cmp-value[data-state=protected] {font-family:inherit;font-style:italic;text-decoration:underline dotted;text-underline-offset:3px}
+.cmp .cmp-scroll>table>tbody>.cmp-detail>td {padding:.5rem 1rem .8rem 1.6rem;background:#0a1626;box-shadow:inset 3px 0 0 var(--reference)}
+.cmp-identity {display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem 1.2rem;margin-bottom:.3rem}
+.cmp-identity span {font-size:.78rem;color:var(--quiet)}
+.cmp-fields {width:100%;table-layout:fixed}
+.cmp-col-label {width:20%}.cmp-col-where {width:30%}.cmp-col-side {width:25%}
+.cmp .cmp-fields :is(th,td) {padding:.2rem .6rem;font-size:.82rem;text-align:left;text-transform:none;vertical-align:top;overflow-wrap:break-word}
+.cmp .cmp-fields .cmp-group>th {padding-top:.6rem;background:transparent;color:var(--ink);font-weight:700;border-bottom:1px solid var(--edge)}
 .cmp-fields td small {display:block}
 .cmp-reason {color:var(--yellow)}
 .cmp-excluded {margin-top:.4rem;font-size:.78rem;color:var(--quiet)}
+@media(max-width:1100px){
+  .cmp {padding:.7rem 1rem}
+  .cmp-col-name {width:20%}.cmp-col-kind {width:14%}.cmp-col-status {width:14%}.cmp-col-field {width:18%}.cmp-col-value {width:17%}
+  .cmp .cmp-scroll>table>:is(thead,tbody)>tr>:is(th,td) {padding-left:.35rem;padding-right:.35rem}
+  .cmp-status {white-space:normal}
+}
+/* On a phone each row is a labelled block, so both values are on screen. */
 @media(max-width:700px){
   .cmp {padding:.7rem}
-  .cmp-select fieldset {grid-template-columns:1fr}
-  .cmp-scroll {max-height:none}
+  .cmp-select fieldset {grid-template-columns:minmax(0,1fr)}
+  .cmp-scroll>table {min-width:0;display:block}
+  .cmp-scroll colgroup,.cmp-scroll thead {display:none}
+  .cmp-scroll :is(tbody,tr,th,td,.cmp-fields) {display:block;width:auto}
+  .cmp-scroll tr[hidden] {display:none}
+  .cmp .cmp-scroll>table>tbody>.cmp-row {padding:.45rem 0;border-bottom:1px solid var(--edge)}
+  .cmp .cmp-scroll>table>tbody>.cmp-row>td {border:0}
+  .cmp-scroll td[data-label]::before {content:attr(data-label) ": ";font-family:system-ui,sans-serif;color:var(--quiet)}
+  .cmp .cmp-scroll>table>tbody>.cmp-detail>td {padding:.5rem}
 }
-/* One line per unchanged row: names and labels wrap between words, values
-   anywhere. */
-.cmp-scroll>table>tbody>tr>:is(th,td:nth-child(-n+4)) {overflow-wrap:normal}
-.cmp-scroll>table>tbody>tr>td:is(:nth-child(2),:nth-child(3)) {white-space:nowrap}
-.cmp .cmp-scroll>table>tbody>tr>th {background:transparent;color:var(--ink);text-transform:none}

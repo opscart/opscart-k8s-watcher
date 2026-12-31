@@ -194,8 +194,8 @@ func checkLabCSV(t *testing.T, c compareLabCase, records [][]string) {
 			continue
 		}
 		status := statusOf(compare.Workload{Pairing: want.Pairing, Configuration: want.Configuration}).Label()
-		if row.status != status || row.health != string(want.Health) {
-			t.Errorf("%s = %s, health %s; want %s, health %s", key, row.status, row.health, status, want.Health)
+		if row.status != status || row.health != compareHealthLabel(want.Health) {
+			t.Errorf("%s = %s, health %s; want %s, health %s", key, row.status, row.health, status, compareHealthLabel(want.Health))
 		}
 		slices.Sort(row.differences)
 		slices.Sort(want.Differences)

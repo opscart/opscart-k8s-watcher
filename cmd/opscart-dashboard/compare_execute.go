@@ -20,18 +20,22 @@ func (srv *server) compareSnapshot(ctx string) *clusterstate.ClusterSnapshot {
 
 // runComparison compares the selection on the latest snapshots. Two
 // namespaces of one cluster share one snapshot instance.
-func (srv *server) runComparison(s compareSelection) (*compare.Result, error) {
+func (srv *server) runComparison(s compareSelection) (*compare.Result, containerCounts, error) {
 	refCtx, refOK := srv.compareCluster(s.RefCluster)
 	tgtCtx, tgtOK := srv.compareCluster(s.TgtCluster)
 	if !refOK || !tgtOK {
-		return nil, errCompareQuery
+		return nil, nil, errCompareQuery
 	}
 	ref := compare.Side{Cluster: refCtx, Namespace: s.RefNamespace, Snapshot: srv.compareSnapshot(refCtx)}
 	tgt := compare.Side{Cluster: tgtCtx, Namespace: s.TgtNamespace, Snapshot: ref.Snapshot}
 	if tgtCtx != refCtx {
 		tgt.Snapshot = srv.compareSnapshot(tgtCtx)
 	}
-	return compare.Compare(compare.Request{Reference: ref, Target: tgt})
+	result, err := compare.Compare(compare.Request{Reference: ref, Target: tgt})
+	if err != nil {
+		return nil, nil, err
+	}
+	return result, countContainers(ref, tgt), nil
 }
 
 // compareInventory is what a cluster's evidence says about its namespaces.

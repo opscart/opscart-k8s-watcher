@@ -20,7 +20,11 @@ The page compares the latest snapshots the dashboard already holds. It starts no
 | Incomplete | paired, `incomplete` |
 | Not comparable | `not-comparable` or `ambiguous` |
 
-The summary counts the whole comparison, and each row has one status. A value reads **Not set** (the side does not declare the field), **Missing** (the workload or item is not there), **Protected** (declared and deliberately not shown), **Unknown** or **Unavailable** (the evidence does not show it). Health is never part of the status; it is in a row's details and the health filter.
+The summary counts the whole comparison, and each row has one status. A value reads **Not set** (the side does not declare the field), **Missing** (the workload or item is not there), **Protected** (declared and deliberately not shown), **Unknown** or **Unavailable** (the evidence does not show it). Health is never part of the status; it is in a row's details and the health filter, worded **Health agrees**, **Health differs** or **Health unknown**.
+
+The main table names a difference briefly, such as *Image tag* or *Secret reference*, and adds the variable, volume or container only where the name would otherwise be ambiguous. With several differences it shows the first one and its values, and how many more there are. Details and exports keep every field and its full location. Changed values are tinted by side, in addition to the status and column headings.
+
+A cluster name that does not fit its closed selector loses its middle and is shown in full underneath. Names from `--clusters-config` are used as they are; no alias is derived from a name.
 
 ### Filters
 
@@ -30,7 +34,7 @@ A row must pass every filter. Filters narrow the rows shown and exported, never 
 |---|---|
 | Filter workloads | Names containing the text, ignoring case |
 | Kind, status | Rows of that kind or status |
-| Health | Rows whose health is the same, different or unknown on the two sides |
+| Health | Rows whose health agrees, differs or is unknown between the two sides |
 | Changed field | Rows with a difference in that field |
 | Differences only | Changed, reference-only and target-only rows. It hides incomplete and not-comparable rows, which are not established differences, and says how many |
 

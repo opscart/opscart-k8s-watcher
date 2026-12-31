@@ -25,7 +25,8 @@ func compareBody(t *testing.T, handler http.Handler, path string, status int) st
 	if w.Code != status {
 		t.Fatalf("GET %s = %d, want %d: %s", path, w.Code, status, w.Body)
 	}
-	return w.Body.String()
+	// Wrap opportunities are layout only.
+	return strings.ReplaceAll(w.Body.String(), "<wbr>", "")
 }
 
 func mustContain(t *testing.T, body string, wants ...string) {

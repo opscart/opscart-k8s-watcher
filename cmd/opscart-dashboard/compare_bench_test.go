@@ -31,11 +31,11 @@ func BenchmarkCompare(b *testing.B) {
 			clusters[name].publish(compareResources([]string{"orders"}, deployments...))
 		}
 		selection := compareSelection{"east", "orders", "west", "orders"}
-		result, err := srv.runComparison(selection)
+		result, _, err := srv.runComparison(selection)
 		if err != nil {
 			b.Fatal(err)
 		}
-		view := buildCompareView(result)
+		view := buildCompareView(result, nil)
 		report := compareReport{Query: compareQuery{compareSelection: selection}, Result: result,
 			Revision: view.Revision, Total: view.Rows, Rows: view.Rows}
 		run := func(name string, work func(b *testing.B)) {
@@ -47,11 +47,11 @@ func BenchmarkCompare(b *testing.B) {
 			})
 		}
 		run("engine", func(b *testing.B) {
-			if _, err := srv.runComparison(selection); err != nil {
+			if _, _, err := srv.runComparison(selection); err != nil {
 				b.Fatal(err)
 			}
 		})
-		run("presentation", func(*testing.B) { buildCompareView(result) })
+		run("presentation", func(*testing.B) { buildCompareView(result, nil) })
 		for _, size := range []string{"20", "200"} {
 			run("page-"+size, func(b *testing.B) {
 				w := httptest.NewRecorder()

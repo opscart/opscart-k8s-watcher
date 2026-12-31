@@ -23,12 +23,13 @@
     {{range $i, $side := .Sides}}
     {{if $i}}<button type="button" class="cmp-swap cmp-js" aria-label="Swap reference and target" title="Swap reference and target">⇄</button>{{end}}
     <fieldset data-side="{{.ClusterParam}}">
-      <legend>{{.Title}}</legend>
+      <legend>{{.Title}} <span class="cmp-availability" data-state="{{.Availability}}" title="{{.Note}}"><span aria-hidden="true">●</span> <span data-role="state">{{if .Availability}}{{.Availability}}{{else}}No cluster selected{{end}}</span><span data-role="note">{{if .Note}} · {{.Note}}{{end}}</span></span></legend>
       <label>Cluster
         <select name="{{.ClusterParam}}" required data-role="cluster">
           <option value="">Select a cluster</option>
           {{range .Clusters}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
         </select>
+        <span class="cmp-full" hidden></span>
       </label>
       <label>Namespace
         <select name="{{.NamespaceParam}}" required data-role="namespace">
@@ -36,7 +37,6 @@
           {{range .Namespaces}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
         </select>
       </label>
-      <p class="cmp-availability" data-state="{{.Availability}}" title="{{.Note}}"><span aria-hidden="true">●</span> <span data-role="state">{{if .Availability}}{{.Availability}}{{else}}No cluster selected{{end}}</span><span data-role="note">{{if .Note}} · {{.Note}}{{end}}</span></p>
     </fieldset>
     {{end}}
     {{if .Query.Cluster}}<input type="hidden" name="cluster" value="{{.Query.Cluster}}">{{end}}
@@ -45,10 +45,10 @@
       <button type="submit" class="oc-button cmp-compare">Compare</button>
       {{if .HasResult}}
       <a class="cmp-action" data-result href="{{.RefreshHref}}">Refresh</a>
-      <a class="cmp-action" data-result href="{{.XLSXHref}}" data-export title="Export all {{.Matching}} filtered rows as an Excel workbook">Excel</a>
-      <a class="cmp-action" data-result href="{{.CSVHref}}" data-export title="Export all {{.Matching}} filtered rows as CSV">CSV</a>
+      <a class="cmp-action" data-result href="{{.XLSXHref}}" data-export title="Export all {{.Matching}} filtered rows as an Excel workbook"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="m9 12 6 6m0-6-6 6"/></svg> Excel</a>
+      <a class="cmp-action" data-result href="{{.CSVHref}}" data-export title="Export all {{.Matching}} filtered rows as CSV"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h8"/></svg> CSV</a>
       {{else}}
-      <span class="cmp-action off">Refresh</span><span class="cmp-action off">Excel</span><span class="cmp-action off">CSV</span>
+      <span class="cmp-action off">Refresh</span><span class="cmp-action off"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="m9 12 6 6m0-6-6 6"/></svg> Excel</span><span class="cmp-action off"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h8"/></svg> CSV</span>
       {{end}}
     </div>
   </form>

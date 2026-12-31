@@ -42,14 +42,14 @@ func (srv *server) handleCompareExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "export needs a comparison made on "+comparePath, http.StatusBadRequest)
 		return
 	}
-	result, err := srv.runComparison(q.compareSelection)
+	result, containers, err := srv.runComparison(q.compareSelection)
 	if err != nil {
 		log.Printf("compare export: %v", err)
 		http.Error(w, "the comparison failed", http.StatusInternalServerError)
 		return
 	}
 	read := time.Now().UTC()
-	view := buildCompareView(result)
+	view := buildCompareView(result, containers)
 	rows := filterCompareRows(view.Rows, q.Filter, q.Sort)
 	w.Header().Set("Cache-Control", "no-store")
 	if refusal, refused := reviewRefusal(q, view.Revision, compareHealthRevision(q.Filter, rows)); refused {
@@ -196,7 +196,9 @@ func compareFiltersText(f compareFilter) string {
 	add("search", f.Search)
 	add("kind", f.Kind)
 	add("status", f.Status)
-	add("health", f.Health)
+	if f.Health != "" {
+		add("health", compareHealthLabel(compare.HealthStatus(f.Health)))
+	}
 	add("field", f.Field)
 	if f.DiffOnly {
 		add("differences-only", "yes")
@@ -241,7 +243,7 @@ func writeCompareCSV(w io.Writer, report compareReport) error {
 	for _, record := range compareRecords(report.Rows) {
 		row, d := record.Row, record.Field
 		values := append(append([]string(nil), context...),
-			row.Name, string(row.Kind), row.Status.Label(), compareEvidence(row), string(row.Health), report.HealthReadAt, record.Type,
+			row.Name, string(row.Kind), row.Status.Label(), compareEvidence(row), compareHealthLabel(row.Health), report.HealthReadAt, record.Type,
 			string(d.ID), d.Label, d.Where, d.Reference.Text, d.Reference.State, d.Target.Text, d.Target.State,
 			compareRowNotes(row, d))
 		for i := range values {
@@ -310,7 +312,7 @@ func compareSheets(report compareReport) []excelSheet {
 	for _, row := range report.Rows {
 		cells := compareCells(row.Name, string(row.Kind), row.Status.Label(), compareEvidence(row))
 		cells = append(cells, numberCell(len(row.Differences)), numberCell(len(row.Gaps)))
-		cells = append(cells, compareCells(string(row.Health), row.RefState, row.TgtState,
+		cells = append(cells, compareCells(compareHealthLabel(row.Health), row.RefState, row.TgtState,
 			row.RefScaling, row.TgtScaling, strings.Join(row.Reasons, "; "))...)
 		workloads.Rows = append(workloads.Rows, cells)
 	}

@@ -164,16 +164,17 @@ type compareView struct {
 	Revision string
 }
 
-func buildCompareView(result *compare.Result) compareView {
+func buildCompareView(result *compare.Result, containers containerCounts) compareView {
 	view := compareView{Rows: make([]compareRow, 0, len(result.Workloads))}
 	for _, w := range result.Workloads {
-		view.Rows = append(view.Rows, buildCompareRow(w))
+		count, counted := containers[containerKey(w.Kind, w.Name)]
+		view.Rows = append(view.Rows, buildCompareRow(w, count, counted))
 	}
 	view.Revision = compareRevision(result, view.Rows)
 	return view
 }
 
-func buildCompareRow(w compare.Workload) compareRow {
+func buildCompareRow(w compare.Workload, count containerCount, counted bool) compareRow {
 	row := compareRow{
 		Kind: w.Kind, Name: w.Name, Status: statusOf(w), Health: w.Health.Status,
 		Reference: noValue, Target: noValue, Field: "—",
@@ -203,17 +204,18 @@ func buildCompareRow(w compare.Workload) compareRow {
 			Group: compareGroup(g.Field), Reference: unavailable, Target: unavailable, Gap: reasonText(g.Reason),
 		})
 	}
-	summarizeCompareRow(&row, w)
+	summarizeCompareRow(&row, w, count, counted)
 	return row
 }
 
 // summarizeCompareRow fills the main table's columns.
-func summarizeCompareRow(row *compareRow, w compare.Workload) {
+func summarizeCompareRow(row *compareRow, w compare.Workload, count containerCount, counted bool) {
 	switch row.Status {
 	case statusChanged:
 		row.Partial = !w.Coverage.Complete
 		first := row.Differences[0]
-		row.Field, row.Where = first.Label, first.Where
+		row.Field = summaryLabel(w.Differences[0])
+		row.Where = summaryWhere(w.Differences[0].Location, count, counted)
 		row.Reference, row.Target = first.Reference, first.Target
 		if more := len(row.Differences) - 1; more > 0 {
 			row.Field += " +" + strconv.Itoa(more) + " more"

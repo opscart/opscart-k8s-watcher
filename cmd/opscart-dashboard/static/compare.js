@@ -16,7 +16,45 @@
   // What the server rendered the results for.
   const shown = selects.map(s => s.querySelector('option[selected]')?.value ?? '');
 
+  // A closed cluster box that cannot hold its name drops the middle, keeping
+  // the end that tells similar clusters apart, and shows the full name below.
+  // The open list always has full names.
+  const ruler = document.createElement('canvas').getContext('2d');
+  const restore = select => {
+    for (const option of select.options) {
+      if (option.dataset.full) option.textContent = option.dataset.full;
+    }
+  };
+  const fit = select => {
+    restore(select);
+    const option = select.selectedOptions[0];
+    const full = select.parentElement.querySelector('.cmp-full');
+    const name = option?.value ? option.textContent : '';
+    ruler.font = getComputedStyle(select).font;
+    const room = select.clientWidth - 40; // padding and the arrow
+    const cut = !!name && room > 0 && ruler.measureText(name).width > room;
+    select.title = name;
+    full.textContent = cut ? name : '';
+    full.hidden = !cut;
+    if (!cut) return;
+    option.dataset.full = name;
+    let keep = name.length - 1, short = name;
+    while (keep > 4 && ruler.measureText(short).width > room) {
+      const head = Math.floor(keep / 3);
+      short = `${name.slice(0, head)}…${name.slice(name.length - (keep - head))}`;
+      keep--;
+    }
+    option.textContent = short;
+  };
+  const fitAll = () => sides.forEach(side => document.activeElement === side.cluster || fit(side.cluster));
+  for (const { cluster } of sides) {
+    for (const type of ['focus', 'pointerdown']) cluster.addEventListener(type, () => restore(cluster));
+    cluster.addEventListener('blur', () => fit(cluster));
+  }
+  window.addEventListener('resize', fitAll);
+
   const review = () => {
+    fitAll();
     const [refCluster, refNS, tgtCluster, tgtNS] = selection();
     const identical = !!refNS && refCluster === tgtCluster && refNS === tgtNS;
     const changed = selection().join('\n') !== shown.join('\n');
@@ -212,6 +250,16 @@
     const open = button.getAttribute('aria-expanded') !== 'true';
     button.setAttribute('aria-expanded', String(open));
     document.getElementById(button.getAttribute('aria-controls')).hidden = !open;
+  });
+
+  // On a tablet the sidebar starts collapsed. It runs after the shared script
+  // has applied the saved choice, and saves nothing.
+  document.addEventListener('DOMContentLoaded', () => {
+    const toggle = document.querySelector('.nav-collapse');
+    if (!toggle || !matchMedia('(min-width: 761px) and (max-width: 1100px)').matches) return;
+    toggle.closest('.layout').classList.add('rail');
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-label', 'Expand navigation');
   });
 
   // Back and forward restore a page with its old form state and overlay.

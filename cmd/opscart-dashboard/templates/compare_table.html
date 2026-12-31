@@ -36,46 +36,47 @@
   {{if .Rows}}
   <div class="cmp-scroll" tabindex="0" role="region" aria-label="Comparison table">
     <table aria-label="Workload comparison">
+      <colgroup><col class="cmp-col-name"><col class="cmp-col-kind"><col class="cmp-col-status"><col class="cmp-col-field"><col class="cmp-col-value"><col class="cmp-col-value"></colgroup>
       <thead><tr>
         <th scope="col">Workload</th><th scope="col">Kind</th><th scope="col">Status</th><th scope="col">Changed field</th>
-        <th scope="col">{{.RefHeading}} <small>{{.RefContext}}</small></th>
-        <th scope="col">{{.TgtHeading}} <small>{{.TgtContext}}</small></th>
+        <th scope="col" title="{{.RefHeading}} {{.RefContext}}">{{breaks .RefHeading}} <small>{{breaks .RefContext}}</small></th>
+        <th scope="col" title="{{.TgtHeading}} {{.TgtContext}}">{{breaks .TgtHeading}} <small>{{breaks .TgtContext}}</small></th>
       </tr></thead>
       <tbody>
       {{range $i, $row := .Rows}}
         <tr class="cmp-row" data-status="{{.Status}}">
-          <th scope="row"><button type="button" aria-expanded="false" aria-controls="cmp-detail-{{$i}}"><span class="cmp-chevron" aria-hidden="true">›</span> <span>{{.Name}}</span></button></th>
-          <td>{{.Kind}}</td>
-          <td><span class="cmp-status">{{.Status.Label}}</span>{{if .Partial}} <span class="cmp-partial" title="Some evidence is missing">partial</span>{{end}}</td>
-          <td>{{.Field}}{{if .Where}} <small>{{.Where}}</small>{{end}}</td>
-          <td class="cmp-value" data-state="{{.Reference.State}}">{{.Reference.Text}}</td>
-          <td class="cmp-value" data-state="{{.Target.State}}">{{.Target.Text}}</td>
+          <th scope="row"><button type="button" aria-expanded="false" aria-controls="cmp-detail-{{$i}}"><span class="cmp-chevron" aria-hidden="true">›</span> <span>{{breaks .Name}}</span></button></th>
+          <td data-label="Kind">{{.Kind}}</td>
+          <td data-label="Status"><span class="cmp-status">{{.Status.Label}}</span>{{if .Partial}} <span class="cmp-partial" title="Some evidence is missing">partial</span>{{end}}</td>
+          <td data-label="Changed field">{{.Field}}{{if .Where}} <small>{{breaks .Where}}</small>{{end}}</td>
+          <td class="cmp-value cmp-ref" data-label="{{$.RefHeading}}" data-state="{{.Reference.State}}">{{breaks .Reference.Text}}</td>
+          <td class="cmp-value cmp-tgt" data-label="{{$.TgtHeading}}" data-state="{{.Target.State}}">{{breaks .Target.Text}}</td>
         </tr>
         <tr class="cmp-detail" id="cmp-detail-{{$i}}" hidden><td colspan="6">
-          <dl class="cmp-facts">
-            <div><dt>Workload</dt><dd>{{.Kind}} {{.Name}}</dd></div>
-            <div><dt>Reference</dt><dd>{{$.Query.RefCluster}} / {{$.Query.RefNamespace}}</dd></div>
-            <div><dt>Target</dt><dd>{{$.Query.TgtCluster}} / {{$.Query.TgtNamespace}}</dd></div>
-            <div><dt>Fields compared</dt><dd>{{.Compared}} of {{.Applicable}} applicable</dd></div>
-            <div><dt>Runtime health</dt><dd>{{.Health}} · reference {{.RefState}} · target {{.TgtState}}</dd></div>
-            {{if .RefScaling}}<div><dt>Scaling</dt><dd>reference {{.RefScaling}} · target {{.TgtScaling}}</dd></div>{{end}}
-          </dl>
+          <p class="cmp-identity"><b>{{.Kind}} {{breaks .Name}}</b>
+            <span>{{.Compared}} of {{.Applicable}} applicable fields compared</span>
+            <span>reference {{breaks $.Query.RefCluster}} / {{$.Query.RefNamespace}} · target {{breaks $.Query.TgtCluster}} / {{$.Query.TgtNamespace}}</span></p>
           {{range .Reasons}}<p class="cmp-reason">{{.}}.</p>{{end}}
-          {{range .Groups}}
-          <table class="cmp-fields" aria-label="{{.Name}} of {{$row.Name}}">
-            <caption>{{.Name}}</caption>
-            <thead><tr><th scope="col">Field</th><th scope="col">Where</th><th scope="col">{{$.RefHeading}}</th><th scope="col">{{$.TgtHeading}}</th></tr></thead>
-            <tbody>{{range .Differences}}
-              <tr><th scope="row">{{.Label}}</th><td>{{.Where}}{{with .Images}}<small>{{.Reference}} → {{.Target}}</small>{{end}}</td>
-                <td class="cmp-value" data-state="{{.Reference.State}}">{{.Reference.Text}}</td><td class="cmp-value" data-state="{{.Target.State}}">{{.Target.Text}}</td></tr>{{end}}
+          <table class="cmp-fields" aria-label="Details of {{.Name}}">
+            <colgroup><col class="cmp-col-label"><col class="cmp-col-where"><col class="cmp-col-side"><col class="cmp-col-side"></colgroup>
+            <thead><tr><th scope="col">Field</th><th scope="col">Where</th><th scope="col">{{breaks $.RefHeading}}</th><th scope="col">{{breaks $.TgtHeading}}</th></tr></thead>
+            {{range .Groups}}
+            <tbody>
+              <tr class="cmp-group"><th scope="rowgroup" colspan="4">{{.Name}}</th></tr>
+              {{range .Differences}}<tr class="cmp-diff"><th scope="row">{{.Label}}</th><td data-label="Where">{{breaks .Where}}{{with .Images}}<small>{{breaks .Reference}} → {{breaks .Target}}</small>{{end}}</td>
+                <td class="cmp-value cmp-ref" data-label="{{$.RefHeading}}" data-state="{{.Reference.State}}">{{breaks .Reference.Text}}</td><td class="cmp-value cmp-tgt" data-label="{{$.TgtHeading}}" data-state="{{.Target.State}}">{{breaks .Target.Text}}</td></tr>{{end}}
+            </tbody>
+            {{end}}
+            {{if .Gaps}}<tbody>
+              <tr class="cmp-group"><th scope="rowgroup" colspan="4">Not compared: evidence missing</th></tr>
+              {{range .Gaps}}<tr><th scope="row">{{.Label}}</th><td data-label="Where">{{breaks .Where}}</td><td colspan="2" data-label="Why">{{.Gap}}</td></tr>{{end}}
+            </tbody>{{end}}
+            <tbody>
+              <tr class="cmp-group"><th scope="rowgroup" colspan="4">Runtime and scaling</th></tr>
+              <tr><th scope="row">Runtime health</th><td data-label="Where">{{.HealthText}}</td><td data-label="{{$.RefHeading}}">{{.RefState}}</td><td data-label="{{$.TgtHeading}}">{{.TgtState}}</td></tr>
+              {{if .RefScaling}}<tr><th scope="row">Scaling</th><td data-label="Where">—</td><td data-label="{{$.RefHeading}}">{{.RefScaling}}</td><td data-label="{{$.TgtHeading}}">{{.TgtScaling}}</td></tr>{{end}}
             </tbody>
           </table>
-          {{end}}
-          {{if .Gaps}}<table class="cmp-fields" aria-label="Fields of {{.Name}} that were not compared">
-            <caption>Not compared: evidence missing</caption>
-            <thead><tr><th scope="col">Field</th><th scope="col">Where</th><th scope="col">Why</th></tr></thead>
-            <tbody>{{range .Gaps}}<tr><th scope="row">{{.Label}}</th><td>{{.Where}}</td><td>{{.Gap}}</td></tr>{{end}}</tbody>
-          </table>{{end}}
           {{if and (not .Differences) (not .Gaps) (eq .Status.Label "Unchanged")}}<p>No compared field differs. Unchanged field values are not listed.</p>{{end}}
           {{if .Limitations}}<p class="cmp-excluded">Not covered for this workload: {{range $j, $l := .Limitations}}{{if $j}}, {{end}}{{$l}}{{end}}. Some categories are never compared; see the workload comparison documentation.</p>{{end}}
         </td></tr>
