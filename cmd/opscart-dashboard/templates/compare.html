@@ -44,8 +44,10 @@
       <button type="submit" class="oc-button cmp-compare">Compare</button>
       {{if .HasResult}}
       <a class="cmp-action" data-result href="{{.RefreshHref}}">Refresh</a>
+      <a class="cmp-action" data-result href="{{.XLSXHref}}" download title="Export all {{.Matching}} filtered rows as an Excel workbook">Excel</a>
+      <a class="cmp-action" data-result href="{{.CSVHref}}" download title="Export all {{.Matching}} filtered rows as CSV">CSV</a>
       {{else}}
-      <span class="cmp-action off">Refresh</span>
+      <span class="cmp-action off">Refresh</span><span class="cmp-action off">Excel</span><span class="cmp-action off">CSV</span>
       {{end}}
     </div>
   </form>

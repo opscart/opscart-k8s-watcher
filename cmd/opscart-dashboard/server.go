@@ -351,6 +351,8 @@ func (srv *server) newMux() http.Handler {
 	mux.HandleFunc("/infrastructure", srv.handleInfrastructurePage)
 	mux.HandleFunc(comparePath, srv.handleComparePage)
 	mux.HandleFunc(compareNamespacesPath, srv.handleCompareNamespaces)
+	mux.HandleFunc(compareCSVPath, srv.handleCompareExport)
+	mux.HandleFunc(compareXLSXPath, srv.handleCompareExport)
 	mux.HandleFunc("/infrastructure/capacity-placements", srv.handleCapacityPlacements)
 	mux.HandleFunc("/infrastructure/capacity-candidates", srv.handleCapacityCandidates)
 	mux.HandleFunc("/infrastructure/node-pods", srv.handleNodePods)
