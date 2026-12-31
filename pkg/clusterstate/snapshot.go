@@ -12,8 +12,8 @@ import (
 )
 
 // ClusterResources is one batch of observed Kubernetes resources for a
-// cluster — the Phase 0 final resource set (docs/08 §6), and nothing more:
-// do not add a field here without a current analyzer that needs it.
+// cluster — the Phase 0 final resource set (docs/08 §6) plus DaemonSets, and
+// nothing more: do not add a field here without a consumer that needs it.
 //
 // Every field is a slice of pointers, matching what a client-go
 // SharedInformerFactory lister returns (Phase 3) and what this package
@@ -34,7 +34,8 @@ import (
 // A nil field means that resource kind was not part of the update that
 // produced it, not that the cluster has zero objects of that kind — the
 // same convention client-go's typed List responses already establish
-// (Items is always non-nil, even when empty).
+// (Items is always non-nil, even when empty). In a snapshot nil also cannot
+// tell "zero objects" from "never loaded"; ClusterSnapshot.KindHealth can.
 type ClusterResources struct {
 	Nodes                    []*corev1.Node
 	Pods                     []*corev1.Pod
@@ -55,6 +56,9 @@ type ClusterResources struct {
 	// Pod (docs/08 Phase 0 findings: "filtered informer over Pod-involved
 	// Warning events") — not a general cluster-wide Event cache.
 	PodWarningEvents []*corev1.Event
+	// DaemonSets is auxiliary evidence for workload comparison. No analyzer
+	// reads it, so its changes do not trigger analysis (PublishQuietly).
+	DaemonSets []*appsv1.DaemonSet
 }
 
 // cloneSlice returns an independent copy of the slice in — its own backing
@@ -78,7 +82,7 @@ func cloneSlice[T any](in []T) []T {
 // untouched; a non-nil field replaces it (after its own clone, so the
 // caller's slice is never aliased into ClusterState). This is what lets an
 // informer event handler for one resource kind update only that kind
-// without clobbering the other 15 — see ClusterState.Update.
+// without clobbering the others — see ClusterState.Update.
 func mergeClusterResources(existing, update ClusterResources) ClusterResources {
 	merged := existing
 	if update.Nodes != nil {
@@ -129,6 +133,9 @@ func mergeClusterResources(existing, update ClusterResources) ClusterResources {
 	if update.PodWarningEvents != nil {
 		merged.PodWarningEvents = cloneSlice(update.PodWarningEvents)
 	}
+	if update.DaemonSets != nil {
+		merged.DaemonSets = cloneSlice(update.DaemonSets)
+	}
 	return merged
 }
 
@@ -150,6 +157,7 @@ func (r ClusterResources) clone() ClusterResources {
 		HorizontalPodAutoscalers: cloneSlice(r.HorizontalPodAutoscalers),
 		EndpointSlices:           cloneSlice(r.EndpointSlices),
 		PodWarningEvents:         cloneSlice(r.PodWarningEvents),
+		DaemonSets:               cloneSlice(r.DaemonSets),
 	}
 }
 
@@ -178,6 +186,7 @@ type ClusterSnapshot struct {
 	acquisitionSince time.Time
 	resources        ClusterResources
 	resourceStates   map[ResourceKind]ResourceState
+	kindHealth       map[ResourceKind]KindHealth
 }
 
 // ClusterID identifies which cluster this snapshot belongs to.
@@ -190,8 +199,9 @@ func (s *ClusterSnapshot) ClusterID() string { return s.clusterID }
 // not a proxy for elapsed time (docs/08 §2.6).
 func (s *ClusterSnapshot) Generation() uint64 { return s.generation }
 
-// PublishedAt is when this snapshot was produced, not when any individual
-// resource within it was last observed by Kubernetes.
+// PublishedAt is when this snapshot's generation was published, not when any
+// individual resource within it was last observed by Kubernetes. A quiet
+// snapshot (PublishQuietly) keeps its generation's time.
 func (s *ClusterSnapshot) PublishedAt() time.Time { return s.publishedAt }
 
 // Acquisition is the trustworthiness of this snapshot's evidence.

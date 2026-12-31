@@ -39,7 +39,8 @@ func (a AcquisitionState) Trustworthy() bool {
 }
 
 // ResourceKind identifies one of the Kubernetes resource collections
-// tracked by ClusterResources — the Phase 0 final resource set.
+// tracked by ClusterResources: the Phase 0 final resource set plus the
+// auxiliary kinds marked below.
 type ResourceKind string
 
 const (
@@ -59,6 +60,9 @@ const (
 	ResourceHorizontalPodAutoscalers ResourceKind = "HorizontalPodAutoscalers"
 	ResourceEndpointSlices           ResourceKind = "EndpointSlices"
 	ResourcePodWarningEvents         ResourceKind = "PodWarningEvents"
+	// ResourceDaemonSets is auxiliary: no analyzer reads it, and its
+	// acquisition health never affects AcquisitionState (pkg/acquisition).
+	ResourceDaemonSets ResourceKind = "DaemonSets"
 )
 
 // ResourceState is per-resource-kind acquisition metadata. Every field has

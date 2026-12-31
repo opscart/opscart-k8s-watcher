@@ -40,10 +40,14 @@ type ClusterState struct {
 
 	clusterID        string
 	generation       uint64
+	publishedAt      time.Time
 	acquisition      AcquisitionState
 	acquisitionSince time.Time
 	resources        ClusterResources
 	resourceStates   map[ResourceKind]ResourceState
+	// kindHealth is replaced, never modified: snapshots share it
+	// (SetKindHealth).
+	kindHealth map[ResourceKind]KindHealth
 
 	// latest is the most recently published snapshot, and publications
 	// signals that it changed — see Latest and Publications. Together they
@@ -73,7 +77,7 @@ func (s *ClusterState) ClusterID() string { return s.clusterID }
 // ClusterResources' nil-means-unset convention, implemented by
 // mergeClusterResources). This is what lets an informer event handler for
 // one resource kind — the normal Phase 3 caller — update only that kind
-// without clobbering the other 15.
+// without clobbering the others.
 //
 // Update takes its own copy of the []*T slices so the caller's copy of
 // resources is safe to reuse or discard immediately afterward — but it
@@ -138,8 +142,39 @@ func (s *ClusterState) SetResourceState(kind ResourceKind, state ResourceState) 
 func (s *ClusterState) Publish() *ClusterSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	s.generation++
+	s.publishedAt = time.Now()
+	snapshot := s.recordLocked()
+
+	select {
+	case s.publications <- struct{}{}:
+	default:
+	}
+
+	return snapshot
+}
+
+// PublishQuietly makes the current state available through Latest without
+// starting a new generation or signaling publications. It is for changes no
+// analyzer reads: auxiliary resources, and kind availability that leaves the
+// aggregate acquisition state as it was.
+//
+// The generation stays because analysis results are identified by it (the
+// Capacity page refuses fragments of another generation), and a change no
+// analyzer reads must not invalidate them. Snapshots of one generation can
+// therefore differ in auxiliary resources and KindHealth, so a consumer of
+// those must keep the snapshot itself, not its generation.
+//
+// A change an analyzer needs must go through Publish. If one is already in
+// ClusterState, its own Publish still follows, so nothing is lost.
+func (s *ClusterState) PublishQuietly() *ClusterSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recordLocked()
+}
+
+// recordLocked makes the current state the latest snapshot. mu must be held.
+func (s *ClusterState) recordLocked() *ClusterSnapshot {
 	states := make(map[ResourceKind]ResourceState, len(s.resourceStates))
 	for kind, state := range s.resourceStates {
 		states[kind] = state
@@ -148,19 +183,14 @@ func (s *ClusterState) Publish() *ClusterSnapshot {
 	snapshot := &ClusterSnapshot{
 		clusterID:        s.clusterID,
 		generation:       s.generation,
-		publishedAt:      time.Now(),
+		publishedAt:      s.publishedAt,
 		acquisition:      s.acquisition,
 		acquisitionSince: s.acquisitionSince,
 		resources:        s.resources,
 		resourceStates:   states,
+		kindHealth:       s.kindHealth,
 	}
 	s.latest = snapshot
-
-	select {
-	case s.publications <- struct{}{}:
-	default:
-	}
-
 	return snapshot
 }
 
@@ -180,8 +210,9 @@ func (s *ClusterState) Publications() <-chan struct{} {
 	return s.publications
 }
 
-// Latest returns the most recently published snapshot, or nil if Publish
-// has never been called. Unlike Publish, this never advances the
+// Latest returns the most recently published snapshot, or nil if nothing
+// was ever published. Before the first Publish it can hold a quiet snapshot
+// of generation 0, whose acquisition is not yet trustworthy. Unlike Publish, this never advances the
 // generation counter or signals publications — it is a pure read, the
 // correct way for the coordinator to catch up to the current generation
 // after waking on Publications without itself acting as a second
