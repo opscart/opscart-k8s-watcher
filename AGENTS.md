@@ -1,691 +1,306 @@
 # OpsCart Agent Engineering Guide
 
-This file defines repository-wide engineering, implementation, testing, and review practices for coding agents working on OpsCart.
+Repository-wide rules for coding agents working on OpsCart. Read this file before
+modifying code, then the subsystem files that apply to your change.
 
-Read this file before modifying code.
+## Product and boundaries
 
-For architecture-specific work, also read the relevant design document under `docs/`.
+OpsCart is a read-only Kubernetes operations and diagnostics tool: a web
+dashboard and a CLI that observe clusters, diagnose failures locally, and can ask
+an AI provider for a second opinion when an operator requests it.
 
-When a task references a frozen architecture or implementation phase, that document is authoritative for the scope of the task.
+- Do not introduce mutating Kubernetes operations unless the task explicitly
+  requires a write-capable feature. Writes through the fake client in tests are
+  fine.
+- The shipped RBAC grants `get`/`list`/`watch`, plus `get` on `pods/log`.
+- Diagnosis works with AI disabled.
 
----
+## Subsystem instructions
 
-## 1. Core Engineering Principles
+Before editing files under a path below, read the listed file. Your tool may not
+load it on its own. For a change that spans packages, read every file that
+applies; do not read the others.
+
+| Editing | Read |
+|---|---|
+| `cmd/opscart-dashboard/` | [cmd/opscart-dashboard/AGENTS.md](cmd/opscart-dashboard/AGENTS.md) |
+| AI, disclosure, preview or redaction code in `cmd/opscart-dashboard/` (`ai_*`, `*_ai*`, `evidence_*`, `log_redact.go`, `failure_context.go`) | also [pkg/aianalysis/AGENTS.md](pkg/aianalysis/AGENTS.md) |
+| Diagnosis code in `cmd/opscart-dashboard/` (`investigation*`, `diagnostic_*`, `ai_log_signal*`, `log_redact.go`, `failure_context.go`) | also [pkg/logsignal/AGENTS.md](pkg/logsignal/AGENTS.md) |
+| `pkg/aianalysis/` | [pkg/aianalysis/AGENTS.md](pkg/aianalysis/AGENTS.md) |
+| `pkg/acquisition/` | [pkg/acquisition/AGENTS.md](pkg/acquisition/AGENTS.md) |
+| `pkg/clusterstate/` | [pkg/clusterstate/AGENTS.md](pkg/clusterstate/AGENTS.md) |
+| `pkg/compare/` | [pkg/compare/AGENTS.md](pkg/compare/AGENTS.md) |
+| `pkg/logsignal/`, `pkg/investigation/`, `pkg/diageval/` | [pkg/logsignal/AGENTS.md](pkg/logsignal/AGENTS.md) |
+| `pkg/store/` | [pkg/store/AGENTS.md](pkg/store/AGENTS.md) |
+| `helm/`, `deploy/` | [helm/AGENTS.md](helm/AGENTS.md) |
+
+Keep a rule in one place: repository-wide rules here, subsystem rules in the
+subsystem file. A subsystem file adds to this one and does not relax it. Do not
+record branch names, milestone status or other temporary state in these files.
+
+## Engineering principles
 
 - Preserve correctness first.
 - Prefer simple, explicit, maintainable code over clever abstractions.
-- Do not guess when repository behavior can be inspected.
-- Do not make unrelated refactors while implementing a scoped task.
-- Treat unknown, degraded, unsupported, or incomplete state explicitly.
+- Inspect the repository instead of guessing. Prefer evidence and measurements
+  over assumptions.
+- Treat unknown, degraded, unsupported or incomplete state explicitly.
 - Preserve determinism where ordering or state transitions are observable.
 - Do not silently change product semantics while changing architecture.
-- Prefer evidence and measurements over assumptions.
-- Do not introduce speculative infrastructure, resources, or abstractions without a real current consumer.
-- Keep implementation scope aligned with the active phase or task.
-
----
-
-## 2. Architecture Discipline
-
-Before implementation:
-
-1. Read this file.
-2. Read the architecture/design document referenced by the task.
-3. Inspect the relevant existing code before proposing changes.
-4. Understand the current ownership boundaries and data flow.
-5. Confirm the requested change belongs to the current phase.
-
-If an architecture document is marked **FROZEN**, do not redesign it during implementation unless one of these conditions is met:
-
-1. A correctness blocker is discovered.
-2. Repository or dependency behavior disproves a documented assumption.
-3. Measurements show the frozen design cannot meet its stated objective.
-
-If an architecture change is required, stop and report:
-
-- failed assumption
-- supporting evidence
-- smallest required change
-- correctness impact
-- timeline impact
-
-A preferable design idea by itself is not enough reason to change frozen architecture.
-
----
-
-## 3. Scope Discipline
-
-Do not:
-
-- perform unrelated cleanup
-- rename unrelated functions or files
-- reorganize packages without a task-driven reason
-- add speculative features
-- add generic frameworks for a narrow problem
-- mix multiple architecture phases into one implementation slice
-- fix unrelated bugs unless they block the requested work
-- silently expand the task
-
-If an unrelated issue is discovered, report it separately.
-
----
-
-## 4. Naming
-
-Use concise, meaningful, domain-specific names.
-
-Names should communicate responsibility without becoming sentence-sized.
-
-Prefer names such as:
-
-```go
-BuildSnapshot()
-Publish()
-Start()
-Stop()
-WaitForSync()
-CanResolve()
-MarkAbsent()
-RunAnalysis()
-```
-
-Avoid names such as:
-
-```go
-BuildClusterStateSnapshotFromSharedInformerFactoryWithAcquisitionEvidence()
-DetermineWhetherIncidentCanBeResolvedAfterConfiguredAbsenceDuration()
-```
-
-Guidelines:
-
-- Do not repeat package context unnecessarily.
-- Do not repeat type context unnecessarily.
-- Prefer established domain terms already used in the repository.
-- Avoid vague names such as `DoWork`, `HandleThing`, `ProcessData`, or `Manager` unless the domain meaning is genuinely clear.
-- Avoid abbreviations that are not already conventional in the codebase.
-- Keep exported names precise because they become part of the package contract.
-
----
-
-## 5. Function Design
-
-Each function should have one clear responsibility.
-
-Prefer small, cohesive functions over large orchestration blocks.
-
-However:
-
-- do not create tiny helpers for trivial expressions
-- do not split code purely to satisfy a line-count target
-- do not hide straightforward logic behind unnecessary indirection
-
-A function should be reviewed for decomposition when it:
-
-- mixes multiple domain responsibilities
-- performs acquisition, transformation, persistence, and publication together
-- contains deeply nested control flow
-- becomes difficult to name clearly
-- requires extensive comments to explain what it does
-- becomes difficult to test independently
-
-Avoid 100+ line functions when natural responsibility boundaries exist.
-
----
-
-## 6. File Organization
-
-Each production file should contain one coherent responsibility.
-
-Good file names describe the domain responsibility, for example:
-
-```text
-cluster_state.go
-snapshot.go
-acquisition.go
-incident_resolution.go
-informer_runtime.go
-resource_informers.go
-event_filter.go
-```
-
-Avoid generic dumping-ground files such as:
-
-```text
-helpers.go
-utils.go
-common.go
-misc.go
-stuff.go
-manager.go
-```
-
-unless the repository already has a very specific established meaning for that name.
-
-### File size guidance
-
-Line count is a review signal, not a mechanical rule.
-
-Production Go files:
-
-- Target: <= 500 lines.
-- 500–650 lines: requires explicit cohesion/responsibility review.
-- \> 650 lines: should normally be split before completion unless there is a strong architectural reason not to.
-- 1,500–2,000+ line production files should not be created or materially expanded.
-
-Files are still split by responsibility, not mechanically by line count — a file over 650 lines that is genuinely one cohesive responsibility, with no meaningful domain boundary to split along, is a documented exception, not a rule violation. Do not split a cohesive file into many tiny files solely to reduce line count.
-
-Prefer responsibility-based separation.
-
-When modifying an already-large legacy file:
-
-- avoid making it materially worse
-- move new distinct responsibility into a focused file when appropriate
-- do not turn the current task into a broad unrelated refactor
-
----
-
-## 7. Package Placement
-
-Put code where the responsibility naturally belongs.
-
-Before creating a new package:
-
-- inspect existing package boundaries
-- check whether an existing package already owns the responsibility
-- avoid creating a package for a single trivial type or helper
-- avoid generic packages such as `utils`, `common`, or `helpers`
-
-A new package should represent a meaningful architectural or domain boundary.
-
----
-
-## 8. Test Organization
-
-Tests should be organized by behavior and responsibility.
-
-Prefer focused files such as:
-
-```text
-incident_resolution_test.go
-cluster_state_test.go
-acquisition_test.go
-coordinator_test.go
-event_filter_test.go
-```
-
-Avoid one giant test file covering an entire subsystem.
-
-### Test file size guidance
-
-- Target: <= 700 lines.
-- 700–850 lines: requires explicit review.
-- \> 850 lines: should normally be split before completion unless there is a strong architectural reason not to.
-- 2,000+ line test files should not continue growing when distinct behaviors can be separated cleanly.
-
-Same principle as production files: split by behavior/responsibility, not mechanically by line count. Do not create tiny test files unnecessarily.
-
-### Test quality
-
-Tests should verify behavior and architectural invariants, not incidental implementation details.
-
-Prefer deterministic tests.
-
-Avoid long real-time sleeps.
-
-For time-dependent logic:
-
-- use a narrow time-control seam
-- use persisted timestamps directly in tests when appropriate
-- do not introduce a broad clock framework unless the design genuinely requires one
-
-For concurrent code:
-
-- add race coverage
-- test deterministic invariants rather than thread scheduling
-- avoid flaky timing-sensitive tests
-
----
-
-## 9. Error and Evidence Handling
-
-Unknown or incomplete evidence must remain explicit.
-
-Never silently convert:
-
-```text
-unknown → zero
-unknown → healthy
-unknown → absent
-unknown → resolved
-```
-
-Do not fabricate values to keep a pipeline moving.
-
-Prefer explicit degraded, unavailable, partial, or unsupported state where applicable.
-
-Do not suppress errors without a documented reason.
-
-If fallback behavior exists:
-
-- make it explicit
-- preserve evidence that fallback occurred
-- do not present fallback output as exact if it is not exact
-
----
-
-## 10. Kubernetes Engineering Rules
-
-### 10.1 Shared acquisition
-
-Prefer shared Kubernetes acquisition over repeated analyzer-owned reads.
-
-Do not add analyzer-specific watchers or duplicate LIST paths when a shared acquisition layer exists.
-
-### 10.2 Informer ownership
-
-When using client-go informers:
-
-- let client-go manage LIST/WATCH lifecycle
-- do not reimplement reconnect logic
-- do not reimplement resourceVersion recovery
-- do not reimplement `410 Gone` handling
-- do not build custom relist loops unless a documented requirement proves client-go is insufficient
-
-### 10.3 Informer object mutability
-
-Objects returned from informer caches and listers are read-only by contract.
-
-Do not mutate informer-owned Kubernetes objects.
-
-Snapshots may share object pointers intentionally.
-
-Protect collection structure separately from object identity.
-
-Do not deep-copy entire Kubernetes object graphs merely to claim immutability unless correctness requires it.
-
-### 10.4 Resource versions
-
-Do not invent a global Kubernetes resourceVersion across unrelated resource kinds.
-
-Do not fabricate resourceVersion metadata if the API or informer does not expose it reliably.
-
-### 10.5 Acquisition health
-
-Acquisition health must be explicit when architecture requires it.
-
-Do not infer healthy state merely because a function returned no error.
-
-Do not advance lifecycle decisions from degraded, stale, resyncing, or otherwise untrustworthy evidence when the architecture forbids it.
-
-### 10.6 Read-only product behavior
-
-Do not introduce mutating Kubernetes operations unless the task explicitly requires a write-capable feature.
-
----
-
-## 11. Event-Driven Architecture Rules
-
-For the event-driven cluster-state migration:
-
-- one acquisition owner per cluster
-- analyzers consume snapshots rather than Kubernetes clients
-- one shared state boundary per cluster
-- cluster generations are not elapsed time
-- analyzer execution count is not elapsed time
-- wall-clock temporal semantics must remain wall-clock based
-- do not add dependency routing before measurements justify it
-- do not add change journals before measurements justify them
-- do not add analyzer DAGs before measurements justify them
-- use coalescing rather than one analysis pass per Kubernetes event
-- preserve multi-cluster isolation
-
-When the active architecture document defines stricter rules, follow that document.
-
----
-
-## 12. Incident and Temporal Semantics
-
-Do not use scan count, generation count, or analyzer execution count as a substitute for elapsed time unless explicitly required by product semantics.
-
-When a lifecycle rule is time-based:
-
-- persist the correct temporal anchor when restart survival matters
-- distinguish last positive observation from first absence
-- do not allow rapid event bursts to accelerate time-based transitions
-- preserve flap/debounce semantics independently of generation frequency
-
-Do not silently change incident resolution behavior as a side effect of architecture work.
-
----
-
-## 13. Persistence and Schema Changes
-
-Before changing persistence:
-
-- inspect the existing schema versioning strategy
-- inspect existing migration helpers
-- preserve compatibility with existing databases
-- use the established migration pattern
-- do not invent a second migration mechanism
-
-For schema changes:
-
-- prefer nullable/additive changes where appropriate
-- preserve existing data
-- do not overload unrelated columns to avoid a migration
-- add migration coverage when existing generic migration tests do not already prove compatibility
-
-Do not drop legacy columns during unrelated work unless there is a clear need.
-
----
-
-## 14. Concurrency
-
-Concurrent code must have explicit ownership and synchronization.
-
-Avoid shared mutable global state.
-
-Prefer per-cluster ownership for cluster-specific runtime state.
-
-When adding synchronization:
-
-- keep locking scope clear
-- avoid holding locks across slow external calls
-- avoid nested lock ordering where possible
-- document non-obvious synchronization assumptions
-
-Run race tests for affected concurrent packages where practical.
-
----
-
-## 15. Performance Discipline
-
-Do not optimize unmeasured problems unless the architecture explicitly requires the optimization.
-
-Prefer:
-
-1. baseline
-2. change
-3. after-measurement
-4. only then further optimization
-
-Do not add complexity such as dependency routing, caching layers, or selective invalidation without evidence that simpler behavior is insufficient.
-
-Avoid performance regressions created by defensive deep-copying or repeated acquisition.
-
----
-
-## 16. External API and Cache Behavior
-
-External provider data is separate from Kubernetes acquisition.
-
-Examples include cloud pricing APIs.
-
-Keep independent freshness and TTL semantics.
-
-Do not tie external API refresh frequency directly to Kubernetes event frequency unless explicitly designed.
-
-Caches intended to persist across analysis generations must have a lifetime long enough to do so.
-
----
-
-## 17. Comments and Documentation
-
-Comments should explain:
-
-- why something exists
-- non-obvious invariants
-- correctness constraints
-- architectural ownership
-- unusual edge cases
-
-Do not write comments that merely restate the code.
-
-When behavior changes, update stale comments in the same scope.
-
-Do not knowingly leave comments describing removed behavior.
-
-Architecture documents should remain concise and authoritative.
-
-Do not create duplicate design documents for the same architecture.
-
----
-
-## 18. Generic Abstractions
-
-Avoid abstraction for its own sake.
-
-Do not introduce generic frameworks for:
-
-- informer registration
-- reflection-driven Kubernetes resource plumbing
-- generic event buses
-- generic immutable collections
-- generic repositories
-- generic service managers
-
-unless the existing codebase already uses such a pattern and it clearly reduces complexity.
-
-For a fixed, known resource set, explicit code is often preferable to reflection-heavy plumbing.
-
----
-
-## 19. Dependency Changes
-
-Do not add dependencies without a clear need.
-
-Before adding a dependency:
-
-- check whether Go standard library or existing dependencies already solve the problem
-- consider long-term maintenance impact
-- avoid introducing large frameworks for small tasks
-
-If a new dependency is necessary, explain why.
-
----
-
-## 20. Security and Sensitive Data
-
-Do not:
-
-- log secrets
-- log credentials
-- expose tokens
-- include internal corporate identifiers in committed documentation unless explicitly required
-- broadly cache sensitive Kubernetes resources without a real consumer
-
-Use generic environment labels in documentation and tests unless exact names are required for correctness.
-
-Do not add Secrets or ConfigMaps to shared caches speculatively.
-
----
-
-## 21. Multi-Cluster Rules
-
-Cluster-specific runtime state must remain isolated.
-
-Each cluster should independently own relevant runtime components such as:
-
-- acquisition runtime
-- cluster state
-- generation counter
-- health state
-- coordinator
-- analysis publication
-
-A failure, resync, stop, or high event rate in one cluster must not corrupt another cluster's state.
-
-Avoid shared mutable cross-cluster state unless explicitly designed.
-
----
-
-## 22. Review Before Implementation
-
-For non-trivial changes, inspect first.
-
-Before editing, identify:
-
-- relevant packages
-- current ownership
-- current file sizes
-- existing tests
-- current data flow
-- existing helper patterns
-- architecture constraints
-- persistence implications
-- concurrency implications
-- API-call implications
-
-For architecture-phase work, provide a concise implementation design before coding when requested.
-
----
-
-## 23. Validation
-
-Run focused tests first.
-
-For Go changes, the normal validation set is:
-
-```bash
-git diff --check
-go test ./...
-go vet ./...
-go build ./...
-```
-
-Use repeated focused tests where temporal or deterministic behavior matters:
-
-```bash
-go test <affected-package> -count=20
-```
-
-Use race tests for concurrent code:
-
-```bash
-go test -race <affected-package> -count=1
-```
-
-For important concurrency changes, additional repeated race runs may be appropriate.
+- Do not add speculative infrastructure, resources or abstractions without a
+  current consumer.
+
+A good change is correct, scoped, readable, testable, reviewable and explainable.
+Passing tests is not enough: leave the codebase easier to reason about.
+
+## Scope and architecture
+
+- Stay within the active task and phase. No unrelated cleanup, renames or package
+  moves, speculative features, mixed architecture phases or silent expansion.
+- Report unrelated problems separately; fix them only if they block the task.
+- For architecture work, read the design document the task names or that covers
+  the area, and confirm the change belongs to the current phase. Check its status
+  line before treating it as implemented.
+- A design marked **FROZEN** is authoritative for its phase. Change it only for a
+  correctness blocker, a disproved repository or dependency assumption, or
+  measurements showing it cannot meet its objective. Then stop and report the
+  failed assumption, evidence, smallest change, correctness impact and timeline
+  impact. A preferable design idea is not enough.
+- Where the active architecture document is stricter than this file, follow it.
+- Roadmap and handoff documents are dated records. Take branch, HEAD and
+  working-tree state from Git.
+- Code comments citing `docs/08 §N` mean the event-driven cluster-state design,
+  which is no longer in the tree, not the current `docs/08-*` file.
+
+## Workflow
+
+Before a non-trivial change, inspect the relevant packages, their ownership and
+data flow, existing tests and patterns, file sizes, architecture constraints, and
+any persistence, concurrency and Kubernetes API-call implications. Give a short design first when
+the task asks for one.
+
+Do not ask what the repository can answer. Ask only when a decision needs the
+user's intent or business context that code and documents cannot supply. State
+uncertainty, inspect further and offer the fewest meaningful options; do not
+guess around missing evidence.
+
+## Code quality
+
+### Naming and functions
+
+- Use concise domain names (`BuildSnapshot`, `WaitForSync`, `MarkAbsent`), not
+  sentences, and prefer terms the repository already uses. Do not repeat package
+  or type context. Avoid vague names such as `DoWork`, `ProcessData` or
+  `Manager`, and unconventional abbreviations. Exported names are contract.
+- Give each function one responsibility. Review it for decomposition when it
+  mixes domains or acquisition, persistence and publication, nests deeply, needs
+  long explanation, or is hard to name or test. Avoid 100+ line functions where
+  natural boundaries exist.
+- Prefer small, cohesive functions, but do not create helpers for trivial
+  expressions, hide straightforward logic behind indirection or split code to
+  meet a number.
+
+### Files and packages
+
+- One coherent responsibility per file, named for its behavior, following the
+  package's conventions. Avoid `helpers.go`, `utils.go`, `common.go`, `misc.go`,
+  `manager.go` and packages of those kinds. Check for name collisions.
+- Line counts are review signals, not mechanical limits:
+
+| | Target | Review cohesion | Normally split before completion |
+|---|---|---|---|
+| Production Go | <= 500 | 500–650 | > 650 |
+| Test Go | <= 700 | 700–850 | > 850 |
+
+- Do not create or materially expand production files of 1,500 lines or more, or
+  keep growing 2,000-line test files that have separable behaviors. A cohesive
+  file with no meaningful boundary is a documented exception; do not fragment it
+  to meet a number.
+- In an already-large file, do not make things materially worse, put a distinct
+  new responsibility in a focused file, and do not refactor it unasked.
+- Put code in the package that owns the responsibility. A new package needs a
+  real domain or architectural boundary.
+
+### Comments, abstractions and dependencies
+
+- Comments explain why, invariants, constraints, ownership and edge cases, not
+  what the code says. Update stale comments with the behavior they describe.
+- Keep design documents concise; do not duplicate one.
+- Prefer explicit code to generic frameworks (informer registration, reflection
+  plumbing, event buses, generic collections, repositories or service managers)
+  for a fixed, known set, unless an existing pattern clearly reduces complexity.
+- Add no dependency without a clear need that the standard library and current
+  modules cannot meet. Weigh its maintenance cost and explain it.
+
+### Tests
+
+- Organize tests by behavior and test invariants, not incidental implementation.
+  Put regression cases in the existing file for that behavior, with descriptive
+  subtest names. Split a file that covers distinct behaviors, but do not create
+  tiny files. Keep history such as "phase 2" out of file names.
+- Keep tests deterministic. Avoid long sleeps; use a narrow time seam or persisted
+  timestamps, not a broad clock framework.
+- Give concurrent code race coverage that asserts invariants, not scheduling.
+- A skipped test is not a passing test. Browser tests skip unless
+  `OPSCART_BROWSER_TESTS=1`. `OPSCART_RUN_LIVE_*` tests call a real AI provider:
+  run them only when the user asks.
+
+## Evidence and errors
+
+Never silently convert unknown to zero, healthy, absent or resolved, and do not
+fabricate values to keep a pipeline moving. Mark degraded, unavailable, partial or
+unsupported state. Do not suppress errors without a documented reason. A fallback
+must be explicit, leave evidence that it happened, and not pose as exact.
+
+## Kubernetes safety
+
+- One acquisition owner per cluster. Do not add analyzer-specific watchers or
+  duplicate LIST paths where shared acquisition exists. Analyzers consume
+  snapshots. The CLI and some analyzers still take a client; do not copy that into
+  new dashboard analysis or migrate it as a side effect.
+- Let client-go own LIST/WATCH: do not reimplement reconnect, resourceVersion
+  recovery, `410 Gone` handling or relist loops unless a documented requirement
+  proves client-go insufficient. (Older documents cite this as `AGENTS.md` 10.2.)
+- Informer and snapshot objects are read-only. Never mutate them.
+- Do not invent a global resourceVersion or fabricate one.
+- A call that returns no error does not prove health. Do not advance lifecycle
+  decisions on degraded, stale or resyncing evidence.
+- Coalesce events; do not run one analysis per Kubernetes event. Do not add
+  dependency routing, change journals or analyzer DAGs before measurements
+  justify them.
+
+## Concurrency, clusters, time and data
+
+- Give concurrent code explicit ownership and synchronization. Avoid shared
+  mutable global state, locks held across slow external calls and nested locking;
+  document non-obvious assumptions.
+- Cluster runtime state (acquisition, state, generation, health, coordinator,
+  publication) is per cluster. Failure, resync, stop or load in one must not
+  corrupt another. No shared mutable cross-cluster state unless explicitly
+  designed.
+- Generations, scans and analyzer runs are not elapsed time. Time-based rules use
+  wall-clock time, and event bursts must not speed them up.
+- Keep existing databases working. Schema changes follow `pkg/store`.
+
+## Security and sensitive data
+
+- Never log, expose or persist secrets, credentials or tokens.
+- Do not cache Secrets, ConfigMaps or other sensitive resources without a real
+  consumer.
+- AI analysis and log transmission are off by default. A provider request is made
+  only when an operator asks, and only through the server-side disclosure rules
+  and their preview and approval steps.
+- Log bodies are not written to SQLite or application logs.
+- Use synthetic data and generic environment names in tests and documents unless
+  correctness needs exact ones. Keep internal corporate identifiers out of
+  committed files unless explicitly required.
+- Do not tune diagnosis against the held-out evaluation set.
+
+## Performance and external data
+
+- Baseline, change, measure, then optimize further. Do not optimize unmeasured
+  problems unless the architecture requires it, and add caching, routing or
+  selective invalidation only on evidence.
+- Do not deep-copy object graphs or reacquire data defensively.
+- External data such as cloud pricing is separate from Kubernetes acquisition. It
+  keeps its own freshness and TTL, its cache outlives analysis generations, and
+  event frequency does not drive its refresh unless explicitly designed.
+
+## Validation
+
+Validate in proportion to what the change can break. Pick the level that matches
+the work, then raise it only where the risk rules below require. State the level
+in the report.
+
+### Levels
+
+| Level | When | Run |
+|---|---|---|
+| L0 | Documentation, comments and other files that no build or test reads | `git diff --check`; check the links, paths and commands the edit mentions. No Go commands. |
+| L1 | An individual fix or other narrow change | The regression test and the focused tests for the changed behavior; `gofmt -l` on changed Go files. |
+| L2 | A completed feature component | L1, plus tests and `go vet` for the affected packages and the packages whose behavior depends on the change. |
+| L3 | Milestone completion or integration | `go test ./...`, `go vet ./...`, `go build ./...`; race tests for the concurrent packages changed in the milestone. |
+| L4 | Release, or a change whose risk reaches across the repository | L3, plus `go test -race ./...`, browser tests and every check in `.github/workflows/ci.yml`. |
+
+Templates, embedded assets, test fixtures, manifests and version files are read
+by builds or tests, so changing them is not L0. Some documents are too: after
+editing `README.md` or a page it links, run
+`go test ./cmd/opscart-dashboard -run ReadmeAndDocsLinks`.
+
+A commit does not by itself require L3. Intermediate commits keep the level of
+their change.
+
+### Risk rules
+
+These add targeted checks to the current level. They do not by themselves turn a
+change into L3 or L4.
+
+| Change touches | Also run |
+|---|---|
+| Goroutines, locks, channels, caches, informers or other shared state | `go test -race` on the changed package, limited with `-run` to the tests that exercise that state |
+| AI disclosure, masking, log evidence, credentials, authentication or cluster isolation | The tests for that boundary, at every level including L1; with `-race` if the path is concurrent |
+| Time-based or ordering behavior | The new or changed tests with `-run <name> -count=20` |
+| Persistence or schema | `pkg/store` tests, including migration from an older database |
+| Page behavior or JavaScript | The browser tests for that page |
+| Helm or raw manifests | `helm lint helm/opscart-watcher`, `scripts/check-helm.sh`, `scripts/check-raw-manifest.sh` |
+| `go.mod` or `go.sum` | `go mod verify`, `go build ./...`, `go test ./...` |
+
+### Keeping runs narrow
+
+- An isolated change stays isolated. A change inside a self-contained package,
+  such as `pkg/compare`, needs that package and any package that imports it, not
+  unrelated AI credential race tests.
+- A style-only change to a page needs the tests that render that page, or a
+  visual check. It does not need the backend suite.
+- `cmd/opscart-dashboard` holds many features in one package. At L1 and L2
+  select tests with `-run`, as its subsystem file shows.
+
+### Reuse results
+
+- Let Go reuse its test cache. Add `-count=1` only to force a fresh run, for a
+  suspected flake or for state the cache cannot see, such as a live service.
+- Do not rerun a check that passed on the same code. After a follow-up edit,
+  rerun only what the edit can affect.
+- Do not repeat L3 or L4 for each commit. Fix a failure with focused runs, then
+  run the level once more.
+- Do not start race, browser or full-suite runs while another session is running
+  them on the same machine.
+
+### Builds
+
+- `go build ./...` from the root writes no binary. Do not overwrite the user's
+  local binaries: when a binary is needed, use `go build -o <temporary path>`.
+- Do not restart a dashboard the user is running unless asked.
+
+### Honesty
 
 Do not claim validation passed unless the command was actually run successfully.
+A skipped or cached result is reported as such. CI may cover less than this
+policy, so a green CI run does not replace a required race or browser check.
 
-If a command cannot be run, report that explicitly.
+## Git and shared working trees
 
----
+- Do not commit, push or force-push unless explicitly asked. Do not create or
+  switch branches unless the task requires it.
+- Another session or the user may be working on the same branch. Do not assume
+  uncommitted changes are yours. No `stash`, `restore`, `reset` or `clean` over
+  work you did not create, and do not stop processes you did not start.
+- When asked to commit, stage explicit paths, never `git add .` or `git add -A`,
+  and review what is staged.
+- HEAD may move: record it at the start and check it before reporting.
+- Before handing work back, run `git status --short`, `git diff --check` and
+  `git diff --stat`, limiting the diffs to your files in a shared tree. Show the
+  diff when asked.
 
-## 24. Final Implementation Report
+## Reporting
 
-At the end of a coding task, report:
+Match the report to the change. For L0 and L1, a few lines: what changed, which
+files, what ran and its result, and what was deferred.
 
-- design implemented
-- exact files changed
-- purpose of each file
-- important function/type names introduced
-- tests added or changed
-- schema/migration impact, if any
-- concurrency impact, if any
-- validation results
-- `git diff --stat`
-- line counts for every modified/new Go file
-- remaining concerns
-- anything intentionally deferred
+For L2 and above, also give the design, the purpose of each file and important new
+names, tests changed, schema, migration and concurrency impact, `git diff --stat`,
+line counts (`wc -l`) of modified and new Go files, and remaining concerns. Give
+line counts at any level for a file near the limits above.
 
-Do not hide unresolved issues.
-
----
-
-## 25. Line Count Reporting
-
-For modified or newly-created Go files, report line counts before completion.
-
-Example:
-
-```bash
-wc -l \
-  pkg/example/example.go \
-  pkg/example/example_test.go
-```
-
-Line count is not a success metric by itself.
-
-Use it to detect responsibility creep.
-
----
-### File and test naming
-
-- Follow the package’s existing naming conventions. Choose the shortest name
-  that distinguishes the file’s responsibility from its neighbors.
-- Name files for the behavior they implement or test. Keep development history
-  such as “prototype,” “withheld,” or “phase 2” in commit messages or test
-  comments when that context matters.
-- Put regression cases for the same behavior in the existing test file. Use
-  descriptive subtest names, such as `same exception in separate failures`.
-  Split a test file when it covers distinct behavior or becomes hard to navigate.
-- Check for naming collisions before creating a file. Keep unrelated renames
-  separate from functional changes.
-
----
-## 26. Git and Commit Policy
-
-Do not commit unless explicitly asked.
-
-Do not push unless explicitly asked.
-
-Do not force-push unless explicitly asked.
-
-Do not create or switch branches unless the task explicitly requires it.
-
-Before handing work back:
-
-```bash
-git status --short
-git diff --check
-git diff --stat
-```
-
-When requested, show the relevant diff for review.
-
----
-
-## 27. Agent Behavior
-
-Do not ask the user questions that can be answered by inspecting the repository.
-
-If the repository provides the answer:
-
-- inspect it
-- report what you found
-- proceed within scope
-
-Ask only when a decision genuinely requires user intent or business context not available in code/docs.
-
-Do not guess around missing evidence.
-
-When uncertain:
-
-- state the uncertainty
-- inspect further
-- present the smallest number of meaningful options
-
----
-
-## 28. Definition of Good Work
-
-A good change should be:
-
-- correct
-- scoped
-- readable
-- testable
-- deterministic where practical
-- appropriately placed
-- consistent with architecture
-- free from unnecessary abstraction
-- free from unrelated cleanup
-- validated
-- reviewable
-- explainable
-
-The goal is not merely to make the tests pass.
-
-The goal is to leave the codebase easier to reason about than before.
+Every report states the validation level, separates executed from deferred checks,
+and does not hide unresolved issues.
