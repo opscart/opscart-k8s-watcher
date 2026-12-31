@@ -44,6 +44,7 @@ tracks the incident across pod replacements and keeps that history.
 | OpsCart Intelligence | Local, evidence-based diagnosis of a workload failure with a next check and a recovery check. No AI provider needed. |
 | On-demand log analysis | Extracts the application failure or exception from one selected container run. Logs are read on request and not stored. |
 | Multi-cluster War Room | Findings from every reporting cluster in one queue, balanced across clusters or ranked by global priority. |
+| Workload comparison | Configuration differences between two namespaces, in one cluster or two, with Excel and CSV export. See [Workload comparison](docs/Workload-Comparison.md#dashboard). |
 | Fleet and cluster visibility | A fleet overview, a cluster selector, and explicit reporting, stale and unavailable states. |
 | Incident history and timeline | Active and resolved incidents, tracked across pod replacements and persisted in SQLite. |
 | Investigation evidence | State, events, resources and probes, blast radius, related resources and a bounded log viewer. |
@@ -302,6 +303,7 @@ See [Security](docs/05-Security.md) for the threat model.
 | AI configuration and privacy | [AI investigation](docs/AI-Investigation.md) |
 | Dashboard features | [Dashboard features](docs/Dashboard-Features.md) |
 | Capacity Simulation | [Capacity Simulation](docs/Capacity-Simulation.md) |
+| Comparing namespaces and clusters | [Workload comparison](docs/Workload-Comparison.md) |
 | Background analysis diagram | [Event-driven cluster state](docs/opscart-architecture-current.png) |
 | Upgrading from v1.18.0 | [Upgrade notes for v1.19.0](docs/Upgrade-v1.19.0.md) |
 | Upgrading from v1.17.0 | [Upgrade notes for v1.18.0](docs/Upgrade-v1.18.0.md) |

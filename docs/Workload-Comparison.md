@@ -2,9 +2,45 @@
 
 Policy version: `v1`
 
-`pkg/compare` compares the Deployments, StatefulSets and DaemonSets of one namespace with those of another, in one cluster or in two. It reads two published `ClusterSnapshot`s and returns a `Result`. It makes no Kubernetes call, stores nothing and uses no AI. No page, command or export uses it yet.
+`pkg/compare` compares the Deployments, StatefulSets and DaemonSets of one namespace with those of another, in one cluster or in two. It reads two published `ClusterSnapshot`s and returns a `Result`. It makes no Kubernetes call, stores nothing and uses no AI. The dashboard's Compare page and its exports show that result; no CLI command does.
 
 This document defines what a result means. `pkg/compare/policy.go` holds the same field list, and a test keeps both in step.
+
+## Dashboard
+
+**Compare** in the sidebar (`/compare`) compares any two namespaces of the configured clusters. Choose both sides; nothing is inferred from names, and a namespace cannot be compared with itself. The URL holds the selection and filters, so it can be bookmarked and shared with anyone who can sign in to the dashboard.
+
+The page compares the latest snapshots the dashboard already holds. It starts no scan and makes no Kubernetes call. **Refresh** compares the newest snapshots again; nothing refreshes by itself.
+
+| Page status | Engine result |
+|---|---|
+| Unchanged | paired, `match` |
+| Changed | paired, `different`. Marked *partial* when some fields could not be compared |
+| Reference only, Target only | `reference-only`, `target-only` |
+| Incomplete | paired, `incomplete` |
+| Not comparable | `not-comparable` or `ambiguous` |
+
+The summary counts the whole comparison, and each row has one status. A value reads **Not set** (the side does not declare the field), **Missing** (the workload or item is not there), **Protected** (declared and deliberately not shown), **Unknown** or **Unavailable** (the evidence does not show it). Health is never part of the status; it is in a row's details and the health filter.
+
+### Filters
+
+A row must pass every filter. Filters narrow the rows shown and exported, never what is compared or counted.
+
+| Filter | Keeps |
+|---|---|
+| Search | Names containing the text, ignoring case |
+| Kind, status | Rows of that kind or status |
+| Health | Rows whose health is the same, different or unknown on the two sides |
+| Changed field | Rows with a difference in that field |
+| Differences only | Changed, reference-only and target-only rows. It hides incomplete and not-comparable rows, which are not established differences, and says how many |
+
+Rows are sorted differences first, or by name or kind. A page holds 20, 50, 100 or 200 rows.
+
+### Export
+
+**Excel** (`.xlsx`: Summary, Workloads and Differences sheets) and **CSV** (one record per differing field, per field that could not be compared, and per workload with neither) contain every row that passes the filters, on all pages. They include the scopes, generation time, policy version and evidence availability, and protected values stay protected. Text that a spreadsheet could run as a formula is prefixed with `'`.
+
+An export recomputes the comparison and is refused if it differs from the one on screen. Select Refresh, review the new result and export again.
 
 ## Request
 

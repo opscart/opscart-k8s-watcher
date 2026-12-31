@@ -62,6 +62,25 @@ To look around:
 kubectl --kubeconfig ~/.opscart-compare-lab/kubeconfig --context kind-opscart-nonprod get deploy -n dev-orders
 ```
 
+## Check the dashboard
+
+Start a dashboard on the three clusters, on a port and database of its own:
+
+```sh
+KUBECONFIG=~/.opscart-compare-lab/kubeconfig OPSCART_DB_PATH=/tmp/compare-lab.db \
+  OPSCART_AUTH_USER=review OPSCART_AUTH_PASS='<choose one>' \
+  go run ./cmd/opscart-dashboard --port 18110 --cluster kind-opscart-nonprod \
+  --clusters kind-opscart-prod-east,kind-opscart-prod-central
+```
+
+Then, from another shell, check all nine comparisons through its pages and CSV
+exports against `expected/` (profile `full`):
+
+```sh
+OPSCART_COMPARE_LAB_URL=http://127.0.0.1:18110 OPSCART_COMPARE_LAB_AUTH='review:<the password>' \
+  go test ./cmd/opscart-dashboard -run CompareLaboratory -count=1 -v
+```
+
 ## Topology
 
 | Cluster | Namespace | Workloads | Authored ConfigMaps |

@@ -44,6 +44,7 @@ Routes:
   GET  /api/summary    — {monthly_cost, waste_total, security_score, cluster_count, pod_count}
   GET  /api/warroom    — top 5 critical issues (crash pods, privileged containers, unprotected namespaces)
   GET  /warroom        — full War Room page (crash loops, OOMKilled, ImagePullBackOff, unprotected namespaces, orphaned PVCs, zero-replica workloads)
+  GET  /compare        — workload comparison of two namespaces, with /compare/export.csv and .xlsx
   GET  /healthz        — liveness probe
 
 All data routes accept ?cluster=<context> to target a specific cluster.`,
